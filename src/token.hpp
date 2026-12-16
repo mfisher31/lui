@@ -10,6 +10,8 @@ struct Token {
         multiply,
         divide,
 
+        assign,
+
         lparen,
         rparen,
 

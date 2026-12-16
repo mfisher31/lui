@@ -1,2 +1,5 @@
 print 1 + 2 + 3.2 
-print 200
+var x = 100
+print x
+x = x * 2
+print x

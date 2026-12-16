@@ -13,14 +13,17 @@ public:
     static ExprPtr parse_expression (std::string_view code);
 
 private:
-    explicit Parser(std::string_view code);
+    explicit Parser (std::string_view code);
     Scanner _scanner;
     Token _current;
 
     void advance();
+    Token expect (Token::Type type, std::string_view what);
+    [[noreturn]] void error (std::string_view what) const;
 
     StmtPtr statement();
 
+    ExprPtr expression();
     ExprPtr additive();
     ExprPtr multiplicative();
     ExprPtr primary();

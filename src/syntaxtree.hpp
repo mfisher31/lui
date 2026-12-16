@@ -8,7 +8,7 @@ struct Expr;
 using ExprPtr = std::unique_ptr<Expr>;
 
 struct Number {
-    double value {0.0};
+    double value { 0.0 };
 };
 
 struct Unary {
@@ -22,17 +22,20 @@ struct Binary {
     ExprPtr rhs;
 };
 
-using ExprNode = std::variant<Number, Unary, Binary>;
+struct Variable {
+    std::string name;
+};
+
+using ExprNode = std::variant<Number, Unary, Binary, Variable>;
 
 struct Expr {
     ExprNode node;
 };
 
-template<class Nd>
-ExprPtr make_expr(Nd&& node) {
-    return std::make_unique<Expr> (Expr { 
-        std::forward<Nd> (node)
-    });
+template <class Nd, typename... Args>
+ExprPtr make_expr (Args&&... args) {
+    return std::make_unique<Expr> (Expr {
+        Nd { std::forward<Args> (args)... } });
 }
 
 struct Stmt;
@@ -42,23 +45,27 @@ struct If {};
 struct For {};
 struct Return {};
 struct ExprStmt {};
+struct VarAssign {
+    std::string name;
+    ExprPtr init;
+};
 
 // Temporary: replaced by a built-in print() function once functions exist
 struct Print {
     ExprPtr expr;
 };
 
-using StmtNode = std::variant<If, For, Return, Print>;
+using StmtNode = std::variant<If, For, Return, VarAssign, Print>;
 
 struct Stmt {
     StmtNode node;
 };
 
-template<class Nd>
-StmtPtr make_stmt(Nd&& node) {
+template <class Nd, typename... Args>
+StmtPtr make_stmt (Args&&... args) {
+    Nd node { std::forward<Args> (args)... };
     return std::make_unique<Stmt> (Stmt {
-        std::forward<Nd> (node)
-    });
+        std::move (node) });
 }
 
 using Program = std::vector<StmtPtr>;
