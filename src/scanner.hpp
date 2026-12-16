@@ -18,8 +18,11 @@ private:
     bool is_end() const;
     char advance();
     char peak() const;
+    char peak_next() const;
+    bool match (char expected);
     void skip_whitespace();
     Token make (Token::Type type) const;
     Token number();
+    Token string_literal();
     Token identifier();
 };

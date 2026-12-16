@@ -27,8 +27,8 @@ int main (int argc, char* argv[]) {
     }
 
     try {
-        auto program = Parser::parse (code);
         Interpreter i;
+        auto program = Parser::parse (code, i.strings());
         i.run (program);
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;

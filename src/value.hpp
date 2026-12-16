@@ -1,0 +1,189 @@
+#pragma once
+
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <ostream>
+#include <string_view>
+#include <variant>
+
+#include "stringtable.hpp"
+
+using Variant = std::variant<std::monostate, int64_t, double, bool, const String*>;
+
+class Value {
+public:
+    Value() = default;
+    // No copy/move constructors or operator= are declared: the compiler
+    // generates them (rule of zero). Assigning a plain value, as in `v = 5`,
+    // goes through the matching constructor below.
+
+    Value (int64_t val) : _value (val) {}
+    Value (int val) : _value (static_cast<int64_t> (val)) {}
+    Value (uint32_t val) : _value (static_cast<int64_t> (val)) {}
+    Value (uint64_t val) : _value (static_cast<int64_t> (val)) {}
+    Value (float val) : _value (static_cast<double> (val)) {}
+    Value (double val) : _value (val) {}
+    Value (bool val) : _value (val) {}
+
+    /** A string, which must come from a StringTable that outlives this Value. */
+    Value (const String* s) : _value (s) {}
+
+    // Without these, "text" and nullptr would silently convert to bool
+    Value (const char*)    = delete;
+    Value (std::nullptr_t) = delete;
+
+    constexpr bool is_nil() const noexcept { return std::holds_alternative<std::monostate> (_value); }
+    constexpr bool is_int() const noexcept { return std::holds_alternative<int64_t> (_value); }
+    constexpr bool is_double() const noexcept { return std::holds_alternative<double> (_value); }
+    constexpr bool is_bool() const noexcept { return std::holds_alternative<bool> (_value); }
+    constexpr bool is_string() const noexcept { return std::holds_alternative<const String*> (_value); }
+
+    /** True for int or double, as in Lua where both are "numbers". */
+    constexpr bool is_number() const noexcept { return is_int() || is_double(); }
+
+    /** The type's name as scripts see it, for error messages. */
+    const char* type_name() const noexcept {
+        if (is_nil())
+            return "nil";
+        if (is_bool())
+            return "bool";
+        if (is_int())
+            return "int";
+        if (is_string())
+            return "string";
+        return "double";
+    }
+
+    /** The string this holds. Check is_string() first: throws std::bad_variant_access otherwise. */
+    const String* as_string() const { return std::get<const String*> (_value); }
+
+    /** The int this holds. Check is_int() first: throws std::bad_variant_access otherwise. */
+    int64_t as_int() const { return std::get<int64_t> (_value); }
+
+    /** The double this holds. Check is_double() first: throws std::bad_variant_access otherwise. */
+    double as_double() const { return std::get<double> (_value); }
+
+    /** The bool this holds. Check is_bool() first: throws std::bad_variant_access otherwise. */
+    bool as_bool() const { return std::get<bool> (_value); }
+
+    /** Any number as a double: an int is converted, a double is returned as is.
+        Check is_number() first: throws std::bad_variant_access otherwise. */
+    double to_double() const {
+        if (auto i = std::get_if<int64_t> (&_value))
+            return static_cast<double> (*i);
+        return std::get<double> (_value);
+    }
+
+    /** Buffer for number_text(): big enough for any int or double. */
+    using NumberBuffer = std::array<char, 32>;
+
+    /** A number as text, the way `print` shows it: 42, or a double that always
+        shows it's a double (3.0, not 3). Written into `buf`, which the returned
+        view points into. Doesn't allocate. Check is_number() first. */
+    std::string_view number_text (NumberBuffer& buf) const {
+        char* const first = buf.data();
+        char* const last  = first + buf.size();
+
+        if (is_int())
+            return { first, static_cast<std::size_t> (std::to_chars (first, last, as_int()).ptr - first) };
+
+        const double d = std::get<double> (_value);
+        if (std::isnan (d))
+            return "nan";
+        if (std::isinf (d))
+            return d < 0 ? "-inf" : "inf";
+
+        // Shortest text that reads back as exactly the same double
+        char* end = std::to_chars (first, last, d).ptr;
+
+        // A '.' or an exponent ("1e+300") already shows it isn't an int
+        const auto len = static_cast<std::size_t> (end - first);
+        if (std::memchr (first, '.', len) == nullptr && std::memchr (first, 'e', len) == nullptr) {
+            *end++ = '.';
+            *end++ = '0';
+        }
+        return { first, static_cast<std::size_t> (end - first) };
+    }
+
+    /** Writes the value as `print` shows it: nil, true, false, a number as
+        number_text() writes it, or a string's bytes. Doesn't allocate. */
+    friend std::ostream& operator<< (std::ostream& out, const Value& v) {
+        if (v.is_nil())
+            return out << "nil";
+        if (v.is_bool())
+            return out << (v.as_bool() ? "true" : "false");
+        NumberBuffer buf;
+        const auto text = v.is_string() ? v.as_string()->view() : v.number_text (buf);
+        return out.write (text.data(), static_cast<std::streamsize> (text.size()));
+    }
+
+    explicit constexpr operator bool() const noexcept {
+        if (is_nil())
+            return false;
+        if (auto b = std::get_if<bool> (&_value))
+            return *b;
+        return true;
+    }
+
+    /** Equality, as in Lua: numbers compare by value across int and double
+        (1 == 1.0), nil equals nil, bools compare by value, and values of
+        different types are never equal. Strings are interned, so two strings
+        are equal exactly when they're the same String: comparing the pointers
+        is enough. Both must come from the same StringTable. */
+    bool operator== (const Value& o) const noexcept {
+        if (is_number() && o.is_number())
+            return (*this <=> o) == 0;
+        return _value == o._value;
+    }
+
+    /** Ordering. Numbers are ordered by value, and strings byte by byte
+        (each byte compared as unsigned). Anything else gives `unordered`,
+        which makes <, <=, > and >= all false. The interpreter should check
+        for that and report "attempt to compare" as a runtime error. */
+    std::partial_ordering operator<=> (const Value& o) const noexcept {
+        if (is_int() && o.is_int())
+            return std::get<int64_t> (_value) <=> std::get<int64_t> (o._value);
+        if (is_double() && o.is_double())
+            return std::get<double> (_value) <=> std::get<double> (o._value);
+        if (is_int() && o.is_double())
+            return compare (std::get<int64_t> (_value), std::get<double> (o._value));
+        if (is_double() && o.is_int())
+            return 0 <=> compare (std::get<int64_t> (o._value), std::get<double> (_value));
+        if (is_string() && o.is_string())
+            return as_string()->view() <=> o.as_string()->view();
+        return std::partial_ordering::unordered;
+    }
+
+private:
+    /** Exact comparison of an int with a double.
+
+        Converting the int to double would be wrong: doubles only hold whole
+        numbers exactly up to 2^53, so large ints would round and compare
+        equal to doubles they aren't equal to. Instead, split the double into
+        its whole part (compared as an int) and its fractional part. */
+    static std::partial_ordering compare (int64_t i, double d) noexcept {
+        constexpr double two_63 = 9223372036854775808.0; // 2^63, exact as a double
+
+        if (std::isnan (d))
+            return std::partial_ordering::unordered;
+        if (d >= two_63) // bigger than every int64
+            return std::partial_ordering::less;
+        if (d < -two_63) // smaller than every int64
+            return std::partial_ordering::greater;
+
+        double whole = std::trunc (d);
+        auto whole_i = static_cast<int64_t> (whole); // in range, so exact
+        if (i != whole_i)
+            return i <=> whole_i;
+
+        double fraction = d - whole; // exact
+        return 0.0 <=> fraction;
+    }
+
+    Variant _value;
+};

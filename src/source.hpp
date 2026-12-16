@@ -16,7 +16,7 @@ struct SourceLocation {
 inline SourceLocation line_col (std::string_view code, uint32_t pos) {
     SourceLocation loc;
     for (uint32_t i = 0; i < pos && i < code.size(); ++i) {
-        const char c = code.at (pos);
+        const char c = code[i];
         if (c == '\n') {
             ++loc.line;
             loc.col = 1;

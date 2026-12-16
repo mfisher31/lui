@@ -1,4 +1,5 @@
 #include <charconv>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -9,31 +10,55 @@
 #include "token.hpp"
 
 namespace {
-double to_number (std::string_view lexeme) {
-    double value { 0.0 };
-    std::from_chars (lexeme.data(),
-                     lexeme.data() + lexeme.size(),
-                     value);
-    return value;
+// A literal with a '.' is a double, otherwise an int. Returns nothing if an
+// int literal is too large for an int.
+std::optional<Value> to_number (std::string_view lexeme) {
+    const char* first = lexeme.data();
+    const char* last  = first + lexeme.size();
+
+    if (lexeme.find ('.') != std::string_view::npos) {
+        double d { 0.0 };
+        std::from_chars (first, last, d);
+        return Value (d);
+    }
+
+    int64_t i { 0 };
+    if (std::from_chars (first, last, i).ec == std::errc::result_out_of_range)
+        return std::nullopt;
+    return Value (i);
 }
 } // namespace
-Parser::Parser (std::string_view code)
+Parser::Parser (std::string_view code, StringTable& strings)
     : _code (code),
+      _strings (strings),
       _scanner (code) {
     _current = _scanner.next();
 }
 Parser::~Parser() {}
 
-Program Parser::parse (std::string_view code) {
-    Parser p { code };
-    Program program;
-    while (p._current.type != Token::end)
-        program.push_back (p.statement());
+Program Parser::parse (std::string_view code, StringTable& strings) {
+    Parser p { code, strings };
+    Program program = p.block();
+    // block() stops at a keyword that ends a block; at the top level there's
+    // no block for it to end
+    if (p._current.type != Token::end)
+        p.error ("a statement");
     return program;
 }
 
-ExprPtr Parser::parse_expression (std::string_view code) {
-    Parser p { code };
+// Statements up to the end of the block: `end`, `else`, `elseif` or the end of the input
+Block Parser::block() {
+    Block statements;
+    skip_semicolons();
+    while (! at_block_end()) {
+        statements.push_back (statement());
+        skip_semicolons();
+    }
+    return statements;
+}
+
+ExprPtr Parser::parse_expression (std::string_view code, StringTable& strings) {
+    Parser p { code, strings };
     auto expr = p.expression();
     if (p._current.type != Token::end)
         p.error ("end of expression");
@@ -55,17 +80,72 @@ Token Parser::expect (Token::Type type, std::string_view what) {
 
 void Parser::error (std::string_view what) const {
     std::ostringstream msg;
-    msg << "error:" << line_col (_code, _current.position);
-    msg << " expected " << what << ", found ";
+    msg << "expected " << what << ", found ";
     if (_current.type == Token::end) {
         msg << "end of input";
     } else {
         msg << "'" << _current.lexeme << "'";
     }
+    fail (msg.str());
+}
+
+// Reports an error at the current token
+void Parser::fail (std::string_view message) const {
+    fail_at (_current.position, message);
+}
+
+// Reports an error at a byte position in the source
+void Parser::fail_at (uint32_t position, std::string_view message) const {
+    std::ostringstream msg;
+    msg << "error:" << line_col (_code, position) << " " << message;
     throw std::runtime_error (msg.str());
 }
 
+// The text of a string literal token: the quotes removed and escape sequences
+// decoded. Supported escapes are \n \t \\ and \"; any other is an error.
+std::string Parser::string_value (const Token& token) const {
+    const std::string_view body = token.lexeme.substr (1, token.lexeme.size() - 2);
+    std::string text;
+    text.reserve (body.size());
+
+    for (std::size_t i = 0; i < body.size(); ++i) {
+        if (body[i] != '\\') {
+            text += body[i];
+            continue;
+        }
+
+        // The scanner guarantees a character follows each backslash
+        const char escaped = body[++i];
+        switch (escaped) {
+            case 'n':
+                text += '\n';
+                break;
+            case 't':
+                text += '\t';
+                break;
+            case '\\':
+                text += '\\';
+                break;
+            case '"':
+                text += '"';
+                break;
+            default: {
+                // Point at the backslash: +1 skips the opening quote
+                const auto position = token.position + 1 + static_cast<uint32_t> (i - 1);
+                fail_at (position, std::string ("invalid escape sequence '\\") + escaped + "' in string");
+            }
+        }
+    }
+    return text;
+}
+
 StmtPtr Parser::statement() {
+    if (_current.type == Token::kw_return)
+        return return_statement();
+
+    if (_current.type == Token::kw_if)
+        return if_statement();
+
     if (_current.type == Token::kw_print) {
         advance();
         return make_stmt<Print> (expression());
@@ -82,20 +162,135 @@ StmtPtr Parser::statement() {
         std::string name { _current.lexeme };
         advance();
         expect (Token::assign, "'=' after identifier in statement");
-        return make_stmt<VarAssign> (name, expression());
+        return make_stmt<Assign> (name, expression());
     }
 
     error ("a statement");
 }
 
+// Semicolons are optional separators: any number may appear before or after a statement
+void Parser::skip_semicolons() {
+    while (_current.type == Token::semicolon)
+        advance();
+}
+
+// True when the current token ends a block
+bool Parser::at_block_end() const {
+    switch (_current.type) {
+        case Token::end:
+        case Token::kw_end:
+        case Token::kw_else:
+        case Token::kw_elseif:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// if c then ... (elseif c then ...)* (else ...)? end
+StmtPtr Parser::if_statement() {
+    const auto if_line = line_col (_code, _current.position).line;
+    If node;
+
+    do {
+        advance(); // `if` or `elseif`
+        If::Branch branch;
+        branch.condition = expression();
+        expect (Token::kw_then, "'then' after the condition");
+        branch.body = block();
+        node.branches.push_back (std::move (branch));
+    } while (_current.type == Token::kw_elseif);
+
+    if (_current.type == Token::kw_else) {
+        advance();
+        node.otherwise = block();
+    }
+
+    expect (Token::kw_end, "'end' to close the 'if' on line " + std::to_string (if_line));
+    return std::make_unique<Stmt> (Stmt { std::move (node) });
+}
+
+// `return [expression]`, which must be the last statement in its block
+StmtPtr Parser::return_statement() {
+    advance();
+
+    const auto is_statement_start = [this] {
+        return _current.type == Token::kw_print || _current.type == Token::kw_var
+               || _current.type == Token::kw_return;
+    };
+    if (is_statement_start())
+        fail ("'return' must be the last statement in its block");
+
+    ExprPtr value;
+    if (! at_block_end() && _current.type != Token::semicolon)
+        value = expression();
+
+    skip_semicolons();
+    if (! at_block_end()) {
+        if (is_statement_start() || _current.type == Token::identifier)
+            fail ("'return' must be the last statement in its block");
+        error ("end of input after 'return'");
+    }
+    return make_stmt<Return> (std::move (value));
+}
+
 ExprPtr Parser::expression() {
-    return additive();
+    return logical_or();
+}
+
+ExprPtr Parser::logical_or() {
+    auto expr = logical_and();
+    while (_current.type == Token::kw_or) {
+        advance();
+        expr = make_expr<Logical> (std::move (expr), Token::kw_or, logical_and());
+    }
+    return expr;
+}
+
+ExprPtr Parser::logical_and() {
+    auto expr = equality();
+    while (_current.type == Token::kw_and) {
+        advance();
+        expr = make_expr<Logical> (std::move (expr), Token::kw_and, equality());
+    }
+    return expr;
+}
+
+ExprPtr Parser::equality() {
+    auto expr = comparison();
+    while (_current.type == Token::equal || _current.type == Token::not_equal) {
+        const auto op = _current.type;
+        advance();
+        expr = make_expr<Binary> (std::move (expr), op, comparison());
+    }
+    return expr;
+}
+
+ExprPtr Parser::comparison() {
+    auto expr = concat();
+    while (_current.type == Token::less || _current.type == Token::less_equal
+           || _current.type == Token::greater || _current.type == Token::greater_equal) {
+        const auto op = _current.type;
+        advance();
+        expr = make_expr<Binary> (std::move (expr), op, concat());
+    }
+    return expr;
+}
+
+// Right-associative: a .. b .. c is a .. (b .. c)
+ExprPtr Parser::concat() {
+    auto expr = additive();
+    if (_current.type == Token::concat) {
+        advance();
+        return make_expr<Binary> (std::move (expr), Token::concat, concat());
+    }
+    return expr;
 }
 
 ExprPtr Parser::additive() {
     auto expr = multiplicative();
     while (_current.type == Token::add || _current.type == Token::subtract) {
-        char op = _current.lexeme[0];
+        const auto op = _current.type;
         advance();
         expr = make_expr<Binary> (std::move (expr), op, multiplicative());
     }
@@ -103,20 +298,49 @@ ExprPtr Parser::additive() {
 }
 
 ExprPtr Parser::multiplicative() {
-    auto expr = primary();
-    while (_current.type == Token::multiply || _current.type == Token::divide) {
-        char op = _current.lexeme[0];
+    auto expr = unary();
+    while (_current.type == Token::multiply || _current.type == Token::divide || _current.type == Token::modulo) {
+        const auto op = _current.type;
         advance();
-        expr = make_expr<Binary> (std::move (expr), op, primary());
+        expr = make_expr<Binary> (std::move (expr), op, unary());
     }
     return expr;
 }
 
+// Right-associative: the operand is itself a unary, so `- - x` and `not not x` nest
+ExprPtr Parser::unary() {
+    if (_current.type == Token::subtract || _current.type == Token::kw_not) {
+        const auto op = _current.type;
+        advance();
+        return make_expr<Unary> (op, unary());
+    }
+    return primary();
+}
+
 ExprPtr Parser::primary() {
     if (_current.type == Token::number) {
-        double value = to_number (_current.lexeme);
+        auto value = to_number (_current.lexeme);
+        if (! value)
+            fail ("integer literal '" + std::string (_current.lexeme) + "' is too large");
         advance();
-        return make_expr<Number> (value);
+        return make_expr<Literal> (*value);
+    }
+
+    if (_current.type == Token::string) {
+        const Value value { _strings.intern (string_value (_current)) };
+        advance();
+        return make_expr<Literal> (value);
+    }
+
+    if (_current.type == Token::kw_true || _current.type == Token::kw_false) {
+        const bool value = _current.type == Token::kw_true;
+        advance();
+        return make_expr<Literal> (Value (value));
+    }
+
+    if (_current.type == Token::kw_nil) {
+        advance();
+        return make_expr<Literal> (Value());
     }
 
     if (_current.type == Token::lparen) {
@@ -131,6 +355,9 @@ ExprPtr Parser::primary() {
         advance();
         return make_expr<Variable> (name);
     }
+
+    if (_current.type == Token::error && _current.lexeme.starts_with ('"'))
+        fail ("unterminated string");
 
     error ("an expression");
 }

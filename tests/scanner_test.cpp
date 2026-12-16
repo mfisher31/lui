@@ -128,3 +128,196 @@ TEST (Scanner, Positions) {
     EXPECT_EQ (tokens[1].position, 3u);
     EXPECT_EQ (tokens[2].position, 5u);
 }
+
+TEST (Scanner, LiteralKeywords) {
+    auto tokens = scan ("true false nil");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[0].type, Token::kw_true);
+    EXPECT_EQ (tokens[1].type, Token::kw_false);
+    EXPECT_EQ (tokens[2].type, Token::kw_nil);
+}
+
+TEST (Scanner, LiteralKeywordPrefixIsAnIdentifier) {
+    auto tokens = scan ("truth nilly falsey");
+    ASSERT_EQ (tokens.size(), 3u);
+    for (const auto& token : tokens)
+        EXPECT_EQ (token.type, Token::identifier);
+}
+
+TEST (Scanner, Modulo) {
+    auto tokens = scan ("7%3");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[1].type, Token::modulo);
+    EXPECT_EQ (tokens[1].lexeme, "%");
+}
+
+TEST (Scanner, NotKeyword) {
+    auto tokens = scan ("not nothing");
+    ASSERT_EQ (tokens.size(), 2u);
+    EXPECT_EQ (tokens[0].type, Token::kw_not);
+    EXPECT_EQ (tokens[1].type, Token::identifier);
+}
+
+TEST (Scanner, String) {
+    auto tokens = scan ("\"hi\"");
+    ASSERT_EQ (tokens.size(), 1u);
+    EXPECT_EQ (tokens[0].type, Token::string);
+    EXPECT_EQ (tokens[0].lexeme, "\"hi\"");   // the quotes are part of the lexeme
+}
+
+TEST (Scanner, EmptyString) {
+    auto tokens = scan ("\"\"");
+    ASSERT_EQ (tokens.size(), 1u);
+    EXPECT_EQ (tokens[0].type, Token::string);
+}
+
+TEST (Scanner, StringFollowedByTokens) {
+    auto tokens = scan ("print \"a b\" + 1");
+    ASSERT_EQ (tokens.size(), 4u);
+    EXPECT_EQ (tokens[1].type, Token::string);
+    EXPECT_EQ (tokens[1].lexeme, "\"a b\"");
+    EXPECT_EQ (tokens[1].position, 6u);
+    EXPECT_EQ (tokens[2].type, Token::add);
+}
+
+TEST (Scanner, EscapedQuoteDoesNotEndString) {
+    auto tokens = scan (R"("say \"hi\"")");
+    ASSERT_EQ (tokens.size(), 1u);
+    EXPECT_EQ (tokens[0].type, Token::string);
+    EXPECT_EQ (tokens[0].lexeme, R"("say \"hi\"")");
+}
+
+TEST (Scanner, EscapedBackslashBeforeQuote) {
+    // "a\\" is a complete string: the backslash escapes the backslash, not the quote
+    auto tokens = scan (R"("a\\" x)");
+    ASSERT_EQ (tokens.size(), 2u);
+    EXPECT_EQ (tokens[0].type, Token::string);
+    EXPECT_EQ (tokens[0].lexeme, R"("a\\")");
+    EXPECT_EQ (tokens[1].type, Token::identifier);
+}
+
+TEST (Scanner, UnterminatedStringIsAnError) {
+    auto tokens = scan ("\"hi");
+    ASSERT_EQ (tokens.size(), 1u);
+    EXPECT_EQ (tokens[0].type, Token::error);
+    EXPECT_EQ (tokens[0].lexeme, "\"hi");
+}
+
+TEST (Scanner, EscapedClosingQuoteLeavesStringUnterminated) {
+    auto tokens = scan (R"("hi\")");
+    ASSERT_EQ (tokens.size(), 1u);
+    EXPECT_EQ (tokens[0].type, Token::error);
+}
+
+TEST (Scanner, NewlineEndsAnUnterminatedString) {
+    auto tokens = scan ("\"hi\nprint 1");
+    ASSERT_GE (tokens.size(), 1u);
+    EXPECT_EQ (tokens[0].type, Token::error);
+    EXPECT_EQ (tokens[0].lexeme, "\"hi");
+    // Scanning carries on from the next line
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[1].type, Token::kw_print);
+}
+
+TEST (Scanner, Concat) {
+    auto tokens = scan ("\"a\" .. \"b\"");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[1].type, Token::concat);
+    EXPECT_EQ (tokens[1].lexeme, "..");
+}
+
+TEST (Scanner, ConcatAfterIntWithoutSpaces) {
+    // 1..2 is 1 .. 2, not the double 1. followed by .2
+    auto tokens = scan ("1..2");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[0].type, Token::number);
+    EXPECT_EQ (tokens[0].lexeme, "1");
+    EXPECT_EQ (tokens[1].type, Token::concat);
+    EXPECT_EQ (tokens[2].type, Token::number);
+    EXPECT_EQ (tokens[2].lexeme, "2");
+}
+
+TEST (Scanner, ConcatAfterDoubleWithoutSpaces) {
+    auto tokens = scan ("1.5..2");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[0].lexeme, "1.5");
+    EXPECT_EQ (tokens[1].type, Token::concat);
+    EXPECT_EQ (tokens[2].lexeme, "2");
+}
+
+TEST (Scanner, ConcatBeforeLeadingDotNumber) {
+    // x...5 is x .. .5
+    auto tokens = scan ("x...5");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[1].type, Token::concat);
+    EXPECT_EQ (tokens[2].type, Token::number);
+    EXPECT_EQ (tokens[2].lexeme, ".5");
+}
+
+TEST (Scanner, ConcatBetweenIdentifiers) {
+    auto tokens = scan ("a..b");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[0].type, Token::identifier);
+    EXPECT_EQ (tokens[1].type, Token::concat);
+    EXPECT_EQ (tokens[2].type, Token::identifier);
+}
+
+TEST (Scanner, ComparisonOperators) {
+    auto tokens = scan ("== != < <= > >= =");
+    ASSERT_EQ (tokens.size(), 7u);
+    EXPECT_EQ (tokens[0].type, Token::equal);
+    EXPECT_EQ (tokens[1].type, Token::not_equal);
+    EXPECT_EQ (tokens[2].type, Token::less);
+    EXPECT_EQ (tokens[3].type, Token::less_equal);
+    EXPECT_EQ (tokens[4].type, Token::greater);
+    EXPECT_EQ (tokens[5].type, Token::greater_equal);
+    EXPECT_EQ (tokens[6].type, Token::assign);
+    EXPECT_EQ (tokens[1].lexeme, "!=");
+    EXPECT_EQ (tokens[3].lexeme, "<=");
+}
+
+TEST (Scanner, ComparisonWithoutSpaces) {
+    auto tokens = scan ("a<=b");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[1].type, Token::less_equal);
+}
+
+TEST (Scanner, LoneBangIsAnError) {
+    auto tokens = scan ("!x");
+    ASSERT_EQ (tokens.size(), 2u);
+    EXPECT_EQ (tokens[0].type, Token::error);
+}
+
+TEST (Scanner, AndOrKeywords) {
+    auto tokens = scan ("and or android order");
+    ASSERT_EQ (tokens.size(), 4u);
+    EXPECT_EQ (tokens[0].type, Token::kw_and);
+    EXPECT_EQ (tokens[1].type, Token::kw_or);
+    EXPECT_EQ (tokens[2].type, Token::identifier);
+    EXPECT_EQ (tokens[3].type, Token::identifier);
+}
+
+TEST (Scanner, ReturnKeyword) {
+    auto tokens = scan ("return returned");
+    ASSERT_EQ (tokens.size(), 2u);
+    EXPECT_EQ (tokens[0].type, Token::kw_return);
+    EXPECT_EQ (tokens[1].type, Token::identifier);
+}
+
+TEST (Scanner, Semicolon) {
+    auto tokens = scan ("x = 1; print x;");
+    ASSERT_EQ (tokens.size(), 7u);
+    EXPECT_EQ (tokens[3].type, Token::semicolon);
+    EXPECT_EQ (tokens[6].type, Token::semicolon);
+}
+
+TEST (Scanner, IfKeywords) {
+    auto tokens = scan ("if then elseif else end endless");
+    ASSERT_EQ (tokens.size(), 6u);
+    EXPECT_EQ (tokens[0].type, Token::kw_if);
+    EXPECT_EQ (tokens[1].type, Token::kw_then);
+    EXPECT_EQ (tokens[2].type, Token::kw_elseif);
+    EXPECT_EQ (tokens[3].type, Token::kw_else);
+    EXPECT_EQ (tokens[4].type, Token::kw_end);
+    EXPECT_EQ (tokens[5].type, Token::identifier);
+}

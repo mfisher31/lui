@@ -9,18 +9,41 @@ struct Token {
         subtract,
         multiply,
         divide,
+        modulo,
+        concat,
 
         assign,
 
+        equal,         // ==
+        not_equal,     // !=
+        less,          // <
+        less_equal,    // <=
+        greater,       // >
+        greater_equal, // >=
+
         lparen,
         rparen,
+        semicolon,
 
         number,
+        string,
         identifier,
 
         // keywords: prefixed because most (if, for, and, not...) are C++ keywords too
         kw_print,
         kw_var,
+        kw_true,
+        kw_false,
+        kw_nil,
+        kw_not,
+        kw_and,
+        kw_or,
+        kw_return,
+        kw_if,
+        kw_then,
+        kw_elseif,
+        kw_else,
+        kw_end,
 
         end,
         error

@@ -4,9 +4,21 @@
 #include "scanner.hpp"
 
 namespace {
-constexpr std::array<std::pair<std::string_view, Token::Type>, 2> keywords { {
+constexpr std::array<std::pair<std::string_view, Token::Type>, 14> keywords { {
     { "print", Token::kw_print },
     { "var", Token::kw_var },
+    { "true", Token::kw_true },
+    { "false", Token::kw_false },
+    { "nil", Token::kw_nil },
+    { "not", Token::kw_not },
+    { "and", Token::kw_and },
+    { "or", Token::kw_or },
+    { "return", Token::kw_return },
+    { "if", Token::kw_if },
+    { "then", Token::kw_then },
+    { "elseif", Token::kw_elseif },
+    { "else", Token::kw_else },
+    { "end", Token::kw_end },
 } };
 
 bool is_alpha (char c) {
@@ -43,6 +55,8 @@ Token Scanner::next() {
             return number();
         if (is_alpha (c))
             return identifier();
+        if (c == '"')
+            return string_literal();
 
         switch (c) {
             case '+':
@@ -57,16 +71,34 @@ Token Scanner::next() {
             case '/':
                 return make (Token::divide);
                 break;
+            case '%':
+                return make (Token::modulo);
+                break;
+            case '.':
+                // A lone '.' (not starting a number) is only valid as ".."
+                if (peak() == '.') {
+                    advance();
+                    return make (Token::concat);
+                }
+                return make (Token::error);
             case '(':
                 return make (Token::lparen);
                 break;
             case ')':
                 return make (Token::rparen);
                 break;
+            case ';':
+                return make (Token::semicolon);
 
             case '=':
-                return make (Token::assign);
-                break;
+                return make (match ('=') ? Token::equal : Token::assign);
+            case '!':
+                // `not` is the logical operator; '!' only appears in "!="
+                return make (match ('=') ? Token::not_equal : Token::error);
+            case '<':
+                return make (match ('=') ? Token::less_equal : Token::less);
+            case '>':
+                return make (match ('=') ? Token::greater_equal : Token::greater);
 
             default:
                 return make (Token::error);
@@ -92,6 +124,19 @@ char Scanner::peak() const {
     return _current < _code.size() ? _code.at (_current) : '\0';
 }
 
+// Consumes the next character if it's `expected`
+bool Scanner::match (char expected) {
+    if (peak() != expected)
+        return false;
+    ++_current;
+    return true;
+}
+
+// The character after peak()
+char Scanner::peak_next() const {
+    return _current + 1 < _code.size() ? _code.at (_current + 1) : '\0';
+}
+
 void Scanner::skip_whitespace() {
     while (is_whitespace (peak())) {
         ++_current;
@@ -109,9 +154,34 @@ Token Scanner::make (Token::Type type) const {
 Token Scanner::number() {
     // next() already consumed the first character; count it if it was the dot
     int pc = _code[_start] == '.' ? 1 : 0;
-    while (is_number (peak(), pc))
+    while (is_number (peak(), pc)) {
+        // A '.' followed by another '.' is the concatenation operator, not
+        // part of the number: 1..2 is 1 .. 2
+        if (peak() == '.' && peak_next() == '.')
+            break;
         ++_current;
+    }
     return make (Token::number);
+}
+
+// A string literal, quotes included in the lexeme. Escape sequences are left
+// for the parser to decode; here a backslash only stops the next character
+// from ending the string, so "a\"b" is one token. A string that reaches a
+// newline or the end of the input without its closing quote is an error token.
+Token Scanner::string_literal() {
+    while (! is_end()) {
+        const char c = peak();
+        if (c == '"') {
+            ++_current;
+            return make (Token::string);
+        }
+        if (c == '\n')
+            break;
+        ++_current;
+        if (c == '\\' && ! is_end() && peak() != '\n')
+            ++_current;
+    }
+    return make (Token::error);
 }
 
 Token Scanner::identifier() {

@@ -4,21 +4,25 @@
 #include <variant>
 #include <vector>
 
+#include "token.hpp"
+#include "value.hpp"
+
 struct Expr;
 using ExprPtr = std::unique_ptr<Expr>;
 
-struct Number {
-    double value { 0.0 };
+// A literal value: a number (int or double, decided by its form), true, false or nil
+struct Literal {
+    Value value;
 };
 
 struct Unary {
-    char op;
+    Token::Type op; // Token::subtract or Token::kw_not
     ExprPtr operand;
 };
 
 struct Binary {
     ExprPtr lhs;
-    char op;
+    Token::Type op; // the operator's token, such as Token::add or Token::less_equal
     ExprPtr rhs;
 };
 
@@ -26,7 +30,15 @@ struct Variable {
     std::string name;
 };
 
-using ExprNode = std::variant<Number, Unary, Binary, Variable>;
+// `and` / `or`. Separate from Binary because the right side is only evaluated
+// when it's needed (short-circuit), so it can't be evaluated up front.
+struct Logical {
+    ExprPtr lhs;
+    Token::Type op; // Token::kw_and or Token::kw_or
+    ExprPtr rhs;
+};
+
+using ExprNode = std::variant<Literal, Unary, Binary, Logical, Variable>;
 
 struct Expr {
     ExprNode node;
@@ -41,13 +53,33 @@ ExprPtr make_expr (Args&&... args) {
 struct Stmt;
 using StmtPtr = std::unique_ptr<Stmt>;
 
-struct If {};
+// A sequence of statements with its own scope
+using Block = std::vector<StmtPtr>;
+
+// if c then ... elseif c then ... else ... end
+struct If {
+    struct Branch {
+        ExprPtr condition;
+        Block body;
+    };
+    std::vector<Branch> branches; // the `if` branch, then each `elseif`, in order
+    Block otherwise;              // the `else` block; empty if there is none
+};
+
 struct For {};
-struct Return {};
+// `return [expression]`: must be the last statement in its block
+struct Return {
+    ExprPtr value; // null for a bare `return`, which gives nil
+};
 struct ExprStmt {};
 struct VarAssign {
     std::string name;
     ExprPtr init;
+};
+
+struct Assign {
+    std::string name;
+    ExprPtr expr;
 };
 
 // Temporary: replaced by a built-in print() function once functions exist
@@ -55,7 +87,7 @@ struct Print {
     ExprPtr expr;
 };
 
-using StmtNode = std::variant<If, For, Return, VarAssign, Print>;
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, Print>;
 
 struct Stmt {
     StmtNode node;
@@ -68,4 +100,5 @@ StmtPtr make_stmt (Args&&... args) {
         std::move (node) });
 }
 
-using Program = std::vector<StmtPtr>;
+// A whole script: the top-level block
+using Program = Block;

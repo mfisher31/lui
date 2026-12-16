@@ -8,7 +8,11 @@ FetchContent_MakeAvailable(googletest)
 
 add_executable(lang_tests
     interpreter_test.cpp
+    parser_test.cpp
     scanner_test.cpp
+    source_test.cpp
+    stringtable_test.cpp
+    value_test.cpp
 )
 target_link_libraries(lang_tests PRIVATE langcore lang_warnings GTest::gtest_main)
 

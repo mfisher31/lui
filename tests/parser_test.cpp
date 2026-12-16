@@ -1,0 +1,409 @@
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+#include <gtest/gtest.h>
+
+#include "parser.hpp"
+
+namespace {
+    // Shared by every test here. Values returned by literal() point into it,
+    // so it must outlive them.
+    StringTable strings;
+
+    ExprPtr parse (std::string_view code) {
+        return Parser::parse_expression (code, strings);
+    }
+
+    // Parses `code` as a single literal and returns its value
+    Value literal (std::string_view code) {
+        auto expr = parse (code);
+        return std::get<Literal> (expr->node).value;
+    }
+
+    // The message of the error parsing `code` throws, or "" if it doesn't throw
+    std::string parse_error (std::string_view code) {
+        try {
+            parse (code);
+        } catch (const std::runtime_error& e) {
+            return e.what();
+        }
+        return "";
+    }
+}
+
+TEST (Parser, IntLiteral) {
+    Value v = literal ("42");
+    EXPECT_TRUE (v.is_int());
+    EXPECT_EQ (v.as_int(), 42);
+}
+
+TEST (Parser, ZeroIsInt) {
+    EXPECT_TRUE (literal ("0").is_int());
+}
+
+TEST (Parser, DoubleLiterals) {
+    for (std::string_view code : { "5.0", "5.", ".5", "2.25" }) {
+        SCOPED_TRACE (code);
+        EXPECT_TRUE (literal (code).is_double());
+    }
+    EXPECT_EQ (literal ("5.0").as_double(), 5.0);
+    EXPECT_EQ (literal ("5.").as_double(), 5.0);
+    EXPECT_EQ (literal (".5").as_double(), 0.5);
+    EXPECT_EQ (literal ("2.25").as_double(), 2.25);
+}
+
+TEST (Parser, LargestIntLiteral) {
+    Value v = literal ("9223372036854775807");
+    EXPECT_TRUE (v.is_int());
+    EXPECT_EQ (v.as_int(), 9223372036854775807);
+}
+
+TEST (Parser, IntLiteralTooLargeIsAnError) {
+    EXPECT_EQ (parse_error ("9223372036854775808"),
+               "error:1:1 integer literal '9223372036854775808' is too large");
+    EXPECT_EQ (parse_error ("1 + 99999999999999999999"),
+               "error:1:5 integer literal '99999999999999999999' is too large");
+}
+
+TEST (Parser, LargeDoubleLiteralIsFine) {
+    Value v = literal ("9223372036854775808.0");
+    EXPECT_TRUE (v.is_double());
+}
+
+TEST (Parser, BoolLiterals) {
+    Value t = literal ("true");
+    Value f = literal ("false");
+    ASSERT_TRUE (t.is_bool());
+    ASSERT_TRUE (f.is_bool());
+    EXPECT_TRUE (t.as_bool());
+    EXPECT_FALSE (f.as_bool());
+}
+
+TEST (Parser, NilLiteral) {
+    EXPECT_TRUE (literal ("nil").is_nil());
+}
+
+TEST (Parser, ModuloIsMultiplicative) {
+    // % binds like * and /: 1 + 7 % 3 is 1 + (7 % 3)
+    auto expr = parse ("1 + 7 % 3");
+    const auto& add = std::get<Binary> (expr->node);
+    EXPECT_EQ (add.op, Token::add);
+    EXPECT_EQ (std::get<Binary> (add.rhs->node).op, Token::modulo);
+}
+
+TEST (Parser, UnaryMinus) {
+    auto expr = parse ("-5");
+    const auto& u = std::get<Unary> (expr->node);
+    EXPECT_EQ (u.op, Token::subtract);
+    EXPECT_EQ (std::get<Literal> (u.operand->node).value.as_int(), 5);
+}
+
+TEST (Parser, Not) {
+    auto expr = parse ("not true");
+    EXPECT_EQ (std::get<Unary> (expr->node).op, Token::kw_not);
+}
+
+TEST (Parser, UnaryBindsTighterThanBinary) {
+    // -2 * 3 is (-2) * 3, and 1 - -2 is 1 - (-2)
+    auto mul = parse ("-2 * 3");
+    const auto& m = std::get<Binary> (mul->node);
+    EXPECT_EQ (m.op, Token::multiply);
+    EXPECT_EQ (std::get<Unary> (m.lhs->node).op, Token::subtract);
+
+    auto sub = parse ("1 - -2");
+    const auto& s = std::get<Binary> (sub->node);
+    EXPECT_EQ (s.op, Token::subtract);
+    EXPECT_EQ (std::get<Unary> (s.rhs->node).op, Token::subtract);
+}
+
+TEST (Parser, UnaryNests) {
+    auto expr = parse ("not not x");
+    const auto& outer = std::get<Unary> (expr->node);
+    EXPECT_EQ (std::get<Unary> (outer.operand->node).op, Token::kw_not);
+}
+
+TEST (Parser, UnaryWithoutOperandIsAnError) {
+    EXPECT_EQ (parse_error ("-"), "error:1:2 expected an expression, found end of input");
+    EXPECT_EQ (parse_error ("not"), "error:1:4 expected an expression, found end of input");
+}
+
+// ---------------------------------------------------------------------------
+// String literals
+
+TEST (Parser, StringLiteral) {
+    Value v = literal ("\"hi\"");
+    ASSERT_TRUE (v.is_string());
+    EXPECT_EQ (v.as_string()->view(), "hi");
+}
+
+TEST (Parser, EmptyStringLiteral) {
+    Value v = literal ("\"\"");
+    ASSERT_TRUE (v.is_string());
+    EXPECT_EQ (v.as_string()->length(), 0u);
+}
+
+TEST (Parser, StringLiteralsAreInterned) {
+    EXPECT_EQ (literal ("\"freq\"").as_string(), literal ("\"freq\"").as_string());
+}
+
+TEST (Parser, StringEscapes) {
+    EXPECT_EQ (literal (R"("a\nb")").as_string()->view(), "a\nb");
+    EXPECT_EQ (literal (R"("a\tb")").as_string()->view(), "a\tb");
+    EXPECT_EQ (literal (R"("a\\b")").as_string()->view(), "a\\b");
+    EXPECT_EQ (literal (R"("say \"hi\"")").as_string()->view(), "say \"hi\"");
+    EXPECT_EQ (literal (R"("\\")").as_string()->view(), "\\");
+    EXPECT_EQ (literal (R"("\n\n")").as_string()->view(), "\n\n");
+}
+
+TEST (Parser, InvalidEscapeIsAnError) {
+    // The column points at the backslash
+    EXPECT_EQ (parse_error (R"("ab\qc")"), "error:1:4 invalid escape sequence '\\q' in string");
+    EXPECT_EQ (parse_error (R"(1 + "\x41")"), "error:1:6 invalid escape sequence '\\x' in string");
+}
+
+TEST (Parser, UnterminatedStringIsAnError) {
+    EXPECT_EQ (parse_error ("\"hi"), "error:1:1 unterminated string");
+    EXPECT_EQ (parse_error ("1 + \"hi"), "error:1:5 unterminated string");
+}
+
+// ---------------------------------------------------------------------------
+// Concatenation
+
+TEST (Parser, ConcatBindsLooserThanAdditive) {
+    // "n" .. 1 + 2 is "n" .. (1 + 2)
+    auto expr = parse ("\"n\" .. 1 + 2");
+    const auto& c = std::get<Binary> (expr->node);
+    EXPECT_EQ (c.op, Token::concat);
+    EXPECT_EQ (std::get<Binary> (c.rhs->node).op, Token::add);
+}
+
+TEST (Parser, ConcatIsRightAssociative) {
+    // a .. b .. c is a .. (b .. c)
+    auto expr = parse ("a .. b .. c");
+    const auto& outer = std::get<Binary> (expr->node);
+    EXPECT_EQ (outer.op, Token::concat);
+    EXPECT_TRUE (std::holds_alternative<Variable> (outer.lhs->node));
+    EXPECT_EQ (std::get<Binary> (outer.rhs->node).op, Token::concat);
+}
+
+TEST (Parser, ConcatWithoutRightOperandIsAnError) {
+    EXPECT_EQ (parse_error ("\"a\" .."), "error:1:7 expected an expression, found end of input");
+}
+
+// ---------------------------------------------------------------------------
+// Comparison
+
+TEST (Parser, ComparisonOperators) {
+    for (auto [code, op] : { std::pair { "1 == 2", Token::equal }, { "1 != 2", Token::not_equal },
+                             { "1 < 2", Token::less }, { "1 <= 2", Token::less_equal },
+                             { "1 > 2", Token::greater }, { "1 >= 2", Token::greater_equal } }) {
+        SCOPED_TRACE (code);
+        EXPECT_EQ (std::get<Binary> (parse (code)->node).op, op);
+    }
+}
+
+TEST (Parser, ComparisonBindsLooserThanArithmeticAndConcat) {
+    // 1 + 2 < 4 is (1 + 2) < 4, and "a" .. "b" < "c" is ("a" .. "b") < "c"
+    auto arith = parse ("1 + 2 < 4");
+    const auto& a = std::get<Binary> (arith->node);
+    EXPECT_EQ (a.op, Token::less);
+    EXPECT_EQ (std::get<Binary> (a.lhs->node).op, Token::add);
+
+    auto cat = parse ("\"a\" .. \"b\" < \"c\"");
+    const auto& c = std::get<Binary> (cat->node);
+    EXPECT_EQ (c.op, Token::less);
+    EXPECT_EQ (std::get<Binary> (c.lhs->node).op, Token::concat);
+}
+
+TEST (Parser, EqualityBindsLooserThanComparison) {
+    // a < b == c < d is (a < b) == (c < d)
+    auto expr = parse ("a < b == c < d");
+    const auto& eq = std::get<Binary> (expr->node);
+    EXPECT_EQ (eq.op, Token::equal);
+    EXPECT_EQ (std::get<Binary> (eq.lhs->node).op, Token::less);
+    EXPECT_EQ (std::get<Binary> (eq.rhs->node).op, Token::less);
+}
+
+TEST (Parser, ComparisonIsLeftAssociative) {
+    // 1 < 2 < 3 is (1 < 2) < 3
+    auto expr = parse ("1 < 2 < 3");
+    const auto& outer = std::get<Binary> (expr->node);
+    EXPECT_EQ (std::get<Binary> (outer.lhs->node).op, Token::less);
+}
+
+// ---------------------------------------------------------------------------
+// and / or
+
+TEST (Parser, AndOr) {
+    EXPECT_EQ (std::get<Logical> (parse ("a and b")->node).op, Token::kw_and);
+    EXPECT_EQ (std::get<Logical> (parse ("a or b")->node).op, Token::kw_or);
+}
+
+TEST (Parser, AndBindsTighterThanOr) {
+    // a or b and c is a or (b and c)
+    auto expr = parse ("a or b and c");
+    const auto& o = std::get<Logical> (expr->node);
+    EXPECT_EQ (o.op, Token::kw_or);
+    EXPECT_EQ (std::get<Logical> (o.rhs->node).op, Token::kw_and);
+}
+
+TEST (Parser, AndOrBindLooserThanEquality) {
+    // a == 1 and b < 2 is (a == 1) and (b < 2)
+    auto expr = parse ("a == 1 and b < 2");
+    const auto& a = std::get<Logical> (expr->node);
+    EXPECT_EQ (std::get<Binary> (a.lhs->node).op, Token::equal);
+    EXPECT_EQ (std::get<Binary> (a.rhs->node).op, Token::less);
+}
+
+TEST (Parser, AndOrAreLeftAssociative) {
+    auto expr = parse ("a or b or c");
+    const auto& outer = std::get<Logical> (expr->node);
+    EXPECT_TRUE (std::holds_alternative<Logical> (outer.lhs->node));
+    EXPECT_TRUE (std::holds_alternative<Variable> (outer.rhs->node));
+}
+
+// ---------------------------------------------------------------------------
+// return
+
+namespace {
+    std::string program_error (std::string_view code) {
+        try {
+            Parser::parse (code, strings);
+        } catch (const std::runtime_error& e) {
+            return e.what();
+        }
+        return "";
+    }
+}
+
+TEST (Parser, ReturnWithValue) {
+    auto program = Parser::parse ("return 1 + 2", strings);
+    ASSERT_EQ (program.size(), 1u);
+    const auto& r = std::get<Return> (program[0]->node);
+    ASSERT_NE (r.value, nullptr);
+    EXPECT_EQ (std::get<Binary> (r.value->node).op, Token::add);
+}
+
+TEST (Parser, BareReturn) {
+    auto program = Parser::parse ("print 1 return", strings);
+    ASSERT_EQ (program.size(), 2u);
+    EXPECT_EQ (std::get<Return> (program[1]->node).value, nullptr);
+}
+
+TEST (Parser, ReturnValueOnNextLine) {
+    // Newlines don't end statements, so the next line is the returned value
+    auto program = Parser::parse ("return\n1 + 2", strings);
+    ASSERT_EQ (program.size(), 1u);
+    EXPECT_NE (std::get<Return> (program[0]->node).value, nullptr);
+}
+
+TEST (Parser, StatementAfterReturnIsAnError) {
+    EXPECT_EQ (program_error ("return 1 print 2"), "error:1:10 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return 1\nx = 2"), "error:2:1 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return\nvar x = 2"), "error:2:1 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return return"), "error:1:8 'return' must be the last statement in its block");
+}
+
+TEST (Parser, TrailingInputAfterReturnIsAnError) {
+    EXPECT_EQ (program_error ("return 1 2"), "error:1:10 expected end of input after 'return', found '2'");
+}
+
+// ---------------------------------------------------------------------------
+// Semicolons
+
+TEST (Parser, SemicolonsAreOptional) {
+    EXPECT_EQ (Parser::parse ("var x = 1 print x", strings).size(), 2u);
+    EXPECT_EQ (Parser::parse ("var x = 1; print x", strings).size(), 2u);
+    EXPECT_EQ (Parser::parse ("var x = 1; print x;", strings).size(), 2u);
+}
+
+TEST (Parser, ExtraSemicolonsAreIgnored) {
+    EXPECT_EQ (Parser::parse (";;var x = 1;;; print x;;", strings).size(), 2u);
+    EXPECT_EQ (Parser::parse (";", strings).size(), 0u);
+    EXPECT_EQ (Parser::parse (";;;", strings).size(), 0u);
+}
+
+TEST (Parser, SemicolonAfterReturn) {
+    auto program = Parser::parse ("return 1;", strings);
+    ASSERT_EQ (program.size(), 1u);
+    EXPECT_NE (std::get<Return> (program[0]->node).value, nullptr);
+
+    auto bare = Parser::parse ("print 1 return;;", strings);
+    ASSERT_EQ (bare.size(), 2u);
+    EXPECT_EQ (std::get<Return> (bare[1]->node).value, nullptr);
+}
+
+TEST (Parser, SemicolonDoesNotAllowStatementsAfterReturn) {
+    EXPECT_EQ (program_error ("return 1; print 2"), "error:1:11 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return; x = 1"), "error:1:9 'return' must be the last statement in its block");
+}
+
+TEST (Parser, SemicolonInsideExpressionIsAnError) {
+    EXPECT_EQ (program_error ("print 1 +; 2"), "error:1:10 expected an expression, found ';'");
+    EXPECT_EQ (program_error ("var x = ;"), "error:1:9 expected an expression, found ';'");
+}
+
+// ---------------------------------------------------------------------------
+// if statements
+
+TEST (Parser, IfThen) {
+    auto program = Parser::parse ("if x then print 1 end", strings);
+    ASSERT_EQ (program.size(), 1u);
+    const auto& node = std::get<If> (program[0]->node);
+    ASSERT_EQ (node.branches.size(), 1u);
+    EXPECT_TRUE (std::holds_alternative<Variable> (node.branches[0].condition->node));
+    EXPECT_EQ (node.branches[0].body.size(), 1u);
+    EXPECT_TRUE (node.otherwise.empty());
+}
+
+TEST (Parser, IfElseifElse) {
+    auto program = Parser::parse ("if a then print 1 elseif b then print 2 print 3 elseif c then else print 4 end", strings);
+    const auto& node = std::get<If> (program[0]->node);
+    ASSERT_EQ (node.branches.size(), 3u);
+    EXPECT_EQ (node.branches[0].body.size(), 1u);
+    EXPECT_EQ (node.branches[1].body.size(), 2u);
+    EXPECT_EQ (node.branches[2].body.size(), 0u);   // empty blocks are allowed
+    EXPECT_EQ (node.otherwise.size(), 1u);
+}
+
+TEST (Parser, NestedIf) {
+    auto program = Parser::parse ("if a then if b then print 1 end print 2 end", strings);
+    const auto& outer = std::get<If> (program[0]->node);
+    ASSERT_EQ (outer.branches[0].body.size(), 2u);
+    EXPECT_TRUE (std::holds_alternative<If> (outer.branches[0].body[0]->node));
+}
+
+TEST (Parser, IfAcrossLinesWithSemicolons) {
+    auto program = Parser::parse ("if a then\n  print 1;\n  print 2;\nend;\nprint 3", strings);
+    ASSERT_EQ (program.size(), 2u);
+    EXPECT_EQ (std::get<If> (program[0]->node).branches[0].body.size(), 2u);
+}
+
+TEST (Parser, IfMissingThenIsAnError) {
+    EXPECT_EQ (program_error ("if x print 1 end"), "error:1:6 expected 'then' after the condition, found 'print'");
+}
+
+TEST (Parser, IfMissingEndIsAnError) {
+    EXPECT_EQ (program_error ("print 0\nif x then\n  print 1"),
+               "error:3:10 expected 'end' to close the 'if' on line 2, found end of input");
+}
+
+TEST (Parser, StrayEndIsAnError) {
+    EXPECT_EQ (program_error ("print 1 end"), "error:1:9 expected a statement, found 'end'");
+    EXPECT_EQ (program_error ("else"), "error:1:1 expected a statement, found 'else'");
+}
+
+TEST (Parser, ReturnAsLastStatementInIfBlock) {
+    auto program = Parser::parse ("if x then return 1 elseif y then return else return 3 end print 4", strings);
+    ASSERT_EQ (program.size(), 2u);
+    const auto& node = std::get<If> (program[0]->node);
+    EXPECT_TRUE (std::holds_alternative<Return> (node.branches[0].body[0]->node));
+    EXPECT_EQ (std::get<Return> (node.branches[1].body[0]->node).value, nullptr);
+    EXPECT_TRUE (std::holds_alternative<Return> (node.otherwise[0]->node));
+}
+
+TEST (Parser, StatementAfterReturnInIfBlockIsAnError) {
+    EXPECT_EQ (program_error ("if x then return 1 print 2 end"),
+               "error:1:20 'return' must be the last statement in its block");
+}
