@@ -14,6 +14,7 @@ public:
 
 private:
     explicit Parser (std::string_view code);
+    std::string_view _code;
     Scanner _scanner;
     Token _current;
 

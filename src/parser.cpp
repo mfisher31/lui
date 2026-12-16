@@ -1,8 +1,10 @@
 #include <charconv>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
 #include "parser.hpp"
+#include "source.hpp"
 #include "syntaxtree.hpp"
 #include "token.hpp"
 
@@ -16,7 +18,8 @@ double to_number (std::string_view lexeme) {
 }
 } // namespace
 Parser::Parser (std::string_view code)
-    : _scanner (code) {
+    : _code (code),
+      _scanner (code) {
     _current = _scanner.next();
 }
 Parser::~Parser() {}
@@ -51,17 +54,15 @@ Token Parser::expect (Token::Type type, std::string_view what) {
 }
 
 void Parser::error (std::string_view what) const {
-    std::string message { "expected " };
-    message += what;
-    message += ", found ";
+    std::ostringstream msg;
+    msg << "error:" << line_col (_code, _current.position);
+    msg << " expected " << what << ", found ";
     if (_current.type == Token::end) {
-        message += "end of input";
+        msg << "end of input";
     } else {
-        message += "'";
-        message += _current.lexeme;
-        message += "'";
+        msg << "'" << _current.lexeme << "'";
     }
-    throw std::runtime_error (message);
+    throw std::runtime_error (msg.str());
 }
 
 StmtPtr Parser::statement() {
