@@ -1,0 +1,27 @@
+#pragma once
+
+#include <string_view>
+
+#include "scanner.hpp"
+#include "syntaxtree.hpp"
+#include "token.hpp"
+
+class Parser final {
+public:
+    ~Parser();
+    static Program parse (std::string_view code);
+    static ExprPtr parse_expression (std::string_view code);
+
+private:
+    explicit Parser(std::string_view code);
+    Scanner _scanner;
+    Token _current;
+
+    void advance();
+
+    StmtPtr statement();
+
+    ExprPtr additive();
+    ExprPtr multiplicative();
+    ExprPtr primary();
+};
