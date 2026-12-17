@@ -1,0 +1,55 @@
+# Statements and scripts
+
+## Statements
+
+A semicolon after a statement is optional, and any number of them may appear between statements. Without semicolons, a statement ends where the next token can't continue it:
+
+```
+var x = 1
+print x
+var y = 2; print y
+```
+
+Newlines have no meaning, so a statement can span several lines.
+
+A semicolon separates statements that could otherwise read as one, such as a statement followed by one that starts with `(`.
+
+## If statements
+
+```
+if x < 0 then
+    print "negative"
+elseif x == 0 then
+    print "zero"
+else
+    print "positive"
+end
+```
+
+- Conditions are tested by [truthiness](types.md#truthiness).
+- Conditions are tested in order, and only the block of the first true one runs. Later conditions are not evaluated.
+- `elseif` and `else` are optional. Any block may be empty.
+- At the start of a statement, `if` begins an `if` statement. Anywhere an expression is expected, it begins a [conditional expression](types.md#conditional-expressions).
+
+## Scope
+
+Each block has its own scope: the body of each `if`, `elseif` and `else` branch, and the whole script.
+
+- A variable declared with `var` is visible from its declaration to the end of the block it's declared in.
+- A variable declared in an inner block shadows a variable with the same name in an outer block, until the inner block ends.
+- Assignment updates the innermost visible variable with that name. Assigning a name that isn't declared in any enclosing block is a runtime error.
+- A declaration's initializer is evaluated before the new variable exists, so `var x = x + 1` in an inner block reads the outer `x`.
+- Declaring a name that's already declared in the same block replaces it.
+
+## Script results
+
+A script can end with `return`, giving a value back to whatever ran it, such as the host program:
+
+```
+var gain = 0.5
+return gain * 2
+```
+
+- `return` with no expression gives `nil`, and so does a script that ends without `return`. `return;` is a bare `return`.
+- `return` must be the last statement in its block. A statement after it is an error. A `return` inside an `if` ends the whole script.
+- Newlines don't end statements, so an expression on the next line is the returned value: `return` followed by `x + 1` on the next line returns `x + 1`.

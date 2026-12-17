@@ -1,0 +1,25 @@
+# Internals
+
+## Execution
+
+A program is parsed into a syntax tree, and then run by one of three execution engines:
+
+| Stage | Engine | Status |
+| --- | --- | --- |
+| 1 | Tree-walking interpreter: runs the syntax tree directly | in progress |
+| 2 | Bytecode virtual machine: the syntax tree is compiled to bytecode, which a register-based VM runs. Instructions name their operands' registers directly, such as `ADD r1, r2, r3` | planned |
+| 3 | Native compilation: the syntax tree is compiled to machine code | planned |
+
+All three engines run every program with the same results. Each later engine is another pass over the same syntax tree, so the scanner, parser and syntax tree are shared by all of them.
+
+Coroutines are implemented with the bytecode virtual machine. Its call frames are stored on the heap, so suspending a coroutine only means saving its frames. The tree-walking interpreter runs on the C++ call stack, which can't be suspended in the middle of a script call.
+
+## Implementation notes
+
+These aren't part of the language.
+
+- **Values** are a tag plus 8 bytes: a number, a bool, or a pointer to a heap object. Copying a value never copies a string or table.
+- **A string** is one heap block: a header (length, hash) followed directly by its bytes and a terminating `0` byte. That's one allocation per string and no extra pointer to follow.
+- **Strings are interned** by a string table: there is only ever one copy of each string, so equality is a pointer comparison and table lookups with string keys are fast. A string's hash is calculated once, when it's created.
+- **Each interpreter owns its string table.** Until there is a garbage collector, the table owns every string and frees them all when the interpreter is destroyed.
+- **Planned:** with the garbage collector, the header gains GC information, and only short strings are interned. Long strings compare by content, and their hash is calculated the first time it's needed.
