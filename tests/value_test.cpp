@@ -752,3 +752,10 @@ TEST (Value, PrintTable) {
     out << Value { &t };
     EXPECT_EQ (out.str().rfind ("table: 0x", 0), 0u) << out.str();
 }
+
+// A pointer of any other type would otherwise convert to bool without a word
+static_assert (! std::is_constructible_v<Value, const char*>);
+static_assert (! std::is_constructible_v<Value, int*>);
+static_assert (! std::is_constructible_v<Value, Value (*) (Interpreter&, std::span<const Value>)>);
+static_assert (std::is_constructible_v<Value, Table*>);
+static_assert (std::is_constructible_v<Value, const NativeFunction*>);

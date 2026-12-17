@@ -10,8 +10,9 @@
 class Parser final {
 public:
     ~Parser();
-    /** Parses a whole program. String literals are interned in `strings`,
-        which must outlive the program. */
+    /** Parses a whole program, and resolves its variables (see resolver.hpp).
+        String literals are interned in `strings`, which must outlive the
+        program. */
     static Program parse (std::string_view code, StringTable& strings);
 
     /** Parses a single expression, for tests and tools. */

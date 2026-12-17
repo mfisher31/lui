@@ -9,6 +9,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(lui_tests
     interpreter_test.cpp
     parser_test.cpp
+    resolver_test.cpp
     scanner_test.cpp
     source_test.cpp
     stringtable_test.cpp

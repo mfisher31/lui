@@ -99,4 +99,12 @@ print (sum_to (100))
 
 print (print)
 
+
+function Printer() 
+    var val = 0;
+    
+end
+
+var t = { 1, 2, 3 }
+print (t[10])
 return "done"

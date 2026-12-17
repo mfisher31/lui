@@ -1,10 +1,12 @@
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <format>
 #include <iostream>
 #include <limits>
+#include <algorithm>
 #include <optional>
 #include <span>
 #include <ostream>
@@ -27,18 +29,20 @@ namespace {
 // print (a, b, ...): writes each argument as `print` shows it, separated
 // by tabs, then a newline. Returns nil.
 Value native_print (Interpreter& i, std::span<const Value> args);
+Value native_len (Interpreter&, std::span<const Value>);
 } // namespace
 
-static const NativeFunction s_print = {
-    .name = "print",
-    .fn   = &native_print
-};
+constexpr std::array<NativeFunction, 2> s_funcs {{
+    {"print", &native_print},
+    {"len", &native_len},
+}};
 
 class Interpreter {
 public:
     explicit Interpreter (std::ostream& out = std::cout)
         : _out (out) {
-        _scopes[0]["print"] = &s_print;
+        for (const auto& f : s_funcs)
+            _globals[f.name] = &f;
     }
 
     std::ostream& out() noexcept { return _out; }
@@ -49,8 +53,12 @@ public:
 
     /** Runs a program and returns its result: the value of its `return`, or
         nil if it doesn't return one. A returned string lives as long as this
-        interpreter. Top-level variables stay defined after it returns. */
+        interpreter. Top-level variables stay defined after it returns. The
+        program must have been resolved, as Parser::parse does. */
     Value run (const Program& program) {
+        // The program's own frame, for locals in its blocks. Its size isn't
+        // recorded, so it grows as declarations need it.
+        FrameScope frame { *this, 0 };
         for (const auto& stmt : program) {
             if (auto returned = execute (*stmt))
                 return *returned;
@@ -99,21 +107,32 @@ public:
         return r.value ? evaluate (*r.value) : Value();
     }
 
-    // Declares the variable in the innermost scope. Declaring a name that's
-    // already declared in the same scope replaces it.
+    // A local declaration stores into its slot; a top-level one defines a
+    // global, replacing any global with the same name
     Outcome operator() (const VarAssign& va) {
-        Value value             = evaluate (*va.init);
-        _scopes.back()[va.name] = value;
+        Value value = evaluate (*va.init);
+        if (va.binding.kind == Binding::local) {
+            const std::size_t at = _base + va.binding.slot;
+            if (at >= _stack.size()) // only the program's frame grows like this
+                _stack.resize (at + 1);
+            _stack[at] = value;
+        } else {
+            _globals[va.name] = value;
+        }
         return std::nullopt;
     }
 
-    // Updates the innermost variable with this name
+    // Assigning a global that was never declared is an error
     Outcome operator() (const Assign& a) {
-        Value value     = evaluate (*a.expr);
-        Value* variable = find (a.name);
-        if (variable == nullptr)
+        Value value = evaluate (*a.expr);
+        if (a.binding.kind == Binding::local) {
+            _stack[_base + a.binding.slot] = value;
+            return std::nullopt;
+        }
+        auto it = _globals.find (a.name);
+        if (it == _globals.end())
             throw std::runtime_error ("cannot assign undefined variable '" + a.name + "'");
-        *variable = value;
+        it->second = value;
         return std::nullopt;
     }
 
@@ -130,10 +149,12 @@ public:
 
     // Expressions
     Value operator() (const Variable& var) {
-        const Value* variable = find (var.name);
-        if (variable == nullptr)
+        if (var.binding.kind == Binding::local)
+            return _stack[_base + var.binding.slot];
+        auto it = _globals.find (var.name);
+        if (it == _globals.end())
             throw std::runtime_error ("undefined variable '" + var.name + "'");
-        return *variable;
+        return it->second;
     }
 
     Value operator() (const Literal& l) {
@@ -235,22 +256,41 @@ public:
     }
 
 private:
-    using Scope = std::unordered_map<std::string, Value>;
-
     std::ostream& _out;
-    StringTable _strings;                                // declared before _scopes, so it's destroyed after the values that point into it
-    std::vector<std::unique_ptr<Table>> _tables;         // every table made, freed with the interpreter until there's a GC; also before _scopes
-    std::vector<Scope> _scopes = std::vector<Scope> (1); // innermost last; the first is the top level
+    StringTable _strings;                        // declared before the values below, so it's destroyed after the values that point into it
+    std::vector<std::unique_ptr<Table>> _tables; // every table made, freed with the interpreter until there's a GC; also before the values
+    std::unordered_map<std::string, Value> _globals;
 
-    // Runs a block in a new scope, which ends with the block even if it
-    // returns or throws
+    // Every frame's slots, one frame after another: the innermost call's frame
+    // is at the end. Slots are addressed by index, never by pointer, because
+    // the vector moves when it grows.
+    std::vector<Value> _stack;
+    std::size_t _base { 0 }; // where the running frame starts in _stack
+
+    // Pushes a frame of `size` slots, all nil, and makes it the running one.
+    // Pops it, and makes the caller's frame the running one again, when it
+    // goes out of scope, even if the code throws.
+    struct FrameScope {
+        Interpreter& interp;
+        std::size_t saved_base;
+        std::size_t base;
+
+        FrameScope (Interpreter& in, std::size_t size)
+            : interp (in), saved_base (in._base), base (in._stack.size()) {
+            interp._stack.resize (base + size);
+            interp._base = base;
+        }
+        ~FrameScope() {
+            interp._stack.resize (base);
+            interp._base = saved_base;
+        }
+        FrameScope (const FrameScope&)            = delete;
+        FrameScope& operator= (const FrameScope&) = delete;
+    };
+
+    // Runs the statements of a block. Its locals already have their slots in
+    // the running frame, so there's nothing to set up or tear down.
     Outcome execute_block (const Block& block) {
-        _scopes.emplace_back();
-        struct PopScope {
-            std::vector<Scope>& scopes;
-            ~PopScope() { scopes.pop_back(); }
-        } pop { _scopes };
-
         for (const auto& stmt : block) {
             if (auto returned = execute (*stmt))
                 return returned;
@@ -258,28 +298,14 @@ private:
         return std::nullopt;
     }
 
-    // Runs a script function. Its body sees only its own scope (parameters and
-    // locals) and the top level, never the caller's locals, so the caller's
-    // scopes are set aside for the call and put back afterwards, even if the
-    // body throws. A missing argument is nil, and extra arguments are ignored.
+    // Runs a script function in a new frame: parameters in slots 0 .. n-1,
+    // then its locals. A missing argument is nil, and extra arguments are
+    // ignored. The body can't see the caller's locals: they're in another frame.
     Value call_script (const Function& f, std::span<const Value> args) {
-        Scope locals;
-        for (std::size_t i = 0; i < f.args.size(); ++i)
-            locals[f.args[i]] = i < args.size() ? args[i] : Value();
-
-        std::vector<Scope> callee;
-        callee.reserve (2);
-        callee.push_back (std::move (_scopes.front())); // the top level, shared by every call
-        callee.push_back (std::move (locals));
-
-        struct RestoreScopes {
-            std::vector<Scope>& current;
-            std::vector<Scope> saved;
-            ~RestoreScopes() {
-                saved.front() = std::move (current.front()); // the top level, with any changes the call made
-                current       = std::move (saved);
-            }
-        } restore { _scopes, std::exchange (_scopes, std::move (callee)) };
+        FrameScope frame { *this, f.frame_size };
+        const std::size_t count = std::min (f.args.size(), args.size());
+        for (std::size_t i = 0; i < count; ++i)
+            _stack[frame.base + i] = args[i];
 
         for (const auto& stmt : f.body) {
             if (auto returned = execute (*stmt))
@@ -291,15 +317,6 @@ private:
     // A new, empty table, owned by this interpreter
     Table* new_table() {
         return _tables.emplace_back (std::make_unique<Table>()).get();
-    }
-
-    // The innermost variable with this name, or null
-    Value* find (const std::string& name) {
-        for (auto scope = _scopes.rbegin(); scope != _scopes.rend(); ++scope) {
-            if (auto it = scope->find (name); it != scope->end())
-                return &it->second;
-        }
-        return nullptr;
     }
 
     // + - * / %
@@ -423,4 +440,16 @@ Value native_print (Interpreter& i, std::span<const Value> args) {
     out << std::endl;
     return Value();
 }
+
+Value native_len (Interpreter&, std::span<const Value> args) {
+    if (args.empty())
+        throw std::runtime_error ("len expects 1 argument");
+    const Value& v = args.front();
+    if (v.is_table())
+        return static_cast<int64_t> (v.as_table()->array_size());
+    if (v.is_string())
+        return static_cast<int64_t> (v.as_string()->length());
+    throw std::runtime_error (std::format ("attempt to get length of a {} value", v.type_name()));
+}
+
 } // namespace

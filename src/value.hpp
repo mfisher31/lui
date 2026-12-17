@@ -38,6 +38,14 @@ public:
     Value (double val) : _value (val) {}
     Value (bool val) : _value (val) {}
 
+    // Any other pointer would silently convert to bool above: refuse it.
+    template <class T>
+        requires (! std::is_convertible_v<T*, const String*>
+                  && ! std::is_convertible_v<T*, const NativeFunction*>
+                  && ! std::is_convertible_v<T*, const Function*>
+                  && ! std::is_convertible_v<T*, Table*>)
+    Value (T*) = delete;
+
     /** A string, which must come from a StringTable that outlives this Value. */
     Value (const String* s) : _value (s) {}
 

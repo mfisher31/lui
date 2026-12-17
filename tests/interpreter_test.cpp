@@ -1165,3 +1165,158 @@ TEST (Interpreter, TableAsAStruct) {
                        "print (v.note, v.gain, v.on)";
     EXPECT_EQ (run (code), "60\t1.0\tfalse\n");
 }
+
+// ---------------------------------------------------------------------------
+// Frames and slots
+
+TEST (Interpreter, TopLevelVariablesCarryOverBetweenPrograms) {
+    std::ostringstream out;
+    Interpreter interpreter { out };
+    const auto first  = Parser::parse ("var x = 1 function f () return x * 10 end", interpreter.strings());
+    const auto second = Parser::parse ("x = x + 1 print (f ())", interpreter.strings());
+    interpreter.run (first);
+    interpreter.run (second);
+    EXPECT_EQ (out.str(), "20\n");
+}
+
+TEST (Interpreter, BlockLocalsDontCarryOverBetweenPrograms) {
+    std::ostringstream out;
+    Interpreter interpreter { out };
+    interpreter.run (Parser::parse ("if true then var inner = 1 end", interpreter.strings()));
+    EXPECT_THROW (interpreter.run (Parser::parse ("print (inner)", interpreter.strings())), std::runtime_error);
+}
+
+TEST (Interpreter, SiblingBlocksReusingASlotDontShareValues) {
+    EXPECT_EQ (run ("function f () if true then var a = 1 print (a) end if true then var b = 2 print (b) end end f ()"),
+               "1\n2\n");
+}
+
+TEST (Interpreter, DeepRecursionGetsAFrameEachCall) {
+    EXPECT_EQ (run ("function depth (n) var here = n if n == 0 then return 0 end return depth (n - 1) + here - n + 1 end "
+                    "print (depth (2000))"),
+               "2000\n");
+}
+
+TEST (Interpreter, FramesArePoppedAfterAnError) {
+    std::ostringstream out;
+    Interpreter interpreter { out };
+    const auto defs = Parser::parse ("function bad (a, b, c) var d = 1 return nil + 1 end "
+                                     "function sum (a, b) return a + b end",
+                                     interpreter.strings());
+    interpreter.run (defs);
+    for (int i = 0; i < 100; ++i)
+        EXPECT_THROW (interpreter.run (Parser::parse ("bad (1, 2, 3)", interpreter.strings())), std::runtime_error);
+    interpreter.run (Parser::parse ("print (sum (2, 3))", interpreter.strings()));
+    EXPECT_EQ (out.str(), "5\n");
+}
+
+TEST (Interpreter, LoopLocalsInsideAFunction) {
+    EXPECT_EQ (run ("function f () var total = 0 var i = 0 while i < 4 do var sq = i * i total = total + sq i = i + 1 end return total end "
+                    "print (f ())"),
+               "14\n");
+}
+
+TEST (Interpreter, LocalFunctionInsideAFunction) {
+    EXPECT_EQ (run ("function outer (x) function twice (y) return y * 2 end return twice (x) + 1 end print (outer (5))"), "11\n");
+}
+
+TEST (Interpreter, ExpressionFunctionsGetFrames) {
+    Interpreter interpreter;
+    auto expr = Parser::parse_expression ("(function (a, b) var c = a + b return c * 2 end) (3, 4)", interpreter.strings());
+    EXPECT_EQ (interpreter.evaluate (*expr), Value (14));
+}
+
+// ---------------------------------------------------------------------------
+// len
+
+TEST (Interpreter, LenOfArray) {
+    EXPECT_EQ (run ("print (len ({}))"), "0\n");
+    EXPECT_EQ (run ("print (len ({ 10, 20, 30 }))"), "3\n");
+}
+
+TEST (Interpreter, LenCountsHolesInTheMiddle) {
+    EXPECT_EQ (run ("print (len ({ 10, nil, 30 }))"), "3\n");
+}
+
+TEST (Interpreter, LenDropsTrailingNils) {
+    EXPECT_EQ (run ("print (len ({ 10, 20, nil }))"), "2\n");
+    EXPECT_EQ (run ("var t = { 10, 20, 30 } t[2] = nil print (len (t))"), "2\n");
+    EXPECT_EQ (run ("var t = { 10, nil, 30 } t[2] = nil print (len (t))"), "1\n");
+}
+
+TEST (Interpreter, LenIgnoresKeysPastAGap) {
+    EXPECT_EQ (run ("var t = {} t[5] = 1 print (len (t))"), "0\n");
+    EXPECT_EQ (run ("var t = {} t[0] = 1 t[2] = 3 print (len (t))"), "1\n");
+}
+
+TEST (Interpreter, LenGrowsWhenAGapIsFilled) {
+    EXPECT_EQ (run ("var t = {} t[0] = 1 t[2] = 3 t[1] = 2 print (len (t))"), "3\n");
+}
+
+TEST (Interpreter, LenIgnoresNonIntegerKeys) {
+    EXPECT_EQ (run ("print (len ({ x = 1, y = 2 }))"), "0\n");
+    EXPECT_EQ (run ("print (len ({ 1, 2, name = \"osc\" }))"), "2\n");
+    EXPECT_EQ (run ("var t = {} t[-1] = 1 t[0.5] = 2 print (len (t))"), "0\n");
+}
+
+TEST (Interpreter, LenCountsWholeNumberDoubleKeys) {
+    EXPECT_EQ (run ("var t = {} t[0.0] = 1 t[1.0] = 2 print (len (t))"), "2\n");
+}
+
+TEST (Interpreter, LenAfterAFillLoop) {
+    EXPECT_EQ (run (R"(
+        var t = {}
+        var i = 0
+        while i < 10 do t[i] = i * i i = i + 1 end
+        print (len (t))
+        print (t[len (t) - 1])
+    )"),
+               "10\n81\n");
+}
+
+TEST (Interpreter, LenWalksAnArray) {
+    EXPECT_EQ (run (R"(
+        var t = { 1, 2, 3, 4 }
+        var sum = 0
+        var i = 0
+        while i < len (t) do sum = sum + t[i] i = i + 1 end
+        print (sum)
+    )"),
+               "10\n");
+}
+
+TEST (Interpreter, LenOfString) {
+    EXPECT_EQ (run ("print (len (\"\"))"), "0\n");
+    EXPECT_EQ (run ("print (len (\"hello\"))"), "5\n");
+    EXPECT_EQ (run ("print (len (\"a\" .. \"bc\"))"), "3\n");
+}
+
+TEST (Interpreter, LenOfStringCountsBytes) {
+    EXPECT_EQ (run ("print (len (\"a\\tb\"))"), "3\n");
+}
+
+TEST (Interpreter, LenReturnsAnInt) {
+    EXPECT_EQ (run ("print (len ({ 1, 2 }) / 2)"), "1.0\n");
+    EXPECT_EQ (run ("print (len ({ 1, 2 }) * 2)"), "4\n");
+}
+
+TEST (Interpreter, LenOfOtherTypesIsAnError) {
+    EXPECT_EQ (run_error ("len (1)"), "attempt to get length of a int value");
+    EXPECT_EQ (run_error ("len (1.5)"), "attempt to get length of a double value");
+    EXPECT_EQ (run_error ("len (nil)"), "attempt to get length of a nil value");
+    EXPECT_EQ (run_error ("len (true)"), "attempt to get length of a bool value");
+    EXPECT_EQ (run_error ("len (print)"), "attempt to get length of a function value");
+}
+
+TEST (Interpreter, LenWithoutAnArgumentIsAnError) {
+    EXPECT_EQ (run_error ("len ()"), "len expects 1 argument");
+}
+
+TEST (Interpreter, LenIgnoresExtraArguments) {
+    EXPECT_EQ (run ("print (len ({ 1 }, { 1, 2 }))"), "1\n");
+}
+
+TEST (Interpreter, LenIsAnOrdinaryGlobal) {
+    EXPECT_EQ (run ("print (len)"), "function: len\n");
+    EXPECT_EQ (run ("var n = len print (n ({ 1, 2 }))"), "2\n");
+}

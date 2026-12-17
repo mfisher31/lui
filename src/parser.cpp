@@ -5,6 +5,7 @@
 #include <string>
 
 #include "parser.hpp"
+#include "resolver.hpp"
 #include "source.hpp"
 #include "syntaxtree.hpp"
 #include "token.hpp"
@@ -64,6 +65,7 @@ Program Parser::parse (std::string_view code, StringTable& strings) {
     // no block for it to end
     if (p._current.type != Token::end)
         p.error ("a statement");
+    resolver::resolve (program);
     return program;
 }
 
@@ -83,6 +85,7 @@ ExprPtr Parser::parse_expression (std::string_view code, StringTable& strings) {
     auto expr = p.expression();
     if (p._current.type != Token::end)
         p.error ("end of expression");
+    resolver::resolve (*expr);
     return expr;
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <concepts>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <variant>
@@ -36,8 +37,19 @@ struct Binary {
     ExprPtr rhs;
 };
 
+// Where a variable lives, worked out by the resolver after parsing
+struct Binding {
+    enum Kind : uint8_t {
+        global, // a top-level variable, looked up by name when the code runs
+        local   // a slot in the frame of the function (or program) running
+    };
+    Kind kind { global };
+    uint32_t slot { 0 }; // for a local: its index in the frame
+};
+
 struct Variable {
     std::string name;
+    Binding binding {};
 };
 
 // `and` / `or`. Separate from Binary because the right side is only evaluated
@@ -52,6 +64,7 @@ struct Logical {
 struct Function {
     std::vector<std::string> args; // the parameter names, in order
     Block body;
+    uint32_t frame_size { 0 }; // slots a call needs: parameters first, then locals (set by the resolver)
 };
 
 // `{ a, b, name = c, [key] = d }`: makes a new table. Entries are stored
@@ -111,11 +124,13 @@ struct ExprStmt {
 struct VarAssign {
     std::string name;
     ExprPtr init;
+    Binding binding {}; // what the declaration creates (set by the resolver)
 };
 
 struct Assign {
     std::string name;
     ExprPtr expr;
+    Binding binding {};
 };
 
 // `object[key] = value`, or `object.name = value`
