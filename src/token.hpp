@@ -13,6 +13,14 @@ struct Token {
         concat,
 
         assign,
+        add_assign,      // +=
+        subtract_assign, // -=
+        multiply_assign, // *=
+        divide_assign,   // /=
+        modulo_assign,   // %=
+        concat_assign,   // ..=
+        increment,       // ++
+        decrement,       // --
 
         equal,         // ==
         not_equal,     // !=

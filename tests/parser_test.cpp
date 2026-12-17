@@ -797,3 +797,50 @@ TEST (Parser, CantAssignToOtherExpressions) {
     EXPECT_EQ (program_error ("f () = 1"), "error:1:6 " + message);
     EXPECT_EQ (program_error ("a + b = 1"), "error:1:7 " + message);
 }
+
+// ---------------------------------------------------------------------------
+// Updating assignments
+
+TEST (Parser, UpdatingAVariableIsAnAssignmentOfABinary) {
+    auto program = Parser::parse ("x *= 2 + 3", strings);
+    ASSERT_EQ (program.size(), 1u);
+    const auto& assign = std::get<Assign> (program[0]->node);
+    EXPECT_EQ (assign.name, "x");
+    const auto& binary = std::get<Binary> (assign.expr->node);
+    EXPECT_EQ (binary.op, Token::multiply);
+    EXPECT_EQ (std::get<Variable> (binary.lhs->node).name, "x");
+    EXPECT_EQ (std::get<Binary> (binary.rhs->node).op, Token::add);   // the whole right side: x * (2 + 3)
+}
+
+TEST (Parser, UpdatingAnIndex) {
+    auto program = Parser::parse ("t.x ..= \"!\" t[0]--", strings);
+    ASSERT_EQ (program.size(), 2u);
+    EXPECT_EQ (std::get<IndexUpdate> (program[0]->node).op, Token::concat);
+    EXPECT_EQ (std::get<IndexUpdate> (program[1]->node).op, Token::subtract);
+}
+
+TEST (Parser, IncrementsNeedNoSeparator) {
+    EXPECT_EQ (Parser::parse ("i++ j-- k++ print (i)", strings).size(), 4u);
+    EXPECT_EQ (Parser::parse ("x = y i++", strings).size(), 2u);
+}
+
+TEST (Parser, IncrementIsNotAnExpression) {
+    EXPECT_EQ (program_error ("x = i++"), "error:1:6 expected a statement, found '++'");
+    EXPECT_EQ (program_error ("print (i++)"), "error:1:9 expected ')' after the arguments, found '++'");
+    EXPECT_EQ (program_error ("++i"), "error:1:1 expected a statement, found '++'");
+    EXPECT_EQ (program_error ("x = --i"), "error:1:5 expected an expression, found '--'");
+}
+
+TEST (Parser, OnlyVariablesAndIndexesCanBeUpdated) {
+    const std::string message = "can't assign to this expression: only a variable, t[key] or t.name can be assigned";
+    EXPECT_EQ (program_error ("f ()++"), "error:1:5 " + message);
+    EXPECT_EQ (program_error ("a + b += 1"), "error:1:7 " + message);
+}
+
+TEST (Parser, VarNeedsAPlainAssignment) {
+    EXPECT_THROW (Parser::parse ("var x += 1", strings), std::runtime_error);
+}
+
+TEST (Parser, CommentsDontMoveErrorPositions) {
+    EXPECT_EQ (program_error ("# first\nx = # second\n  )"), "error:3:3 expected an expression, found ')'");
+}

@@ -1524,3 +1524,67 @@ TEST (Interpreter, TooManyArgumentsForTheStackIsAnError) {
         code += ",0";
     EXPECT_EQ (run_error (code + ")"), "stack overflow");
 }
+
+// ---------------------------------------------------------------------------
+// Comments
+
+TEST (Interpreter, Comments) {
+    EXPECT_EQ (run ("#!/usr/bin/env lui\n# a comment\nprint (1 # inside a call\n + 2) # at the end"), "3\n");
+    EXPECT_EQ (run ("print (\"# not a comment\")"), "# not a comment\n");
+}
+
+// ---------------------------------------------------------------------------
+// Updating assignments
+
+TEST (Interpreter, IncrementAndDecrement) {
+    EXPECT_EQ (run ("var i = 5 i++ print (i) i-- i-- print (i)"), "6\n4\n");
+    EXPECT_EQ (run ("var d = 0.5 d++ print (d)"), "1.5\n");
+}
+
+TEST (Interpreter, CompoundAssignment) {
+    EXPECT_EQ (run ("var x = 10 x += 5 print (x) x -= 3 print (x) x *= 2 print (x) x %= 7 print (x) x /= 2 print (x)"),
+               "15\n12\n24\n3\n1.5\n");
+    EXPECT_EQ (run ("var s = \"a\" s ..= \"b\" s ..= 1 print (s)"), "ab1\n");
+    EXPECT_EQ (run ("var x = 10 x -= 2 + 3 print (x)"), "5\n");
+}
+
+TEST (Interpreter, DivideAssignAlwaysGivesADouble) {
+    EXPECT_EQ (run ("var x = 6 x /= 2 print (x)"), "3.0\n");
+}
+
+TEST (Interpreter, UpdatingTableFields) {
+    EXPECT_EQ (run ("var t = { 1, 2, n = 3 } t[0]++ t[1] *= 10 t.n -= 4 print (t[0], t[1], t.n)"), "2\t20\t-1\n");
+    EXPECT_EQ (run ("var t = { a = { b = 1 } } t.a.b += 1 print (t.a.b)"), "2\n");
+}
+
+TEST (Interpreter, UpdateEvaluatesTheTableAndKeyOnce) {
+    EXPECT_EQ (run (R"(
+        var t = { 1, 2 }
+        function table () print ("table") return t end
+        function key () print ("key") return 1 end
+        function value () print ("value") return 5 end
+        table ()[key ()] = 0
+        t[key ()] += value ()
+        print (t[1])
+    )"),
+               "table\nkey\nkey\nvalue\n5\n");
+}
+
+TEST (Interpreter, UpdateReadsTheOldValueFirst) {
+    EXPECT_EQ (run ("var x = 1 function f () x = 100 return 1 end x += f () print (x)"), "2\n");
+    EXPECT_EQ (run ("var t = { 1 } function f () t[0] = 100 return 1 end t[0] += f () print (t[0])"), "2\n");
+}
+
+TEST (Interpreter, UpdatingLocalsAndCaptures) {
+    EXPECT_EQ (run ("function f (n) n++ var m = n m += n return m end print (f (2))"), "6\n");
+    EXPECT_EQ (run ("function make () var n = 0 return function () n++ return n end end var tick = make () tick () print (tick ())"), "2\n");
+    EXPECT_EQ (run ("function f () var n = 0 var get = function () return n end n++ return get () end print (f ())"), "1\n");
+}
+
+TEST (Interpreter, UpdateErrors) {
+    EXPECT_EQ (run_error ("missing++"), "undefined variable 'missing'");
+    EXPECT_EQ (run_error ("var s = \"a\" s++"), "attempt to perform arithmetic on a string value");
+    EXPECT_EQ (run_error ("var t = {} t.count++"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run_error ("var t = {} t.name ..= \"x\""), "attempt to concatenate a nil value");
+    EXPECT_EQ (run_error ("var n = 1 n.x += 1"), "attempt to index a int value");
+}

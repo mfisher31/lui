@@ -92,6 +92,12 @@ public:
         expression (*node.value);
     }
 
+    void operator() (IndexUpdate& node) {
+        expression (*node.object);
+        expression (*node.key);
+        expression (*node.value);
+    }
+
     // Expressions
 
     void operator() (Literal&) {}

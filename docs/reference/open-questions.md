@@ -1,7 +1,6 @@
 # Open questions
 
-- **Comments:** `//` or `--`. The examples use `//`
-- **Integer division:** an operator, `//`, rounding down (`-7 // 2` is `-4`), which rules out `//` for comments; or a function, `div (a, b)`, truncating toward zero to match `%`
+- **Integer division:** an operator, `//`, rounding down (`-7 // 2` is `-4`); or a function, `div (a, b)`, truncating toward zero to match `%`
 - **Shifting by 64 or more, or by a negative amount:** mask the amount to its low 6 bits (`n & 63`), or give `0`
 - **String literals:** more escape sequences, such as `\0`, `\r` and `\x41`; and whether single quotes are also allowed
 - **Short string length:** the cut-off for interning
@@ -14,3 +13,4 @@
   - a hidden `self` in every function written into a table field
   - a `method` keyword: `method (n) ... end` gets a hidden `self`, the value before the `.` in the call, and `function` never does. Calling a method without an object is an error
   - a class type: its fields and methods are declared up front, so an instance stores its fields at fixed positions, and all instances share the methods. Also whether fields can be added later, and whether classes can inherit
+- **Increments as expressions:** whether `++i` is allowed, and whether `i++` and `++i` have a value (the old and the new one). A newline doesn't end a statement, so with values, `x = y` followed by `++i` on the next line reads as `x = y++` unless `++` has to be on the same line as its variable

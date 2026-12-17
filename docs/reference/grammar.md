@@ -10,7 +10,9 @@ if              → "if" expression "then" block
                   ( "else" block )? "end"
 print           → "print" expression
 varDecl         → "var" IDENTIFIER "=" expression
-assignment      → IDENTIFIER "=" expression
+assignment      → target ( assignOp expression | "++" | "--" )
+target          → IDENTIFIER | call "[" expression "]" | call "." IDENTIFIER
+assignOp        → "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "..="
 
 expression      → or
 or              → and ( "or" and )*

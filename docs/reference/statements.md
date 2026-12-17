@@ -14,6 +14,35 @@ Newlines have no meaning, so a statement can span several lines.
 
 A semicolon separates statements that could otherwise read as one, such as a statement followed by one that starts with `(`.
 
+## Comments
+
+A comment starts with `#` and runs to the end of the line. A `#` inside a string literal doesn't start a comment.
+
+```
+# a comment on its own line
+var gain = 0.5 # a comment after a statement
+```
+
+## Assignment
+
+`=` assigns to a variable that's already declared, or to a table's key. These operators update the current value instead:
+
+| Statement | Same as |
+| --- | --- |
+| `x += v` | `x = x + v` |
+| `x -= v` | `x = x - v` |
+| `x *= v` | `x = x * v` |
+| `x /= v` | `x = x / v` |
+| `x %= v` | `x = x % v` |
+| `x ..= v` | `x = x .. v` |
+| `x++` | `x = x + 1` |
+| `x--` | `x = x - 1` |
+
+- The whole right side is the operand: `x *= 2 + 3` is `x = x * (2 + 3)`.
+- They work on table keys too, as in `t.count++`. The table and the key are evaluated once, and the old value is read before the right side is evaluated.
+- An assignment is a statement and has no value, so `x = i++` is an error. `++` and `--` are written after the variable only.
+- `--` is always this operator. To subtract a negative, put a space between: `a - -b`.
+
 ## If statements
 
 ```

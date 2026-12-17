@@ -46,7 +46,7 @@ Scanner::Scanner (std::string_view code)
     : _code (code) {}
 
 Token Scanner::next() {
-    skip_whitespace();
+    skip_ignored();
     _start = _current;
 
     if (! is_end()) {
@@ -60,27 +60,24 @@ Token Scanner::next() {
 
         switch (c) {
             case '+':
-                return make (Token::add);
-                break;
+                if (match ('+'))
+                    return make (Token::increment);
+                return make (match ('=') ? Token::add_assign : Token::add);
             case '-':
-                return make (Token::subtract);
-                break;
+                if (match ('-'))
+                    return make (Token::decrement);
+                return make (match ('=') ? Token::subtract_assign : Token::subtract);
             case '*':
-                return make (Token::multiply);
-                break;
+                return make (match ('=') ? Token::multiply_assign : Token::multiply);
             case '/':
-                return make (Token::divide);
-                break;
+                return make (match ('=') ? Token::divide_assign : Token::divide);
             case '%':
-                return make (Token::modulo);
-                break;
+                return make (match ('=') ? Token::modulo_assign : Token::modulo);
             case '.':
                 // ".." is concatenation; a '.' starting a number, as in .5,
                 // was handled above; any other '.' is field access, as in t.x
-                if (peak() == '.') {
-                    advance();
-                    return make (Token::concat);
-                }
+                if (match ('.'))
+                    return make (match ('=') ? Token::concat_assign : Token::concat);
                 return make (Token::dot);
             case '(':
                 return make (Token::lparen);
@@ -148,9 +145,17 @@ char Scanner::peak_next() const {
     return _current + 1 < _code.size() ? _code.at (_current + 1) : '\0';
 }
 
-void Scanner::skip_whitespace() {
-    while (is_whitespace (peak())) {
-        ++_current;
+// Skips whitespace and comments. A comment runs from '#' to the end of the line.
+void Scanner::skip_ignored() {
+    while (! is_end()) {
+        if (peak() == '#') {
+            while (! is_end() && peak() != '\n')
+                ++_current;
+        } else if (is_whitespace (peak())) {
+            ++_current;
+        } else {
+            break;
+        }
     }
 }
 

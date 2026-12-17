@@ -35,8 +35,8 @@
         "comments": {
             "patterns": [
                 {
-                    "name": "comment.line.double-slash.lui",
-                    "match": "//.*$"
+                    "name": "comment.line.number-sign.lui",
+                    "match": "#.*$"
                 }
             ]
         },
@@ -98,7 +98,7 @@
                 },
                 {
                     "name": "support.function.builtin.lui",
-                    "match": "\\b(print)\\b"
+                    "match": "\\b(print|len)\\b"
                 }
             ]
         },
@@ -115,6 +115,14 @@
                 {
                     "name": "keyword.operator.comparison.lui",
                     "match": "==|!=|<=|>=|<|>"
+                },
+                {
+                    "name": "keyword.operator.assignment.compound.lui",
+                    "match": "\\.\\.=|[-+*/%]="
+                },
+                {
+                    "name": "keyword.operator.increment-decrement.lui",
+                    "match": "\\+\\+|--"
                 },
                 {
                     "name": "keyword.operator.concat.lui",

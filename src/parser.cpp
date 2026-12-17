@@ -49,6 +49,31 @@ bool starts_expression (Token::Type type) {
             return false;
     }
 }
+
+// The operator an updating assignment applies: `+` for both `+=` and `++`.
+// Token::assign for a plain `=`, and nothing if `type` doesn't assign.
+std::optional<Token::Type> assignment_operator (Token::Type type) {
+    switch (type) {
+        case Token::assign:
+            return Token::assign;
+        case Token::add_assign:
+        case Token::increment:
+            return Token::add;
+        case Token::subtract_assign:
+        case Token::decrement:
+            return Token::subtract;
+        case Token::multiply_assign:
+            return Token::multiply;
+        case Token::divide_assign:
+            return Token::divide;
+        case Token::modulo_assign:
+            return Token::modulo;
+        case Token::concat_assign:
+            return Token::concat;
+        default:
+            return std::nullopt;
+    }
+}
 } // namespace
 Parser::Parser (std::string_view code, StringTable& strings)
     : _code (code),
@@ -187,22 +212,13 @@ StmtPtr Parser::statement() {
     }
 
     // A name starts an assignment, `x = 1` or `t[k] = 1`, or an expression
-    // statement such as a call. Parse the expression first; an `=` after it
-    // decides which, and what it assigns to.
+    // statement such as a call. Parse the expression first; an assignment
+    // operator after it decides which, and what it assigns to.
     if (_current.type == Token::identifier) {
         auto expr = expression();
-        if (_current.type != Token::assign)
-            return make_stmt<ExprStmt> (std::move (expr));
-
-        if (auto* var = std::get_if<Variable> (&expr->node)) {
-            advance();
-            return make_stmt<Assign> (std::move (var->name), expression());
-        }
-        if (auto* index = std::get_if<Index> (&expr->node)) {
-            advance();
-            return make_stmt<IndexAssign> (std::move (index->object), std::move (index->key), expression());
-        }
-        fail ("can't assign to this expression: only a variable, t[key] or t.name can be assigned");
+        if (assignment_operator (_current.type))
+            return assignment (std::move (expr));
+        return make_stmt<ExprStmt> (std::move (expr));
     }
 
     if (_current.type == Token::kw_function) {
@@ -212,6 +228,33 @@ StmtPtr Parser::statement() {
     }
 
     error ("a statement");
+}
+
+// `target = value`, `target += value` and the like, or `target++` / `target--`,
+// with the target already parsed. `++` and `--` add and subtract 1. They're
+// statements only: an assignment has no value.
+StmtPtr Parser::assignment (ExprPtr target) {
+    auto* var   = std::get_if<Variable> (&target->node);
+    auto* index = std::get_if<Index> (&target->node);
+    if (var == nullptr && index == nullptr)
+        fail ("can't assign to this expression: only a variable, t[key] or t.name can be assigned");
+
+    const bool step = _current.type == Token::increment || _current.type == Token::decrement;
+    const auto op   = *assignment_operator (_current.type);
+    advance();
+    auto value = step ? make_expr<Literal> (Value { 1 }) : expression();
+
+    if (index != nullptr) {
+        if (op == Token::assign)
+            return make_stmt<IndexAssign> (std::move (index->object), std::move (index->key), std::move (value));
+        return make_stmt<IndexUpdate> (std::move (index->object), std::move (index->key), op, std::move (value));
+    }
+
+    // Reading a variable has no side effects, so `x += v` can be `x = x + v`
+    std::string name = var->name;
+    if (op != Token::assign)
+        value = make_expr<Binary> (std::move (target), op, std::move (value));
+    return make_stmt<Assign> (std::move (name), std::move (value));
 }
 
 // Semicolons are optional separators: any number may appear before or after a statement

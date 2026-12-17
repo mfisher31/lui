@@ -161,12 +161,21 @@ struct IndexAssign {
     ExprPtr value;
 };
 
+// `object[key] op= value`. The object and the key are evaluated once. There's no
+// node for updating a variable: `x += 1` is parsed as `x = x + 1`.
+struct IndexUpdate {
+    ExprPtr object;
+    ExprPtr key;
+    Token::Type op; // the operator applied, such as Token::add for `+=`
+    ExprPtr value;
+};
+
 struct While {
     ExprPtr condition;
     Block body;
 };
 
-using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, While, ExprStmt>;
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, ExprStmt>;
 
 struct Stmt {
     StmtNode node;

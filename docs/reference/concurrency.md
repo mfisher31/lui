@@ -12,7 +12,7 @@ A coroutine is a function that can suspend itself partway through and later cont
 - A coroutine that has returned can't be resumed again; trying is a runtime error.
 
 ```
-// Illustrative only: coroutine syntax isn't decided yet
+# Illustrative only: coroutine syntax isn't decided yet
 var sequence = <coroutine> (
     play (60); <suspend until 1 beat>
     play (64); <suspend until 1 beat>

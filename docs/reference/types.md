@@ -5,8 +5,8 @@
 The language is **dynamically typed**. Types belong to values, not variables: a variable can hold a value of any type, and can hold a value of a different type later.
 
 ```
-var x = 5       // x holds an int
-x = 0.5         // now x holds a double
+var x = 5       # x holds an int
+x = 0.5         # now x holds a double
 ```
 
 Type errors, such as applying an operator to a type it doesn't support, are reported when the program runs.

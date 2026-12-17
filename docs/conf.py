@@ -1,6 +1,9 @@
 # Sphinx configuration for the lui documentation.
 # Build: pip install -r docs/requirements.txt && sphinx-build -b html docs docs/_build/html
 
+from pygments import token
+from pygments.lexer import RegexLexer
+
 project = "lui"
 author = "Michael Fisher"
 copyright = "2026, Michael Fisher"
@@ -14,13 +17,37 @@ exclude_patterns = ["_build", ".venv"]
 myst_heading_anchors = 3
 myst_enable_extensions = ["colon_fence"]
 
-# lui's syntax is close to Lua's: highlight unlabeled code blocks as Lua until
-# lui has its own Pygments lexer
-highlight_language = "lua"
+# Highlights unlabeled code blocks, which are lui code. Unknown characters in
+# the illustrative snippets come out as plain text.
+class LuiLexer(RegexLexer):
+    name = "lui"
+    aliases = ["lui"]
+    tokens = {
+        "root": [
+            (r"\s+", token.Whitespace),
+            (r"#.*", token.Comment.Single),
+            (r'"(\\.|[^"\\\n])*"', token.String.Double),
+            (r"0[xX][0-9a-fA-F]+", token.Number.Hex),
+            (r"\d+\.(?!\.)\d*|\.\d+", token.Number.Float),
+            (r"\d+", token.Number.Integer),
+            (r"(var|function)\b", token.Keyword.Declaration),
+            (r"(if|then|elseif|else|end|while|do|for|return)\b", token.Keyword),
+            (r"(and|or|not)\b", token.Operator.Word),
+            (r"(true|false|nil)\b", token.Keyword.Constant),
+            (r"(print|len)\b", token.Name.Builtin),
+            (r"[A-Za-z_]\w*", token.Name),
+            (r"\.\.=?|\+\+|--|<<|>>|[-+*/%=!<>]=?|[&|^~]", token.Operator),
+            (r"[()\[\]{},;.]", token.Punctuation),
+            (r".", token.Text),
+        ]
+    }
+
+
+def setup(app):
+    app.add_lexer("lui", LuiLexer)
+
+
+highlight_language = "lui"
 
 html_theme = "furo"
 html_title = "lui"
-
-# The Lua lexer doesn't know lui-only syntax, such as conditional expressions
-# (`if c then a else b`). Sphinx still highlights those blocks; don't warn.
-suppress_warnings = ["misc.highlighting_failure"]

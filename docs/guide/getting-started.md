@@ -35,6 +35,7 @@ Variables stay defined from one line to the next. Type `quit()` or press Ctrl-D 
 ## A first script
 
 ```
+# describe an oscillator
 var name = "osc"
 var voices = 8
 print (name .. ": " .. voices .. " voices")
@@ -46,7 +47,7 @@ else
 end
 ```
 
-`var` declares a variable. Values have types, variables don't: a variable can hold a number, a string, a bool, `nil` or a function, and can hold a value of a different type later. `..` joins strings, converting numbers to text.
+`var` declares a variable. Values have types, variables don't: a variable can hold a number, a string, a bool, `nil` or a function, and can hold a value of a different type later. `..` joins strings, converting numbers to text. A comment starts with `#`.
 
 ## Functions
 

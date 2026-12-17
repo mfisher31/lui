@@ -373,3 +373,41 @@ TEST (Scanner, Braces) {
     EXPECT_EQ (tokens[2].type, Token::lbrace);
     EXPECT_EQ (tokens[3].type, Token::rbrace);
 }
+
+TEST (Scanner, Comments) {
+    EXPECT_TRUE (scan ("# only a comment").empty());
+    EXPECT_TRUE (scan ("#").empty());
+    EXPECT_TRUE (scan ("# one\n  # two # still two\n").empty());
+
+    auto tokens = scan ("a # b \"c\n+ #!d\nb");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[0].lexeme, "a");
+    EXPECT_EQ (tokens[1].type, Token::add);
+    EXPECT_EQ (tokens[2].lexeme, "b");
+}
+
+TEST (Scanner, HashInAStringIsNotAComment) {
+    auto tokens = scan ("\"a # b\" c");
+    ASSERT_EQ (tokens.size(), 2u);
+    EXPECT_EQ (tokens[0].lexeme, "\"a # b\"");
+}
+
+TEST (Scanner, AssignmentOperators) {
+    auto tokens = scan ("= += -= *= /= %= ..= ++ --");
+    const Token::Type expected[] = { Token::assign, Token::add_assign, Token::subtract_assign, Token::multiply_assign,
+                                     Token::divide_assign, Token::modulo_assign, Token::concat_assign,
+                                     Token::increment, Token::decrement };
+    ASSERT_EQ (tokens.size(), std::size (expected));
+    for (std::size_t i = 0; i < tokens.size(); ++i)
+        EXPECT_EQ (tokens[i].type, expected[i]) << tokens[i].lexeme;
+}
+
+TEST (Scanner, SpacedOperatorsStaySeparate) {
+    auto tokens = scan ("a - -b x=-1 1..2");
+    ASSERT_EQ (tokens.size(), 11u);
+    EXPECT_EQ (tokens[1].type, Token::subtract);
+    EXPECT_EQ (tokens[2].type, Token::subtract);
+    EXPECT_EQ (tokens[5].type, Token::assign);
+    EXPECT_EQ (tokens[6].type, Token::subtract);
+    EXPECT_EQ (tokens[9].type, Token::concat);
+}

@@ -20,7 +20,7 @@ private:
     char peak() const;
     char peak_next() const;
     bool match (char expected);
-    void skip_whitespace();
+    void skip_ignored();
     Token make (Token::Type type) const;
     Token number();
     Token string_literal();

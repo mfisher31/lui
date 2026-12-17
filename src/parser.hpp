@@ -38,6 +38,7 @@ private:
 
     StmtPtr statement();
     StmtPtr if_statement();
+    StmtPtr assignment (ExprPtr target);
     StmtPtr return_statement();
     StmtPtr while_statement();
 

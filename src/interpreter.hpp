@@ -180,6 +180,18 @@ public:
         return std::nullopt;
     }
 
+    // Like IndexAssign of `t[k] op value`, but the table and the key are
+    // evaluated only once
+    Outcome operator() (const IndexUpdate& u) {
+        Value object = evaluate (*u.object);
+        if (! object.is_table())
+            throw std::runtime_error (std::format ("attempt to index a {} value", object.type_name()));
+        Value key = evaluate (*u.key);
+        Value old = object.as_table()->get (key);
+        object.as_table()->set (key, binary (u.op, old, evaluate (*u.value)));
+        return std::nullopt;
+    }
+
     // Expressions
     Value operator() (const Variable& var) {
         switch (var.binding.kind) {
@@ -230,8 +242,12 @@ public:
     Value operator() (const Binary& b) {
         Value l = evaluate (*b.lhs);
         Value r = evaluate (*b.rhs);
+        return binary (b.op, l, r);
+    }
 
-        switch (b.op) {
+    // Applies a binary operator to two values
+    Value binary (Token::Type op, const Value& l, const Value& r) {
+        switch (op) {
             case Token::concat:
                 return concatenate (l, r);
             case Token::equal:
@@ -242,9 +258,9 @@ public:
             case Token::less_equal:
             case Token::greater:
             case Token::greater_equal:
-                return compare (b.op, l, r);
+                return compare (op, l, r);
             default:
-                return arithmetic (b.op, l, r);
+                return arithmetic (op, l, r);
         }
     }
 
