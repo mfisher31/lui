@@ -1320,3 +1320,207 @@ TEST (Interpreter, LenIsAnOrdinaryGlobal) {
     EXPECT_EQ (run ("print (len)"), "function: len\n");
     EXPECT_EQ (run ("var n = len print (n ({ 1, 2 }))"), "2\n");
 }
+
+// ---------------------------------------------------------------------------
+// Closures
+
+TEST (Interpreter, ClosureOutlivesTheCallThatMadeIt) {
+    EXPECT_EQ (run ("function make (x) return function () return x end end var f = make (7) make (8) print (f ())"), "7\n");
+}
+
+TEST (Interpreter, ClosureKeepsStateBetweenCalls) {
+    EXPECT_EQ (run (R"(
+        function make_counter ()
+            var count = 0
+            return function () count = count + 1 return count end
+        end
+        var a = make_counter ()
+        var b = make_counter ()
+        a () a ()
+        print (a (), b ())
+    )"),
+               "3\t1\n");
+}
+
+TEST (Interpreter, ClosuresFromOneCallShareTheVariable) {
+    EXPECT_EQ (run (R"(
+        function Printer ()
+            var val = 0
+            return {
+                value = function () return val end,
+                set   = function (v) val = v end
+            }
+        end
+        var a = Printer ()
+        var b = Printer ()
+        a.set (5)
+        print (a.value (), b.value ())
+    )"),
+               "5\t0\n");
+}
+
+TEST (Interpreter, ClosureAndItsCreatorShareTheVariable) {
+    EXPECT_EQ (run (R"(
+        function f ()
+            var x = 1
+            var get = function () return x end
+            var set = function (v) x = v end
+            x = 2
+            print (get ())
+            set (3)
+            print (x)
+        end
+        f ()
+    )"),
+               "2\n3\n");
+}
+
+TEST (Interpreter, ClosureCapturesParameters) {
+    EXPECT_EQ (run ("function f (a, b) return function () b = b + 1 return a + b end end var g = f (10, 1) g () print (g ())"), "13\n");
+    EXPECT_EQ (run ("function f (a) return function (v) a = v return a end end print (f () (4))"), "4\n");   // a missing argument
+}
+
+TEST (Interpreter, ChangeBeforeTheCaptureIsSeen) {
+    EXPECT_EQ (run ("function f (x) if x == nil then x = 9 end return function () return x end end print (f () (), f (1) ())"), "9\t1\n");
+}
+
+TEST (Interpreter, EachLoopPassHasItsOwnVariables) {
+    const char* const code = R"(
+        function f ()
+            var fs = {}
+            var i = 0
+            while i < 3 do
+                var copied = i * 10
+                var shared = i
+                fs[i] = function () shared = shared + 1 return copied + shared end
+                i = i + 1
+            end
+            fs[0] ()
+            print (fs[0] (), fs[1] (), fs[2] ())
+        end
+        f ()
+    )";
+    EXPECT_EQ (run (code), "2\t12\t23\n");
+}
+
+TEST (Interpreter, VariableOutsideTheLoopIsShared) {
+    EXPECT_EQ (run (R"(
+        function f ()
+            var fs = {}
+            var i = 0
+            while i < 3 do fs[i] = function () return i end i = i + 1 end
+            print (fs[0] (), fs[1] (), fs[2] ())
+        end
+        f ()
+    )"),
+               "3\t3\t3\n");
+}
+
+TEST (Interpreter, ClosureInsideAClosure) {
+    EXPECT_EQ (run ("function add (a) return function (b) return function (c) return a + b + c end end end print (add (1) (20) (300))"), "321\n");
+    EXPECT_EQ (run (R"(
+        function f ()
+            var n = 0
+            var outer = function () var inner = function () n = n + 1 end inner () inner () end
+            outer ()
+            outer ()
+            return n
+        end
+        print (f ())
+    )"),
+               "4\n");
+}
+
+TEST (Interpreter, LocalFunctionCanCallItself) {
+    EXPECT_EQ (run ("function f () function fact (n) if n < 2 then return 1 end return n * fact (n - 1) end return fact end print (f () (10))"), "3628800\n");
+    EXPECT_EQ (run ("if true then function down (n) if n == 0 then return \"done\" end return down (n - 1) end print (down (50)) end"), "done\n");
+}
+
+TEST (Interpreter, LocalFunctionSeesItsReassignedName) {
+    EXPECT_EQ (run (R"(
+        function f ()
+            function g (n) if n == 0 then return "old" end return g (n - 1) end
+            var first = g
+            g = function () return "new" end
+            print (first (0), first (1))
+        end
+        f ()
+    )"),
+               "old\tnew\n");
+}
+
+TEST (Interpreter, LocalFunctionsCanCallEachOther) {
+    EXPECT_EQ (run (R"(
+        function f (n)
+            var odd = nil
+            function even (n) if n == 0 then return true end return odd (n - 1) end
+            odd = function (n) if n == 0 then return false end return even (n - 1) end
+            return even (n)
+        end
+        print (f (10), f (7))
+    )"),
+               "true\tfalse\n");
+}
+
+TEST (Interpreter, TopLevelBlockLocalsAreCaptured) {
+    EXPECT_EQ (run (R"(
+        var tick = nil
+        if true then
+            var n = 0
+            tick = function () n = n + 1 return n end
+        end
+        if true then var other = 100 end
+        tick ()
+        print (tick ())
+    )"),
+               "2\n");
+}
+
+TEST (Interpreter, ClosuresWorkAcrossPrograms) {
+    std::ostringstream out;
+    Interpreter interpreter { out };
+    const auto a = Parser::parse ("function make () var n = 0 return function () n = n + 1 return n end end var f = make () f ()", interpreter.strings());
+    const auto b = Parser::parse ("print (f ())", interpreter.strings());
+    interpreter.run (a);
+    interpreter.run (b);
+    EXPECT_EQ (out.str(), "2\n");
+}
+
+TEST (Interpreter, EachClosureIsADifferentValue) {
+    EXPECT_EQ (run ("function make (x) return function () return x end end var f = make (1) print (f == f, f == make (1))"), "true\tfalse\n");
+}
+
+TEST (Interpreter, FunctionWithoutCapturesIsOneValue) {
+    EXPECT_EQ (run ("function make () return function () return 1 end end print (make () == make ())"), "true\n");
+}
+
+TEST (Interpreter, CallerIsRestoredAfterAnErrorInAClosure) {
+    std::ostringstream out;
+    Interpreter interpreter { out };
+    const auto defs = Parser::parse ("function make (x) return function (bad) if bad then return nil + 1 end return x end end var f = make (5)", interpreter.strings());
+    interpreter.run (defs);
+    EXPECT_THROW (interpreter.run (Parser::parse ("print (1, 2, f (true))", interpreter.strings())), std::runtime_error);
+    interpreter.run (Parser::parse ("print (f (false))", interpreter.strings()));
+    EXPECT_EQ (out.str(), "5\n");
+}
+
+// ---------------------------------------------------------------------------
+// Arguments on the stack
+
+TEST (Interpreter, CallsInsideArguments) {
+    EXPECT_EQ (run ("function add (a, b) var sum = a + b return sum end print (add (1, add (2, add (3, 4))), add (add (1, 1), 1), 5)"), "10\t3\t5\n");
+}
+
+TEST (Interpreter, ExtraArgumentsDontLeakIntoLocals) {
+    EXPECT_EQ (run ("function f (a) if false then var unused = 1 end var b = nil return b end print (f (1, 2, 3))"), "nil\n");
+    EXPECT_EQ (run ("function f (a, b, c) return c end f (1, 2, 3) print (f (1))"), "nil\n");
+}
+
+TEST (Interpreter, TooManyArgumentsForTheStackIsAnError) {
+    // 2^18 slots: filled by calls nested in arguments would also overflow the
+    // C++ stack, so use one call with more arguments than fit
+    std::string code = "print (0";
+    for (int i = 0; i < (1 << 18); ++i)
+        code += ",0";
+    EXPECT_EQ (run_error (code + ")"), "stack overflow");
+}

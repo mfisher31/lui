@@ -102,9 +102,28 @@ print (print)
 
 function Printer() 
     var val = 0;
-    
+    return {
+        inc = function(self) val = val + 1 end,
+        value = function() 
+            return val 
+        end    
+    }
 end
 
-var t = { 1, 2, 3 }
-print (t[10])
+var t1 = { 1, 2, 3 }
+print (t1[2])
+
+var t2 = {
+    ["color five"] = "red",
+    opacity = 1.0
+}
+
+print (t2["color five"])
+
+var p = Printer()
+while p.value() < 10 do
+    print (p.value())
+    p.inc()
+end
+
 return "done"

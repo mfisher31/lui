@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "closure.hpp"
 #include "token.hpp"
 #include "value.hpp"
 
@@ -40,11 +41,25 @@ struct Binary {
 // Where a variable lives, worked out by the resolver after parsing
 struct Binding {
     enum Kind : uint8_t {
-        global, // a top-level variable, looked up by name when the code runs
-        local   // a slot in the frame of the function (or program) running
+        global,      // a top-level variable, looked up by name when the code runs
+        local,       // a slot in the frame of the function (or program) running
+        local_cell,  // the same, but the slot holds the variable's Cell
+        capture,     // a value the running closure captured
+        capture_cell // the same, but it's the variable's Cell
     };
     Kind kind { global };
-    uint32_t slot { 0 }; // for a local: its index in the frame
+    uint32_t slot { 0 }; // its index: in the frame for a local, in the closure for a capture
+};
+
+// Where a new closure gets one of its captures from
+struct Capture {
+    enum From : uint8_t {
+        local,   // a slot in the frame of the code making the closure
+        capture, // a capture of the closure making this one
+        itself   // the new closure: a local function that calls itself
+    };
+    From from { local };
+    uint32_t slot { 0 }; // for local and capture: its index there
 };
 
 struct Variable {
@@ -64,7 +79,12 @@ struct Logical {
 struct Function {
     std::vector<std::string> args; // the parameter names, in order
     Block body;
-    uint32_t frame_size { 0 }; // slots a call needs: parameters first, then locals (set by the resolver)
+
+    // The rest is set by the resolver
+    uint32_t frame_size { 0 };            // slots a call needs: parameters first, then locals
+    std::vector<uint32_t> cell_params {}; // the parameters that live in a Cell
+    std::vector<Capture> captures {};     // what it captures from the code around it
+    Closure shared {};                    // the function's value when it captures nothing
 };
 
 // `{ a, b, name = c, [key] = d }`: makes a new table. Entries are stored
@@ -124,7 +144,8 @@ struct ExprStmt {
 struct VarAssign {
     std::string name;
     ExprPtr init;
-    Binding binding {}; // what the declaration creates (set by the resolver)
+    bool is_function { false }; // `function name () ... end`: the name is visible inside the function
+    Binding binding {};         // what the declaration creates (set by the resolver)
 };
 
 struct Assign {
@@ -167,4 +188,6 @@ StmtPtr make_stmt (Args&&... args) {
 }
 
 // A whole script: the top-level block
-using Program = Block;
+struct Program : Block {
+    uint32_t frame_size { 0 }; // slots for the locals in its blocks (set by the resolver)
+};

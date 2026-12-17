@@ -60,7 +60,7 @@ Parser::~Parser() {}
 
 Program Parser::parse (std::string_view code, StringTable& strings) {
     Parser p { code, strings };
-    Program program = p.block();
+    Program program { p.block() };
     // block() stops at a keyword that ends a block; at the top level there's
     // no block for it to end
     if (p._current.type != Token::end)
@@ -208,9 +208,9 @@ StmtPtr Parser::statement() {
     if (_current.type == Token::kw_function) {
         advance();
         std::string name { expect (Token::identifier, "a function name").lexeme };
-        return make_stmt<VarAssign> (name, function());
+        return make_stmt<VarAssign> (name, function(), true);
     }
-    
+
     error ("a statement");
 }
 
@@ -281,15 +281,15 @@ StmtPtr Parser::while_statement() {
     expect (Token::kw_do, "'do' after while condition");
     auto body = block();
     expect (Token::kw_end, "'end' to close the 'while' on line " + std::to_string (line));
-    return make_stmt<While> (std::move(condition), std::move(body));
+    return make_stmt<While> (std::move (condition), std::move (body));
 }
 
 ExprPtr Parser::function() {
     expect (Token::lparen, "'(' after function");
-    
+
     std::vector<std::string> args;
     auto emplace_arg = [&]() {
-        args.emplace_back(expect(Token::identifier, "an argument name").lexeme);
+        args.emplace_back (expect (Token::identifier, "an argument name").lexeme);
     };
 
     if (_current.type != Token::rparen) {
@@ -303,7 +303,7 @@ ExprPtr Parser::function() {
     expect (Token::rparen, "')' after argument list");
     auto blk = block();
     expect (Token::kw_end, "'end' after function body");
-   return make_expr<Function> (std::move(args), std::move(blk));
+    return make_expr<Function> (std::move (args), std::move (blk));
 }
 
 // { entry, entry, ... }: entries are separated by ',' or ';', with an

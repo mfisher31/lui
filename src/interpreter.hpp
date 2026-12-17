@@ -1,23 +1,25 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <iostream>
 #include <limits>
-#include <algorithm>
+#include <memory>
 #include <optional>
-#include <span>
 #include <ostream>
+#include <span>
 #include <stdexcept>
 #include <string>
-#include <memory>
 #include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "closure.hpp"
 #include "stringtable.hpp"
 #include "syntaxtree.hpp"
 #include "table.hpp"
@@ -32,10 +34,10 @@ Value native_print (Interpreter& i, std::span<const Value> args);
 Value native_len (Interpreter&, std::span<const Value>);
 } // namespace
 
-constexpr std::array<NativeFunction, 2> s_funcs {{
-    {"print", &native_print},
-    {"len", &native_len},
-}};
+constexpr std::array<NativeFunction, 2> s_funcs { {
+    { "print", &native_print },
+    { "len", &native_len },
+} };
 
 class Interpreter {
 public:
@@ -44,6 +46,16 @@ public:
         for (const auto& f : s_funcs)
             _globals[f.name] = &f;
     }
+
+    ~Interpreter() {
+        while (_closures != nullptr)
+            Closure::destroy (std::exchange (_closures, _closures->next));
+        while (_cells != nullptr)
+            delete std::exchange (_cells, _cells->next);
+    }
+
+    Interpreter (const Interpreter&)            = delete;
+    Interpreter& operator= (const Interpreter&) = delete;
 
     std::ostream& out() noexcept { return _out; }
 
@@ -56,9 +68,9 @@ public:
         interpreter. Top-level variables stay defined after it returns. The
         program must have been resolved, as Parser::parse does. */
     Value run (const Program& program) {
-        // The program's own frame, for locals in its blocks. Its size isn't
-        // recorded, so it grows as declarations need it.
-        FrameScope frame { *this, 0 };
+        // The program's own frame, for locals in its blocks
+        StackScope scope { *this };
+        enter (scope.base, 0, program.frame_size, nullptr);
         for (const auto& stmt : program) {
             if (auto returned = execute (*stmt))
                 return *returned;
@@ -94,7 +106,7 @@ public:
     }
 
     Outcome operator() (const While& node) {
-        while (static_cast<bool> (evaluate(*node.condition))) {
+        while (static_cast<bool> (evaluate (*node.condition))) {
             if (auto ret = execute_block (node.body))
                 return ret;
         }
@@ -108,16 +120,27 @@ public:
     }
 
     // A local declaration stores into its slot; a top-level one defines a
-    // global, replacing any global with the same name
+    // global, replacing any global with the same name. A variable that needs a
+    // cell gets a new one each time its declaration runs, so every call, and
+    // every pass of a loop, has its own.
     Outcome operator() (const VarAssign& va) {
-        Value value = evaluate (*va.init);
-        if (va.binding.kind == Binding::local) {
-            const std::size_t at = _base + va.binding.slot;
-            if (at >= _stack.size()) // only the program's frame grows like this
-                _stack.resize (at + 1);
-            _stack[at] = value;
-        } else {
-            _globals[va.name] = value;
+        switch (va.binding.kind) {
+            case Binding::local:
+                _frame[va.binding.slot] = evaluate (*va.init);
+                break;
+            case Binding::local_cell:
+                if (va.is_function) {
+                    // The function can capture its own name, so the cell comes first
+                    Cell* cell              = new_cell (Value());
+                    _frame[va.binding.slot] = cell;
+                    cell->value             = evaluate (*va.init);
+                } else {
+                    _frame[va.binding.slot] = new_cell (evaluate (*va.init));
+                }
+                break;
+            default:
+                _globals[va.name] = evaluate (*va.init);
+                break;
         }
         return std::nullopt;
     }
@@ -125,14 +148,24 @@ public:
     // Assigning a global that was never declared is an error
     Outcome operator() (const Assign& a) {
         Value value = evaluate (*a.expr);
-        if (a.binding.kind == Binding::local) {
-            _stack[_base + a.binding.slot] = value;
-            return std::nullopt;
+        switch (a.binding.kind) {
+            case Binding::local:
+                _frame[a.binding.slot] = value;
+                break;
+            case Binding::local_cell:
+                _frame[a.binding.slot].as_cell()->value = value;
+                break;
+            case Binding::capture_cell:
+                _closure->captures()[a.binding.slot].as_cell()->value = value;
+                break;
+            default: { // never a plain capture: assigning a captured variable gives it a cell
+                auto it = _globals.find (a.name);
+                if (it == _globals.end())
+                    throw std::runtime_error ("cannot assign undefined variable '" + a.name + "'");
+                it->second = value;
+                break;
+            }
         }
-        auto it = _globals.find (a.name);
-        if (it == _globals.end())
-            throw std::runtime_error ("cannot assign undefined variable '" + a.name + "'");
-        it->second = value;
         return std::nullopt;
     }
 
@@ -149,8 +182,18 @@ public:
 
     // Expressions
     Value operator() (const Variable& var) {
-        if (var.binding.kind == Binding::local)
-            return _stack[_base + var.binding.slot];
+        switch (var.binding.kind) {
+            case Binding::local:
+                return _frame[var.binding.slot];
+            case Binding::local_cell:
+                return _frame[var.binding.slot].as_cell()->value;
+            case Binding::capture:
+                return _closure->captures()[var.binding.slot];
+            case Binding::capture_cell:
+                return _closure->captures()[var.binding.slot].as_cell()->value;
+            case Binding::global:
+                break;
+        }
         auto it = _globals.find (var.name);
         if (it == _globals.end())
             throw std::runtime_error ("undefined variable '" + var.name + "'");
@@ -206,8 +249,31 @@ public:
     }
 
     // Makes a function value. The body doesn't run until the value is called.
+    // A function that captures nothing is the same value every time, which
+    // costs nothing to make. Otherwise each evaluation makes a new closure.
     Value operator() (const Function& f) {
-        return Value (&f);
+        if (f.captures.empty())
+            return Value (&f.shared);
+
+        Closure* closure = Closure::create (&f, f.captures.size());
+        closure->next    = std::exchange (_closures, closure);
+
+        // A captured cell is copied like any other value: it's the slot's content
+        Value* to = closure->captures();
+        for (const Capture& capture : f.captures) {
+            switch (capture.from) {
+                case Capture::local:
+                    *to++ = _frame[capture.slot];
+                    break;
+                case Capture::capture:
+                    *to++ = _closure->captures()[capture.slot];
+                    break;
+                case Capture::itself:
+                    *to++ = Value (static_cast<const Closure*> (closure));
+                    break;
+            }
+        }
+        return Value (static_cast<const Closure*> (closure));
     }
 
     // Makes a new table each time it's evaluated, storing the entries left to
@@ -244,15 +310,15 @@ public:
                 std::format ("attempt to call a {} value", f.type_name()));
         }
 
-        std::vector<Value> args;
-        args.reserve (c.args.size());
-        for (const auto& arg : c.args) {
-            args.push_back (evaluate (*arg));
-        }
+        // The arguments are evaluated straight onto the stack. For a script
+        // function they're already in place as the first slots of its frame.
+        StackScope scope { *this };
+        for (const auto& arg : c.args)
+            push (evaluate (*arg));
 
         if (f.is_native_function())
-            return f.as_native_function()->fn (*this, args);
-        return call_script (*f.as_script_function(), args);
+            return f.as_native_function()->fn (*this, { scope.base, c.args.size() });
+        return call_script (*f.as_script_function(), scope.base, c.args.size());
     }
 
 private:
@@ -261,32 +327,58 @@ private:
     std::vector<std::unique_ptr<Table>> _tables; // every table made, freed with the interpreter until there's a GC; also before the values
     std::unordered_map<std::string, Value> _globals;
 
-    // Every frame's slots, one frame after another: the innermost call's frame
-    // is at the end. Slots are addressed by index, never by pointer, because
-    // the vector moves when it grows.
-    std::vector<Value> _stack;
-    std::size_t _base { 0 }; // where the running frame starts in _stack
+    // Every closure and cell made, as linked lists, freed with the interpreter
+    // until there's a GC
+    Closure* _closures { nullptr };
+    Cell* _cells { nullptr };
 
-    // Pushes a frame of `size` slots, all nil, and makes it the running one.
-    // Pops it, and makes the caller's frame the running one again, when it
-    // goes out of scope, even if the code throws.
-    struct FrameScope {
+    // Every frame's slots, one frame after another, with the arguments of the
+    // calls being prepared in between. The size is fixed, so calls never
+    // allocate and pointers into it stay good. It's left uninitialized: only
+    // the slots below _top hold values, and the memory above it isn't touched.
+    static constexpr std::size_t stack_size = std::size_t { 1 } << 18; // in values: 4 MB
+    std::unique_ptr<std::byte[]> _stack_memory { std::make_unique_for_overwrite<std::byte[]> (stack_size * sizeof (Value)) };
+    Value* const _stack { reinterpret_cast<Value*> (_stack_memory.get()) };
+    Value* _top { _stack };              // one past the last slot in use
+    Value* _frame { _stack };            // the running frame's slots
+    const Closure* _closure { nullptr }; // the running function; null in the program itself
+
+    // Remembers the stack's top and the running frame, and puts them back when
+    // it goes out of scope, even if the code throws
+    struct StackScope {
         Interpreter& interp;
-        std::size_t saved_base;
-        std::size_t base;
+        Value* const base; // the top on entry: where the new values start
+        Value* const frame;
+        const Closure* const closure;
 
-        FrameScope (Interpreter& in, std::size_t size)
-            : interp (in), saved_base (in._base), base (in._stack.size()) {
-            interp._stack.resize (base + size);
-            interp._base = base;
+        explicit StackScope (Interpreter& in) noexcept
+            : interp (in), base (in._top), frame (in._frame), closure (in._closure) {}
+        ~StackScope() {
+            interp._top     = base;
+            interp._frame   = frame;
+            interp._closure = closure;
         }
-        ~FrameScope() {
-            interp._stack.resize (base);
-            interp._base = saved_base;
-        }
-        FrameScope (const FrameScope&)            = delete;
-        FrameScope& operator= (const FrameScope&) = delete;
+        StackScope (const StackScope&)            = delete;
+        StackScope& operator= (const StackScope&) = delete;
     };
+
+    void push (const Value& value) {
+        if (_top == _stack + stack_size)
+            throw std::runtime_error ("stack overflow");
+        std::construct_at (_top++, value);
+    }
+
+    // Makes the `size` slots at `base` the running frame. The first `filled`
+    // already hold values, and the rest become nil.
+    void enter (Value* base, std::size_t filled, std::size_t size, const Closure* closure) {
+        if (size > static_cast<std::size_t> (_stack + stack_size - base))
+            throw std::runtime_error ("stack overflow");
+        for (std::size_t i = filled; i < size; ++i)
+            std::construct_at (base + i);
+        _top     = base + size;
+        _frame   = base;
+        _closure = closure;
+    }
 
     // Runs the statements of a block. Its locals already have their slots in
     // the running frame, so there's nothing to set up or tear down.
@@ -298,20 +390,25 @@ private:
         return std::nullopt;
     }
 
-    // Runs a script function in a new frame: parameters in slots 0 .. n-1,
-    // then its locals. A missing argument is nil, and extra arguments are
-    // ignored. The body can't see the caller's locals: they're in another frame.
-    Value call_script (const Function& f, std::span<const Value> args) {
-        FrameScope frame { *this, f.frame_size };
-        const std::size_t count = std::min (f.args.size(), args.size());
-        for (std::size_t i = 0; i < count; ++i)
-            _stack[frame.base + i] = args[i];
+    // Runs a script function. Its `count` arguments are on the stack at `args`,
+    // which becomes its frame: parameters in slots 0 .. n-1, then its locals.
+    // A missing argument is nil, and extra arguments are ignored. The caller
+    // restores the stack.
+    Value call_script (const Closure& closure, Value* args, std::size_t count) {
+        const Function& f = *closure.function;
+        enter (args, std::min (count, f.args.size()), f.frame_size, &closure);
+        for (const uint32_t slot : f.cell_params)
+            _frame[slot] = new_cell (_frame[slot]);
 
         for (const auto& stmt : f.body) {
             if (auto returned = execute (*stmt))
                 return *returned;
         }
         return Value();
+    }
+
+    Cell* new_cell (const Value& value) {
+        return _cells = new Cell { value, _cells };
     }
 
     // A new, empty table, owned by this interpreter

@@ -20,10 +20,26 @@
       shadows any variable with the same name outside it.
     - A declaration's initializer is resolved before the name is declared:
       in `var x = x + 1` the `x` on the right is the outer one.
-    - A function sees its parameters, its own locals and the globals, but not
-      the locals of the code around it.
+    - A function sees its parameters, its own locals, the globals, and the
+      locals of the code around it that are in scope where it's written.
+    - `function name () ... end` declares the name first, so a local function
+      can call itself. `var name = function () ... end` doesn't: there the name
+      means the outer one inside the function, like any initializer.
     - Slots are reused: when a block ends, the next declarations take over
-      its slots. */
+      its slots.
+
+    Captures: a local that a function uses from the code around it outlives the
+    frame it's in, so the function's closure captures it. There are two ways,
+    and scripts can't tell them apart:
+    - If the variable can't change once it has been captured, its value is
+      copied into the closure. Reading it is as cheap as reading a local.
+    - Otherwise the variable lives in a Cell, which its frame and every closure
+      that captured it point to, so they all see each change.
+
+    A variable needs a cell if it's captured, and then an assignment can still
+    run: one written after the capture or inside a function that captured it,
+    or any assignment if the capture is in a loop that the variable is declared
+    outside of, since the loop can go round to it again. */
 namespace resolver {
 
 /** Resolves a whole program. */

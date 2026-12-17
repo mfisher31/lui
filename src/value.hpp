@@ -19,10 +19,14 @@
 
 class Interpreter;
 class Table;
+struct Cell;
+struct Closure;
 struct Function;
 struct NativeFunction;
 
-using Variant = std::variant<std::monostate, int64_t, double, bool, const String*, const NativeFunction*, const Function*, Table*>;
+// Cell* is internal: it only ever appears in a frame's slot or a closure's
+// capture, and never reaches a script
+using Variant = std::variant<std::monostate, int64_t, double, bool, const String*, const NativeFunction*, const Closure*, Table*, Cell*>;
 
 class Value {
 public:
@@ -43,8 +47,9 @@ public:
     template <class T>
         requires (! std::is_convertible_v<T*, const String*>
                   && ! std::is_convertible_v<T*, const NativeFunction*>
-                  && ! std::is_convertible_v<T*, const Function*>
-                  && ! std::is_convertible_v<T*, Table*>)
+                  && ! std::is_convertible_v<T*, const Closure*>
+                  && ! std::is_convertible_v<T*, Table*>
+                  && ! std::is_convertible_v<T*, Cell*>)
     Value (T*) = delete;
 
     /** A string, which must come from a StringTable that outlives this Value. */
@@ -53,12 +58,17 @@ public:
     /** A function written in C++, which must outlive this Value. */
     Value (const NativeFunction* f) : _value (f) {}
 
-    /** A function written in the language. Points into the syntax tree, which
-        must outlive this Value. */
-    Value (const Function* f) : _value (f) {}
+    /** A function written in the language, with the variables it captured.
+        The closure must outlive this Value, and so must the syntax tree, which
+        the closure points into. */
+    Value (const Closure* c) : _value (c) {}
 
     /** A table. Not const: tables can be changed through any Value holding them. */
     Value (Table* t) : _value (t) {}
+
+    /** The cell of a captured variable. Internal to the interpreter: a script
+        never sees a Value holding one. */
+    Value (Cell* c) : _value (c) {}
 
     // Without these, "text" and nullptr would silently convert to bool
     Value (const char*)    = delete;
@@ -76,7 +86,7 @@ public:
     /** True for either kind of function: scripts see both as "function". */
     constexpr bool is_function() const noexcept { return is_native_function() || is_script_function(); }
     constexpr bool is_native_function() const noexcept { return std::holds_alternative<const NativeFunction*> (_value); }
-    constexpr bool is_script_function() const noexcept { return std::holds_alternative<const Function*> (_value); }
+    constexpr bool is_script_function() const noexcept { return std::holds_alternative<const Closure*> (_value); }
 
     constexpr bool is_table() const noexcept { return std::holds_alternative<Table*> (_value); }
 
@@ -113,10 +123,14 @@ public:
     const NativeFunction* as_native_function() const { return std::get<const NativeFunction*> (_value); }
 
     /** The script function this holds. Check is_script_function() first: throws std::bad_variant_access otherwise. */
-    const Function* as_script_function() const { return std::get<const Function*> (_value); }
+    const Closure* as_script_function() const { return std::get<const Closure*> (_value); }
 
     /** The table this holds. Check is_table() first: throws std::bad_variant_access otherwise. */
     Table* as_table() const { return std::get<Table*> (_value); }
+
+    /** The cell this holds. Not checked: only for slots and captures that the
+        resolver marked as holding a cell. */
+    Cell* as_cell() const noexcept { return *std::get_if<Cell*> (&_value); }
 
     /** True if both hold the same type with the same contents: no conversion
         between int and double, so 1 and 1.0 aren't identical. Strings,
@@ -140,7 +154,8 @@ public:
                     return reinterpret_cast<std::uintptr_t> (p);
                 else
                     return 0;
-            }, _value);
+            },
+                               _value);
         return mix (bits ^ (static_cast<uint64_t> (_value.index()) << 56));
     }
 

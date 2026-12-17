@@ -682,7 +682,7 @@ TEST (Value, NativeFunction) {
 }
 
 TEST (Value, ScriptFunction) {
-    Function f;
+    Closure f;
     Value v { &f };
     EXPECT_TRUE (v.is_function());
     EXPECT_TRUE (v.is_script_function());
@@ -692,13 +692,13 @@ TEST (Value, ScriptFunction) {
 }
 
 TEST (Value, FunctionsAreTruthy) {
-    Function f;
+    Closure f;
     EXPECT_TRUE (static_cast<bool> (Value { &native_one }));
     EXPECT_TRUE (static_cast<bool> (Value { &f }));
 }
 
 TEST (Value, FunctionsAreEqualOnlyToThemselves) {
-    Function f, g;
+    Closure f, g;
     EXPECT_TRUE (Value { &native_one } == Value { &native_one });
     EXPECT_FALSE (Value { &native_one } == Value { &native_other });
     EXPECT_TRUE (Value { &f } == Value { &f });
@@ -708,7 +708,7 @@ TEST (Value, FunctionsAreEqualOnlyToThemselves) {
 }
 
 TEST (Value, FunctionsAreUnordered) {
-    Function f, g;
+    Closure f, g;
     EXPECT_EQ (Value { &f } <=> Value { &g }, std::partial_ordering::unordered);
 }
 
@@ -719,7 +719,7 @@ TEST (Value, PrintNativeFunction) {
 }
 
 TEST (Value, PrintScriptFunction) {
-    Function f;
+    Closure f;
     std::ostringstream out;
     out << Value { &f };
     EXPECT_EQ (out.str().rfind ("function: 0x", 0), 0u) << out.str();
@@ -757,5 +757,7 @@ TEST (Value, PrintTable) {
 static_assert (! std::is_constructible_v<Value, const char*>);
 static_assert (! std::is_constructible_v<Value, int*>);
 static_assert (! std::is_constructible_v<Value, Value (*) (Interpreter&, std::span<const Value>)>);
+static_assert (! std::is_constructible_v<Value, const Function*>); // only a Closure is a value
 static_assert (std::is_constructible_v<Value, Table*>);
+static_assert (std::is_constructible_v<Value, const Closure*>);
 static_assert (std::is_constructible_v<Value, const NativeFunction*>);
