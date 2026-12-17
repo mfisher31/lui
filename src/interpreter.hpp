@@ -10,6 +10,7 @@
 #include <ostream>
 #include <stdexcept>
 #include <string>
+#include <memory>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -17,6 +18,7 @@
 
 #include "stringtable.hpp"
 #include "syntaxtree.hpp"
+#include "table.hpp"
 #include "value.hpp"
 
 class Interpreter;
@@ -176,6 +178,25 @@ public:
         return Value (&f);
     }
 
+    // Makes a new table each time it's evaluated, storing the entries left to
+    // right. The table is sized for its entries up front.
+    Value operator() (const TableConstructor& node) {
+        Table* table = new_table();
+        table->reserve (node.positional, node.entries.size() - node.positional);
+
+        int64_t next = 0;
+        for (const auto& entry : node.entries) {
+            if (entry.key) {
+                const Value key = evaluate (*entry.key);
+                table->set (key, evaluate (*entry.value));
+            } else {
+                table->set_positional (next++, evaluate (*entry.value));
+            }
+        }
+        table->trim();
+        return Value (table);
+    }
+
     Value operator() (const Call& c) {
         auto f = evaluate (*c.callee);
         if (! f.is_function()) {
@@ -199,6 +220,7 @@ private:
 
     std::ostream& _out;
     StringTable _strings;                                // declared before _scopes, so it's destroyed after the values that point into it
+    std::vector<std::unique_ptr<Table>> _tables;         // every table made, freed with the interpreter until there's a GC; also before _scopes
     std::vector<Scope> _scopes = std::vector<Scope> (1); // innermost last; the first is the top level
 
     // Runs a block in a new scope, which ends with the block even if it
@@ -245,6 +267,11 @@ private:
                 return *returned;
         }
         return Value();
+    }
+
+    // A new, empty table, owned by this interpreter
+    Table* new_table() {
+        return _tables.emplace_back (std::make_unique<Table>()).get();
     }
 
     // The innermost variable with this name, or null

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <compare>
@@ -10,6 +11,7 @@
 #include <ostream>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <variant>
 
 #include "stringtable.hpp"
@@ -17,8 +19,9 @@
 struct NativeFunction;
 class Interpreter;
 struct Function; // a function written in the language: its node in the syntax tree
+class Table;
 
-using Variant = std::variant<std::monostate, int64_t, double, bool, const String*, const NativeFunction*, const Function*>;
+using Variant = std::variant<std::monostate, int64_t, double, bool, const String*, const NativeFunction*, const Function*, Table*>;
 
 class Value {
 public:
@@ -45,6 +48,9 @@ public:
         must outlive this Value. */
     Value (const Function* f) : _value (f) {}
 
+    /** A table. Not const: tables can be changed through any Value holding them. */
+    Value (Table* t) : _value (t) {}
+
     // Without these, "text" and nullptr would silently convert to bool
     Value (const char*)    = delete;
     Value (std::nullptr_t) = delete;
@@ -63,6 +69,8 @@ public:
     constexpr bool is_native_function() const noexcept { return std::holds_alternative<const NativeFunction*> (_value); }
     constexpr bool is_script_function() const noexcept { return std::holds_alternative<const Function*> (_value); }
 
+    constexpr bool is_table() const noexcept { return std::holds_alternative<Table*> (_value); }
+
     /** The type's name as scripts see it, for error messages. */
     const char* type_name() const noexcept {
         if (is_nil())
@@ -75,6 +83,8 @@ public:
             return "string";
         if (is_function())
             return "function";
+        if (is_table())
+            return "table";
         return "double";
     }
 
@@ -95,6 +105,35 @@ public:
 
     /** The script function this holds. Check is_script_function() first: throws std::bad_variant_access otherwise. */
     const Function* as_script_function() const { return std::get<const Function*> (_value); }
+
+    /** The table this holds. Check is_table() first: throws std::bad_variant_access otherwise. */
+    Table* as_table() const { return std::get<Table*> (_value); }
+
+    /** True if both hold the same type with the same contents: no conversion
+        between int and double, so 1 and 1.0 aren't identical. Strings,
+        functions and tables are identical when they're the same object. */
+    bool identical (const Value& o) const noexcept { return _value == o._value; }
+
+    /** A hash of the type and contents, consistent with identical(). */
+    uint64_t hash() const noexcept {
+        uint64_t bits = 0;
+        if (auto i = std::get_if<int64_t> (&_value))
+            bits = static_cast<uint64_t> (*i);
+        else if (auto d = std::get_if<double> (&_value))
+            bits = std::bit_cast<uint64_t> (*d) ^ 0x5bd1e9955bd1e995ull;
+        else if (auto b = std::get_if<bool> (&_value))
+            bits = *b ? 0x9e3779b97f4a7c15ull : 0x7f4a7c159e3779b9ull;
+        else if (auto s = std::get_if<const String*> (&_value))
+            bits = (*s)->hash(); // calculated once, when the string was made
+        else
+            bits = std::visit ([] (auto p) -> uint64_t {
+                if constexpr (std::is_pointer_v<decltype (p)>)
+                    return reinterpret_cast<std::uintptr_t> (p);
+                else
+                    return 0;
+            }, _value);
+        return mix (bits ^ (static_cast<uint64_t> (_value.index()) << 56));
+    }
 
     /** Any number as a double: an int is converted, a double is returned as is.
         Check is_number() first: throws std::bad_variant_access otherwise. */
@@ -179,6 +218,17 @@ public:
     }
 
 private:
+    // Spreads every input bit across the result (the finalizer of MurmurHash3),
+    // so nearby keys, such as 1, 2, 3 or neighbouring pointers, land far apart
+    static constexpr uint64_t mix (uint64_t x) noexcept {
+        x ^= x >> 33;
+        x *= 0xff51afd7ed558ccdull;
+        x ^= x >> 33;
+        x *= 0xc4ceb9fe1a85ec53ull;
+        x ^= x >> 33;
+        return x;
+    }
+
     /** Exact comparison of an int with a double.
 
         Converting the int to double would be wrong: doubles only hold whole
@@ -223,6 +273,8 @@ inline std::ostream& operator<< (std::ostream& out, const Value& v) {
         return out << "function: " << v.as_native_function()->name;
     if (v.is_script_function())
         return out << "function: " << static_cast<const void*> (v.as_script_function());
+    if (v.is_table())
+        return out << "table: " << static_cast<const void*> (v.as_table());
     Value::NumberBuffer buf;
     const auto text = v.is_string() ? v.as_string()->view() : v.number_text (buf);
     return out.write (text.data(), static_cast<std::streamsize> (text.size()));

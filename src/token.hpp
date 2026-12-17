@@ -23,6 +23,10 @@ struct Token {
 
         lparen,
         rparen,
+        lbrace,
+        rbrace,
+        lbracket,
+        rbracket,
         semicolon,
         comma,
 

@@ -12,6 +12,7 @@ add_executable(lui_tests
     scanner_test.cpp
     source_test.cpp
     stringtable_test.cpp
+    table_test.cpp
     value_test.cpp
 )
 target_link_libraries(lui_tests PRIVATE luicore lui_warnings GTest::gtest_main)

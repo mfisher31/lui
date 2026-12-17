@@ -943,3 +943,139 @@ TEST (Interpreter, WhileInRecursion) {
 TEST (Interpreter, ReturnAFunctionExpression) {
     EXPECT_EQ (run ("function make () return function (x) return x * 2 end end print (make () (4))"), "8\n");
 }
+
+// ---------------------------------------------------------------------------
+// Tables
+
+TEST (Interpreter, EmptyTable) {
+    EXPECT_EQ (run ("var t = {} print (t)").rfind ("table: 0x", 0), 0u);
+}
+
+TEST (Interpreter, TableIsSharedNotCopied) {
+    EXPECT_EQ (run ("var a = {} var b = a print (a == b)"), "true\n");
+}
+
+TEST (Interpreter, EachConstructorMakesANewTable) {
+    EXPECT_EQ (run ("print ({} == {})"), "false\n");
+    EXPECT_EQ (run ("function make () return {} end print (make () == make ())"), "false\n");
+}
+
+TEST (Interpreter, TablesAreTruthy) {
+    EXPECT_EQ (run ("if {} then print (\"yes\") end print (not {})"), "yes\nfalse\n");
+}
+
+TEST (Interpreter, TableTypeErrors) {
+    EXPECT_EQ (run_error ("print ({} + 1)"), "attempt to perform arithmetic on a table value");
+    EXPECT_EQ (run_error ("print ({} < {})"), "attempt to compare table with table");
+    EXPECT_EQ (run_error ("print ({} .. \"\")"), "attempt to concatenate a table value");
+    EXPECT_EQ (run_error ("var t = {} t ()"), "attempt to call a table value");
+}
+
+TEST (Interpreter, ReturnATable) {
+    Interpreter interpreter;
+    auto program = Parser::parse ("return {}", interpreter.strings());
+    EXPECT_TRUE (interpreter.run (program).is_table());
+}
+
+namespace {
+    // Runs `code`, which returns a table, and checks it with `check`. The
+    // interpreter lives until `check` returns, since it owns the table.
+    template <class Check>
+    void with_table (std::string_view code, Check check) {
+        Interpreter interpreter;
+        auto program = Parser::parse (code, interpreter.strings());
+        Value v      = interpreter.run (program);
+        ASSERT_TRUE (v.is_table()) << code;
+        check (*v.as_table(), interpreter.strings());
+    }
+}
+
+TEST (Interpreter, PositionalEntriesCountFromZero) {
+    with_table ("return { 10, 20, 30 }", [] (const Table& t, StringTable&) {
+        EXPECT_EQ (t.array_size(), 3u);
+        EXPECT_EQ (t.hash_slots_used(), 0u);
+        EXPECT_EQ (t.get (int64_t { 0 }), Value (10));
+        EXPECT_EQ (t.get (int64_t { 2 }), Value (30));
+        EXPECT_TRUE (t.get (int64_t { 3 }).is_nil());
+    });
+}
+
+TEST (Interpreter, NamedEntriesHaveStringKeys) {
+    with_table ("return { freq = 440, gain = 0.5 }", [] (const Table& t, StringTable& strings) {
+        EXPECT_EQ (t.get (Value { strings.intern ("freq") }), Value (440));
+        EXPECT_EQ (t.get (Value { strings.intern ("gain") }), Value (0.5));
+        EXPECT_EQ (t.array_size(), 0u);
+    });
+}
+
+TEST (Interpreter, BracketedKeysAreEvaluated) {
+    with_table ("var k = \"key\" return { [k .. 1] = true, [2 * 3] = \"six\", [1.5] = 1 }", [] (const Table& t, StringTable& strings) {
+        EXPECT_EQ (t.get (Value { strings.intern ("key1") }), Value (true));
+        EXPECT_EQ (t.get (Value { strings.intern ("six") }), Value());
+        EXPECT_EQ (t.get (Value (6)).as_string()->view(), "six");
+        EXPECT_EQ (t.get (Value (1.5)), Value (1));
+    });
+}
+
+TEST (Interpreter, MixedEntries) {
+    with_table ("return { 1, name = \"osc\", 2, [10] = 3 }", [] (const Table& t, StringTable& strings) {
+        EXPECT_EQ (t.get (int64_t { 0 }), Value (1));
+        EXPECT_EQ (t.get (int64_t { 1 }), Value (2));   // positional entries count only themselves
+        EXPECT_EQ (t.get (Value { strings.intern ("name") }).as_string()->view(), "osc");
+        EXPECT_EQ (t.get (int64_t { 10 }), Value (3));
+    });
+}
+
+TEST (Interpreter, NilEntriesLeaveHoles) {
+    with_table ("return { 1, nil, 3, nil }", [] (const Table& t, StringTable&) {
+        EXPECT_EQ (t.array_size(), 3u);   // the trailing nil isn't kept
+        EXPECT_TRUE (t.get (int64_t { 1 }).is_nil());
+        EXPECT_EQ (t.get (int64_t { 2 }), Value (3));
+    });
+    with_table ("return { x = nil }", [] (const Table& t, StringTable&) {
+        EXPECT_EQ (t.hash_slots_used(), 0u);
+    });
+}
+
+TEST (Interpreter, EntriesAreStoredLeftToRight) {
+    with_table ("return { x = 1, x = 2, [0] = \"a\", \"b\" }", [] (const Table& t, StringTable& strings) {
+        EXPECT_EQ (t.get (Value { strings.intern ("x") }), Value (2));
+        EXPECT_EQ (t.get (int64_t { 0 }).as_string()->view(), "b");
+    });
+    EXPECT_EQ (run ("var t = { print (1), print (2), x = print (3) }"), "1\n2\n3\n");
+}
+
+TEST (Interpreter, EntriesCanBeAnyValue) {
+    with_table ("function f () end return { f, {}, \"s\", true, 1.5 }", [] (const Table& t, StringTable&) {
+        EXPECT_TRUE (t.get (int64_t { 0 }).is_script_function());
+        EXPECT_TRUE (t.get (int64_t { 1 }).is_table());
+        EXPECT_TRUE (t.get (int64_t { 2 }).is_string());
+        EXPECT_EQ (t.get (int64_t { 3 }), Value (true));
+        EXPECT_EQ (t.get (int64_t { 4 }), Value (1.5));
+    });
+}
+
+TEST (Interpreter, NestedTables) {
+    with_table ("return { { 1, 2 }, inner = { 3 } }", [] (const Table& t, StringTable& strings) {
+        const Table& first = *t.get (int64_t { 0 }).as_table();
+        EXPECT_EQ (first.get (int64_t { 1 }), Value (2));
+        EXPECT_EQ (t.get (Value { strings.intern ("inner") }).as_table()->get (int64_t { 0 }), Value (3));
+    });
+}
+
+TEST (Interpreter, ConstructorWholeNumberKeysJoinTheArrayPart) {
+    with_table ("return { [0] = \"a\", [1.0] = \"b\" }", [] (const Table& t, StringTable&) {
+        EXPECT_EQ (t.array_size(), 2u);
+        EXPECT_EQ (t.get (int64_t { 1 }).as_string()->view(), "b");
+    });
+}
+
+TEST (Interpreter, NilOrNanKeyIsAnError) {
+    EXPECT_EQ (run_error ("var t = { [nil] = 1 }"), "table key is nil");
+    EXPECT_EQ (run_error ("var t = { [0 / 0] = 1 }"), "table key is NaN");
+    EXPECT_EQ (run_error ("var k = nil var t = { [k] = 1 }"), "table key is nil");
+}
+
+TEST (Interpreter, TableConstructorArgument) {
+    EXPECT_EQ (run ("function count (t) return t end print (count ({ 1, 2 }) == nil)"), "false\n");
+}

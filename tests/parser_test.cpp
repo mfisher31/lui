@@ -622,3 +622,94 @@ TEST (Parser, WhileMissingEndIsAnError) {
 TEST (Parser, WhileMissingConditionIsAnError) {
     EXPECT_EQ (program_error ("while do end"), "error:1:7 expected an expression, found 'do'");
 }
+
+// ---------------------------------------------------------------------------
+// Tables
+
+TEST (Parser, EmptyTableConstructor) {
+    EXPECT_TRUE (std::holds_alternative<TableConstructor> (parse ("{}")->node));
+    EXPECT_TRUE (std::holds_alternative<TableConstructor> (parse ("{ }")->node));
+    EXPECT_TRUE (std::holds_alternative<TableConstructor> (parse ("{\n}")->node));
+}
+
+TEST (Parser, TableConstructorInExpressions) {
+    auto program = Parser::parse ("var t = {} f ({}, {}) return {}", strings);
+    ASSERT_EQ (program.size(), 3u);
+    EXPECT_TRUE (std::holds_alternative<TableConstructor> (std::get<VarAssign> (program[0]->node).init->node));
+    const auto& call = std::get<Call> (std::get<ExprStmt> (program[1]->node).expr->node);
+    ASSERT_EQ (call.args.size(), 2u);
+    EXPECT_TRUE (std::holds_alternative<TableConstructor> (call.args[0]->node));
+    EXPECT_TRUE (std::holds_alternative<TableConstructor> (std::get<Return> (program[2]->node).value->node));
+}
+
+TEST (Parser, UnclosedTableConstructorIsAnError) {
+    EXPECT_EQ (parse_error ("{"), "error:1:2 expected '}' to close the table, found end of input");
+    EXPECT_EQ (parse_error ("{ 1, 2"), "error:1:7 expected '}' to close the table, found end of input");
+    EXPECT_EQ (parse_error ("{ 1 2 }"), "error:1:5 expected '}' to close the table, found '2'");   // entries need a separator
+}
+
+TEST (Parser, PositionalEntries) {
+    auto expr = parse ("{ 10, 20 + 1, f (x) }");
+    const auto& t = std::get<TableConstructor> (expr->node);
+    ASSERT_EQ (t.entries.size(), 3u);
+    EXPECT_EQ (t.positional, 3u);
+    for (const auto& e : t.entries)
+        EXPECT_EQ (e.key, nullptr);
+    EXPECT_EQ (std::get<Literal> (t.entries[0].value->node).value, Value (10));
+    EXPECT_TRUE (std::holds_alternative<Binary> (t.entries[1].value->node));
+    EXPECT_TRUE (std::holds_alternative<Call> (t.entries[2].value->node));
+}
+
+TEST (Parser, NamedEntries) {
+    auto expr = parse ("{ freq = 440, gain = 0.5 }");
+    const auto& t = std::get<TableConstructor> (expr->node);
+    ASSERT_EQ (t.entries.size(), 2u);
+    EXPECT_EQ (t.positional, 0u);
+    const auto& key = std::get<Literal> (t.entries[0].key->node).value;
+    ASSERT_TRUE (key.is_string());
+    EXPECT_EQ (key.as_string()->view(), "freq");
+}
+
+TEST (Parser, BracketedKeyEntries) {
+    auto expr = parse ("{ [1 + 1] = \"two\", [\"x\"] = 1 }");
+    const auto& t = std::get<TableConstructor> (expr->node);
+    ASSERT_EQ (t.entries.size(), 2u);
+    EXPECT_TRUE (std::holds_alternative<Binary> (t.entries[0].key->node));
+    EXPECT_EQ (t.positional, 0u);
+}
+
+TEST (Parser, MixedEntriesAndSeparators) {
+    auto expr = parse ("{ 1; x = 2, [3] = 4; 5, }");
+    const auto& t = std::get<TableConstructor> (expr->node);
+    EXPECT_EQ (t.entries.size(), 4u);
+    EXPECT_EQ (t.positional, 2u);
+}
+
+TEST (Parser, NameFollowedByEqualityIsAPositionalEntry) {
+    // `x == 1` is a comparison, not the entry `x = ...`
+    auto expr = parse ("{ x == 1 }");
+    const auto& t = std::get<TableConstructor> (expr->node);
+    ASSERT_EQ (t.entries.size(), 1u);
+    EXPECT_EQ (t.entries[0].key, nullptr);
+    EXPECT_EQ (std::get<Binary> (t.entries[0].value->node).op, Token::equal);
+}
+
+TEST (Parser, NestedTables) {
+    auto expr = parse ("{ { 1, 2 }, inner = {} }");
+    const auto& t = std::get<TableConstructor> (expr->node);
+    ASSERT_EQ (t.entries.size(), 2u);
+    EXPECT_TRUE (std::holds_alternative<TableConstructor> (t.entries[0].value->node));
+    EXPECT_TRUE (std::holds_alternative<TableConstructor> (t.entries[1].value->node));
+}
+
+TEST (Parser, TableConstructorAcrossLines) {
+    auto expr = parse ("{\n  freq = 440,\n  gain = 0.5,\n}");
+    EXPECT_EQ (std::get<TableConstructor> (expr->node).entries.size(), 2u);
+}
+
+TEST (Parser, BadTableEntriesAreErrors) {
+    EXPECT_EQ (parse_error ("{ [1 = 2 }"), "error:1:6 expected ']' after the key, found '='");
+    EXPECT_EQ (parse_error ("{ [1] 2 }"), "error:1:7 expected '=' after the key, found '2'");
+    EXPECT_EQ (parse_error ("{ x = }"), "error:1:7 expected an expression, found '}'");
+    EXPECT_EQ (parse_error ("{ , }"), "error:1:3 expected an expression, found ','");
+}

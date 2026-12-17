@@ -54,12 +54,23 @@ struct Function {
     Block body;
 };
 
+// `{ a, b, name = c, [key] = d }`: makes a new table. Entries are stored
+// left to right. A positional entry (no key) gets the next key from 0.
+struct TableConstructor {
+    struct Entry {
+        ExprPtr key; // null for a positional entry
+        ExprPtr value;
+    };
+    std::vector<Entry> entries;
+    std::size_t positional { 0 }; // how many entries are positional
+};
+
 struct Call {
     ExprPtr callee;
     std::vector<ExprPtr> args;
 };
 
-using ExprNode = std::variant<Literal, Unary, Binary, Logical, Function, Call, Variable>;
+using ExprNode = std::variant<Literal, Unary, Binary, Logical, Function, TableConstructor, Call, Variable>;
 
 struct Expr {
     ExprNode node;

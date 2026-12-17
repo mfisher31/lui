@@ -25,6 +25,7 @@ private:
     Token _current;
 
     void advance();
+    Token peek() const;
     Token expect (Token::Type type, std::string_view what);
     [[noreturn]] void error (std::string_view what) const;
     [[noreturn]] void fail (std::string_view message) const;
@@ -43,6 +44,7 @@ private:
     void skip_semicolons();
 
     ExprPtr function();
+    ExprPtr table_constructor();
 
     ExprPtr expression();
     ExprPtr logical_or();

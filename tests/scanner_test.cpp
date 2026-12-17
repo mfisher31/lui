@@ -349,3 +349,12 @@ TEST (Scanner, WhileAndDoKeywords) {
     EXPECT_EQ (tokens[1].type, Token::kw_do);
     EXPECT_EQ (tokens[2].type, Token::identifier);   // only the whole word is the keyword
 }
+
+TEST (Scanner, Braces) {
+    auto tokens = scan ("{}{ }");
+    ASSERT_EQ (tokens.size(), 4u);
+    EXPECT_EQ (tokens[0].type, Token::lbrace);
+    EXPECT_EQ (tokens[1].type, Token::rbrace);
+    EXPECT_EQ (tokens[2].type, Token::lbrace);
+    EXPECT_EQ (tokens[3].type, Token::rbrace);
+}

@@ -86,6 +86,14 @@ Token Scanner::next() {
             case '(':
                 return make (Token::lparen);
                 break;
+            case '{':
+                return make (Token::lbrace);
+            case '}':
+                return make (Token::rbrace);
+            case '[':
+                return make (Token::lbracket);
+            case ']':
+                return make (Token::rbracket);
             case ')':
                 return make (Token::rparen);
                 break;

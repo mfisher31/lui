@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "syntaxtree.hpp"
+#include "table.hpp"
 #include "value.hpp"
 
 // Value has no accessors yet, so these tests check what a Value holds through
@@ -722,4 +723,32 @@ TEST (Value, PrintScriptFunction) {
     std::ostringstream out;
     out << Value { &f };
     EXPECT_EQ (out.str().rfind ("function: 0x", 0), 0u) << out.str();
+}
+
+// ---------------------------------------------------------------------------
+// Tables
+
+TEST (Value, Table) {
+    Table t;
+    Value v { &t };
+    EXPECT_TRUE (v.is_table());
+    EXPECT_FALSE (v.is_function());
+    EXPECT_STREQ (v.type_name(), "table");
+    EXPECT_EQ (v.as_table(), &t);
+    EXPECT_TRUE (static_cast<bool> (v));   // even an empty table is truthy
+}
+
+TEST (Value, TablesAreEqualOnlyToThemselves) {
+    Table a, b;
+    EXPECT_TRUE (Value { &a } == Value { &a });
+    EXPECT_FALSE (Value { &a } == Value { &b });
+    EXPECT_FALSE (Value { &a } == Value());
+    EXPECT_EQ (Value { &a } <=> Value { &b }, std::partial_ordering::unordered);
+}
+
+TEST (Value, PrintTable) {
+    Table t;
+    std::ostringstream out;
+    out << Value { &t };
+    EXPECT_EQ (out.str().rfind ("table: 0x", 0), 0u) << out.str();
 }

@@ -39,6 +39,7 @@ bool starts_expression (Token::Type type) {
         case Token::kw_false:
         case Token::kw_nil:
         case Token::kw_function:
+        case Token::lbrace:
         case Token::lparen:
         case Token::subtract:
         case Token::kw_not:
@@ -87,6 +88,12 @@ ExprPtr Parser::parse_expression (std::string_view code, StringTable& strings) {
 
 void Parser::advance() {
     _current = _scanner.next();
+}
+
+// The token after the current one, without consuming anything
+Token Parser::peek() const {
+    Scanner ahead = _scanner;
+    return ahead.next();
 }
 
 // Consumes the current token if it has the given type, otherwise reports what was expected
@@ -288,6 +295,39 @@ ExprPtr Parser::function() {
    return make_expr<Function> (std::move(args), std::move(blk));
 }
 
+// { entry, entry, ... }: entries are separated by ',' or ';', with an
+// optional one after the last. An entry is `[key] = value`, `name = value`
+// (the string key "name"), or a value alone, which gets the next key from 0.
+ExprPtr Parser::table_constructor() {
+    advance(); // '{'
+    TableConstructor node;
+
+    while (_current.type != Token::rbrace && _current.type != Token::end) {
+        TableConstructor::Entry entry;
+        if (_current.type == Token::lbracket) {
+            advance();
+            entry.key = expression();
+            expect (Token::rbracket, "']' after the key");
+            expect (Token::assign, "'=' after the key");
+        } else if (_current.type == Token::identifier && peek().type == Token::assign) {
+            entry.key = make_expr<Literal> (Value { _strings.intern (_current.lexeme) });
+            advance(); // the name
+            advance(); // '='
+        } else {
+            ++node.positional;
+        }
+        entry.value = expression();
+        node.entries.push_back (std::move (entry));
+
+        if (_current.type != Token::comma && _current.type != Token::semicolon)
+            break;
+        advance();
+    }
+
+    expect (Token::rbrace, "'}' to close the table");
+    return std::make_unique<Expr> (Expr { std::move (node) });
+}
+
 ExprPtr Parser::expression() {
     return logical_or();
 }
@@ -437,6 +477,9 @@ ExprPtr Parser::primary() {
         advance();
         return function();
     }
+
+    if (_current.type == Token::lbrace)
+        return table_constructor();
 
     if (_current.type == Token::error && _current.lexeme.starts_with ('"'))
         fail ("unterminated string");
