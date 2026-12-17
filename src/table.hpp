@@ -194,7 +194,7 @@ private:
 
     // Rebuilds the hash part with `capacity` slots, dropping removed keys
     void rehash (std::size_t capacity) {
-        auto old              = std::move (_nodes);
+        auto old                = std::move (_nodes);
         const auto old_capacity = _capacity;
 
         _nodes    = std::make_unique<Node[]> (capacity);

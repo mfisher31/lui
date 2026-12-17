@@ -40,7 +40,7 @@ private:
     StmtPtr if_statement();
     StmtPtr return_statement();
     StmtPtr while_statement();
-    
+
     bool at_block_end() const;
     void skip_semicolons();
 

@@ -4,24 +4,22 @@
 #include "scanner.hpp"
 
 namespace {
-constexpr std::array<std::pair<std::string_view, Token::Type>, 16> keywords { {
-    { "var", Token::kw_var },
-    { "true", Token::kw_true },
-    { "false", Token::kw_false },
-    { "nil", Token::kw_nil },
-    { "not", Token::kw_not },
-    { "and", Token::kw_and },
-    { "or", Token::kw_or },
-    { "return", Token::kw_return },
-    { "if", Token::kw_if },
-    { "then", Token::kw_then },
-    { "elseif", Token::kw_elseif },
-    { "else", Token::kw_else },
-    { "end", Token::kw_end },
-    { "function", Token::kw_function },
-    { "while", Token::kw_while },
-    { "do", Token::kw_do }
-} };
+constexpr std::array<std::pair<std::string_view, Token::Type>, 16> keywords { { { "var", Token::kw_var },
+                                                                                { "true", Token::kw_true },
+                                                                                { "false", Token::kw_false },
+                                                                                { "nil", Token::kw_nil },
+                                                                                { "not", Token::kw_not },
+                                                                                { "and", Token::kw_and },
+                                                                                { "or", Token::kw_or },
+                                                                                { "return", Token::kw_return },
+                                                                                { "if", Token::kw_if },
+                                                                                { "then", Token::kw_then },
+                                                                                { "elseif", Token::kw_elseif },
+                                                                                { "else", Token::kw_else },
+                                                                                { "end", Token::kw_end },
+                                                                                { "function", Token::kw_function },
+                                                                                { "while", Token::kw_while },
+                                                                                { "do", Token::kw_do } } };
 
 bool is_alpha (char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
