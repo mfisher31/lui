@@ -101,9 +101,9 @@ TEST (Scanner, Identifier) {
 }
 
 TEST (Scanner, Keywords) {
-    auto tokens = scan ("print var");
+    auto tokens = scan ("and var");
     ASSERT_EQ (tokens.size(), 2u);
-    EXPECT_EQ (tokens[0].type, Token::kw_print);
+    EXPECT_EQ (tokens[0].type, Token::kw_and);
     EXPECT_EQ (tokens[1].type, Token::kw_var);
 }
 
@@ -210,13 +210,14 @@ TEST (Scanner, EscapedClosingQuoteLeavesStringUnterminated) {
 }
 
 TEST (Scanner, NewlineEndsAnUnterminatedString) {
-    auto tokens = scan ("\"hi\nprint 1");
+    auto tokens = scan ("\"hi\nvar 1");
     ASSERT_GE (tokens.size(), 1u);
     EXPECT_EQ (tokens[0].type, Token::error);
     EXPECT_EQ (tokens[0].lexeme, "\"hi");
     // Scanning carries on from the next line
     ASSERT_EQ (tokens.size(), 3u);
-    EXPECT_EQ (tokens[1].type, Token::kw_print);
+    EXPECT_EQ (tokens[1].type, Token::kw_var);
+    EXPECT_EQ (tokens[2].type, Token::number);
 }
 
 TEST (Scanner, Concat) {

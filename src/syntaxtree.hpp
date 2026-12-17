@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <memory>
 #include <variant>
 #include <vector>
@@ -38,7 +39,12 @@ struct Logical {
     ExprPtr rhs;
 };
 
-using ExprNode = std::variant<Literal, Unary, Binary, Logical, Variable>;
+struct Call {
+    ExprPtr callee;
+    std::vector<ExprPtr> args;
+};
+
+using ExprNode = std::variant<Literal, Unary, Binary, Logical, Call, Variable>;
 
 struct Expr {
     ExprNode node;
@@ -71,7 +77,11 @@ struct For {};
 struct Return {
     ExprPtr value; // null for a bare `return`, which gives nil
 };
-struct ExprStmt {};
+
+struct ExprStmt {
+    ExprPtr expr;
+};
+
 struct VarAssign {
     std::string name;
     ExprPtr init;
@@ -82,16 +92,19 @@ struct Assign {
     ExprPtr expr;
 };
 
-// Temporary: replaced by a built-in print() function once functions exist
-struct Print {
-    ExprPtr expr;
-};
-
-using StmtNode = std::variant<If, For, Return, VarAssign, Assign, Print>;
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, ExprStmt>;
 
 struct Stmt {
     StmtNode node;
 };
+
+namespace node {
+template <typename Node, typename Wrapper>
+    requires std::same_as<Wrapper, Expr> || std::same_as<Wrapper, Stmt>
+constexpr bool holds (const Wrapper& obj) noexcept {
+    return std::holds_alternative<Node> (obj.node);
+}
+} // namespace node
 
 template <class Nd, typename... Args>
 StmtPtr make_stmt (Args&&... args) {

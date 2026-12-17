@@ -3,6 +3,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <variant>
 
 #include "parser.hpp"
 #include "source.hpp"
@@ -146,11 +147,6 @@ StmtPtr Parser::statement() {
     if (_current.type == Token::kw_if)
         return if_statement();
 
-    if (_current.type == Token::kw_print) {
-        advance();
-        return make_stmt<Print> (expression());
-    }
-
     if (_current.type == Token::kw_var) {
         advance();
         std::string name { expect (Token::identifier, "a variable name").lexeme };
@@ -160,9 +156,13 @@ StmtPtr Parser::statement() {
 
     if (_current.type == Token::identifier) {
         std::string name { _current.lexeme };
-        advance();
-        expect (Token::assign, "'=' after identifier in statement");
-        return make_stmt<Assign> (name, expression());
+        auto expr = expression();
+        if (node::holds<Variable> (*expr) && _current.type == Token::assign) {
+            advance();
+            return make_stmt<Assign> (name, expression());
+        }
+
+        return make_stmt<ExprStmt> (std::move (expr));
     }
 
     error ("a statement");
@@ -215,8 +215,7 @@ StmtPtr Parser::return_statement() {
     advance();
 
     const auto is_statement_start = [this] {
-        return _current.type == Token::kw_print || _current.type == Token::kw_var
-               || _current.type == Token::kw_return;
+        return _current.type == Token::kw_var || _current.type == Token::kw_return;
     };
     if (is_statement_start())
         fail ("'return' must be the last statement in its block");
@@ -314,7 +313,29 @@ ExprPtr Parser::unary() {
         advance();
         return make_expr<Unary> (op, unary());
     }
-    return primary();
+    return call();
+}
+
+ExprPtr Parser::call() {
+    auto expr = primary();
+
+    while (_current.type == Token::lparen) {
+        advance();
+        std::vector<ExprPtr> args;
+
+        if (_current.type != Token::rparen) {
+            args.push_back (expression());
+            while (_current.type == Token::comma) {
+                advance();
+                args.push_back (expression());
+            }
+        }
+
+        expect (Token::rparen, "expected ')' in function signature");
+        expr = make_expr<Call> (std::move (expr), std::move (args));
+    }
+
+    return expr;
 }
 
 ExprPtr Parser::primary() {

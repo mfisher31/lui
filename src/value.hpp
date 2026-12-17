@@ -8,12 +8,16 @@
 #include <cstdint>
 #include <cstring>
 #include <ostream>
+#include <span>
 #include <string_view>
 #include <variant>
 
 #include "stringtable.hpp"
 
-using Variant = std::variant<std::monostate, int64_t, double, bool, const String*>;
+struct NativeFunction;
+class Interpreter;
+
+using Variant = std::variant<std::monostate, int64_t, double, bool, const String*, const NativeFunction*>;
 
 class Value {
 public:
@@ -33,6 +37,9 @@ public:
     /** A string, which must come from a StringTable that outlives this Value. */
     Value (const String* s) : _value (s) {}
 
+    /** A function written in C++, which must outlive this Value. */
+    Value (const NativeFunction* f) : _value (f) {}
+
     // Without these, "text" and nullptr would silently convert to bool
     Value (const char*)    = delete;
     Value (std::nullptr_t) = delete;
@@ -45,6 +52,7 @@ public:
 
     /** True for int or double, as in Lua where both are "numbers". */
     constexpr bool is_number() const noexcept { return is_int() || is_double(); }
+    constexpr bool is_function() const noexcept { return std::holds_alternative<const NativeFunction*> (_value); }
 
     /** The type's name as scripts see it, for error messages. */
     const char* type_name() const noexcept {
@@ -56,6 +64,8 @@ public:
             return "int";
         if (is_string())
             return "string";
+        if (is_function())
+            return "function";
         return "double";
     }
 
@@ -70,6 +80,9 @@ public:
 
     /** The bool this holds. Check is_bool() first: throws std::bad_variant_access otherwise. */
     bool as_bool() const { return std::get<bool> (_value); }
+
+    /** The function this holds. Check is_function() first: throws std::bad_variant_access otherwise. */
+    const NativeFunction* as_function() const { return std::get<const NativeFunction*> (_value); }
 
     /** Any number as a double: an int is converted, a double is returned as is.
         Check is_number() first: throws std::bad_variant_access otherwise. */
@@ -111,16 +124,9 @@ public:
     }
 
     /** Writes the value as `print` shows it: nil, true, false, a number as
-        number_text() writes it, or a string's bytes. Doesn't allocate. */
-    friend std::ostream& operator<< (std::ostream& out, const Value& v) {
-        if (v.is_nil())
-            return out << "nil";
-        if (v.is_bool())
-            return out << (v.as_bool() ? "true" : "false");
-        NumberBuffer buf;
-        const auto text = v.is_string() ? v.as_string()->view() : v.number_text (buf);
-        return out.write (text.data(), static_cast<std::streamsize> (text.size()));
-    }
+        number_text() writes it, a string's bytes, or "function: " and the
+        function's name. Doesn't allocate. Defined after NativeFunction. */
+    friend std::ostream& operator<< (std::ostream& out, const Value& v);
 
     explicit constexpr operator bool() const noexcept {
         if (is_nil())
@@ -187,3 +193,22 @@ private:
 
     Variant _value;
 };
+
+/** A function written in C++. Built-ins are static objects, so a Value can
+    point to one without owning it. */
+struct NativeFunction {
+    const char* name; // for printing and error messages
+    Value (*fn) (Interpreter&, std::span<const Value> args);
+};
+
+inline std::ostream& operator<< (std::ostream& out, const Value& v) {
+    if (v.is_nil())
+        return out << "nil";
+    if (v.is_bool())
+        return out << (v.as_bool() ? "true" : "false");
+    if (v.is_function())
+        return out << "function: " << v.as_function()->name;
+    Value::NumberBuffer buf;
+    const auto text = v.is_string() ? v.as_string()->view() : v.number_text (buf);
+    return out.write (text.data(), static_cast<std::streamsize> (text.size()));
+}

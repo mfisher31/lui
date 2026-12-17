@@ -24,13 +24,13 @@ struct Token {
         lparen,
         rparen,
         semicolon,
+        comma,
 
         number,
         string,
         identifier,
 
         // keywords: prefixed because most (if, for, and, not...) are C++ keywords too
-        kw_print,
         kw_var,
         kw_true,
         kw_false,

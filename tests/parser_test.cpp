@@ -286,7 +286,7 @@ TEST (Parser, ReturnWithValue) {
 }
 
 TEST (Parser, BareReturn) {
-    auto program = Parser::parse ("print 1 return", strings);
+    auto program = Parser::parse ("print (1) return", strings);
     ASSERT_EQ (program.size(), 2u);
     EXPECT_EQ (std::get<Return> (program[1]->node).value, nullptr);
 }
@@ -299,7 +299,7 @@ TEST (Parser, ReturnValueOnNextLine) {
 }
 
 TEST (Parser, StatementAfterReturnIsAnError) {
-    EXPECT_EQ (program_error ("return 1 print 2"), "error:1:10 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return 1 print (2)"), "error:1:10 'return' must be the last statement in its block");
     EXPECT_EQ (program_error ("return 1\nx = 2"), "error:2:1 'return' must be the last statement in its block");
     EXPECT_EQ (program_error ("return\nvar x = 2"), "error:2:1 'return' must be the last statement in its block");
     EXPECT_EQ (program_error ("return return"), "error:1:8 'return' must be the last statement in its block");
@@ -313,13 +313,13 @@ TEST (Parser, TrailingInputAfterReturnIsAnError) {
 // Semicolons
 
 TEST (Parser, SemicolonsAreOptional) {
-    EXPECT_EQ (Parser::parse ("var x = 1 print x", strings).size(), 2u);
-    EXPECT_EQ (Parser::parse ("var x = 1; print x", strings).size(), 2u);
-    EXPECT_EQ (Parser::parse ("var x = 1; print x;", strings).size(), 2u);
+    EXPECT_EQ (Parser::parse ("var x = 1 print (x)", strings).size(), 2u);
+    EXPECT_EQ (Parser::parse ("var x = 1; print (x)", strings).size(), 2u);
+    EXPECT_EQ (Parser::parse ("var x = 1; print (x);", strings).size(), 2u);
 }
 
 TEST (Parser, ExtraSemicolonsAreIgnored) {
-    EXPECT_EQ (Parser::parse (";;var x = 1;;; print x;;", strings).size(), 2u);
+    EXPECT_EQ (Parser::parse (";;var x = 1;;; print (x);;", strings).size(), 2u);
     EXPECT_EQ (Parser::parse (";", strings).size(), 0u);
     EXPECT_EQ (Parser::parse (";;;", strings).size(), 0u);
 }
@@ -329,18 +329,18 @@ TEST (Parser, SemicolonAfterReturn) {
     ASSERT_EQ (program.size(), 1u);
     EXPECT_NE (std::get<Return> (program[0]->node).value, nullptr);
 
-    auto bare = Parser::parse ("print 1 return;;", strings);
+    auto bare = Parser::parse ("print (1) return;;", strings);
     ASSERT_EQ (bare.size(), 2u);
     EXPECT_EQ (std::get<Return> (bare[1]->node).value, nullptr);
 }
 
 TEST (Parser, SemicolonDoesNotAllowStatementsAfterReturn) {
-    EXPECT_EQ (program_error ("return 1; print 2"), "error:1:11 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return 1; print (2)"), "error:1:11 'return' must be the last statement in its block");
     EXPECT_EQ (program_error ("return; x = 1"), "error:1:9 'return' must be the last statement in its block");
 }
 
 TEST (Parser, SemicolonInsideExpressionIsAnError) {
-    EXPECT_EQ (program_error ("print 1 +; 2"), "error:1:10 expected an expression, found ';'");
+    EXPECT_EQ (program_error ("print (1 +; 2)"), "error:1:11 expected an expression, found ';'");
     EXPECT_EQ (program_error ("var x = ;"), "error:1:9 expected an expression, found ';'");
 }
 
@@ -348,7 +348,7 @@ TEST (Parser, SemicolonInsideExpressionIsAnError) {
 // if statements
 
 TEST (Parser, IfThen) {
-    auto program = Parser::parse ("if x then print 1 end", strings);
+    auto program = Parser::parse ("if x then print (1) end", strings);
     ASSERT_EQ (program.size(), 1u);
     const auto& node = std::get<If> (program[0]->node);
     ASSERT_EQ (node.branches.size(), 1u);
@@ -358,7 +358,7 @@ TEST (Parser, IfThen) {
 }
 
 TEST (Parser, IfElseifElse) {
-    auto program = Parser::parse ("if a then print 1 elseif b then print 2 print 3 elseif c then else print 4 end", strings);
+    auto program = Parser::parse ("if a then print (1) elseif b then print (2) print (3) elseif c then else print (4) end", strings);
     const auto& node = std::get<If> (program[0]->node);
     ASSERT_EQ (node.branches.size(), 3u);
     EXPECT_EQ (node.branches[0].body.size(), 1u);
@@ -368,34 +368,34 @@ TEST (Parser, IfElseifElse) {
 }
 
 TEST (Parser, NestedIf) {
-    auto program = Parser::parse ("if a then if b then print 1 end print 2 end", strings);
+    auto program = Parser::parse ("if a then if b then print (1) end print (2) end", strings);
     const auto& outer = std::get<If> (program[0]->node);
     ASSERT_EQ (outer.branches[0].body.size(), 2u);
     EXPECT_TRUE (std::holds_alternative<If> (outer.branches[0].body[0]->node));
 }
 
 TEST (Parser, IfAcrossLinesWithSemicolons) {
-    auto program = Parser::parse ("if a then\n  print 1;\n  print 2;\nend;\nprint 3", strings);
+    auto program = Parser::parse ("if a then\n  print (1);\n  print (2);\nend;\nprint (3)", strings);
     ASSERT_EQ (program.size(), 2u);
     EXPECT_EQ (std::get<If> (program[0]->node).branches[0].body.size(), 2u);
 }
 
 TEST (Parser, IfMissingThenIsAnError) {
-    EXPECT_EQ (program_error ("if x print 1 end"), "error:1:6 expected 'then' after the condition, found 'print'");
+    EXPECT_EQ (program_error ("if x print (1) end"), "error:1:6 expected 'then' after the condition, found 'print'");
 }
 
 TEST (Parser, IfMissingEndIsAnError) {
-    EXPECT_EQ (program_error ("print 0\nif x then\n  print 1"),
-               "error:3:10 expected 'end' to close the 'if' on line 2, found end of input");
+    EXPECT_EQ (program_error ("print (0)\nif x then\n  print (1)"),
+               "error:3:12 expected 'end' to close the 'if' on line 2, found end of input");
 }
 
 TEST (Parser, StrayEndIsAnError) {
-    EXPECT_EQ (program_error ("print 1 end"), "error:1:9 expected a statement, found 'end'");
+    EXPECT_EQ (program_error ("print (1) end"), "error:1:11 expected a statement, found 'end'");
     EXPECT_EQ (program_error ("else"), "error:1:1 expected a statement, found 'else'");
 }
 
 TEST (Parser, ReturnAsLastStatementInIfBlock) {
-    auto program = Parser::parse ("if x then return 1 elseif y then return else return 3 end print 4", strings);
+    auto program = Parser::parse ("if x then return 1 elseif y then return else return 3 end print (4)", strings);
     ASSERT_EQ (program.size(), 2u);
     const auto& node = std::get<If> (program[0]->node);
     EXPECT_TRUE (std::holds_alternative<Return> (node.branches[0].body[0]->node));
@@ -404,6 +404,6 @@ TEST (Parser, ReturnAsLastStatementInIfBlock) {
 }
 
 TEST (Parser, StatementAfterReturnInIfBlockIsAnError) {
-    EXPECT_EQ (program_error ("if x then return 1 print 2 end"),
+    EXPECT_EQ (program_error ("if x then return 1 print (2) end"),
                "error:1:20 'return' must be the last statement in its block");
 }

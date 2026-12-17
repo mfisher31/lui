@@ -48,5 +48,6 @@ private:
     ExprPtr additive();
     ExprPtr multiplicative();
     ExprPtr unary();
+    ExprPtr call();
     ExprPtr primary();
 };

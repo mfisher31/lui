@@ -42,7 +42,7 @@ int repl() {
 
         if (line == "quit()")
             break;
-        
+
         // Only a parse failure falls through to statements; an error while
         // evaluating is reported like any other.
         ExprPtr expr;

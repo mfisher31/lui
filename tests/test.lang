@@ -1,8 +1,8 @@
-print 1 + 2 + 3.2 
+print (1 + 2 + 3.2 )
 var x = 100
-print x
+print (x)
 x = x * 2
-print x
+print (x)
 
 var y = 1.3433
-print "hi"
+print ("hi")

@@ -2,9 +2,11 @@
 
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -13,11 +15,29 @@
 
 #include "stringtable.hpp"
 #include "syntaxtree.hpp"
+#include "value.hpp"
+
+class Interpreter;
+
+namespace {
+// print (a, b, ...): writes each argument as `print` shows it, separated
+// by tabs, then a newline. Returns nil.
+Value native_print (Interpreter& i, std::span<const Value> args);
+} // namespace
+
+static const NativeFunction s_print = {
+    .name = "print",
+    .fn   = &native_print
+};
 
 class Interpreter {
 public:
     explicit Interpreter (std::ostream& out = std::cout)
-        : _out (out) {}
+        : _out (out) {
+        _scopes[0]["print"] = &s_print;
+    }
+
+    std::ostream& out() noexcept { return _out; }
 
     /** The table string values are interned in. Parse with it, so the
         program's string literals live as long as this interpreter. */
@@ -48,8 +68,8 @@ public:
 
     // Statements
 
-    Outcome operator() (const Print& p) {
-        _out << evaluate (*p.expr) << std::endl;
+    Outcome operator() (const ExprStmt& s) {
+        evaluate (*s.expr);
         return std::nullopt;
     }
 
@@ -70,14 +90,14 @@ public:
     // Declares the variable in the innermost scope. Declaring a name that's
     // already declared in the same scope replaces it.
     Outcome operator() (const VarAssign& va) {
-        Value value = evaluate (*va.init);
+        Value value             = evaluate (*va.init);
         _scopes.back()[va.name] = value;
         return std::nullopt;
     }
 
     // Updates the innermost variable with this name
     Outcome operator() (const Assign& a) {
-        Value value = evaluate (*a.expr);
+        Value value     = evaluate (*a.expr);
         Value* variable = find (a.name);
         if (variable == nullptr)
             throw std::runtime_error ("cannot assign undefined variable '" + a.name + "'");
@@ -141,11 +161,28 @@ public:
         }
     }
 
+    Value operator() (const Call& c) {
+        auto f = evaluate (*c.callee);
+        if (! f.is_function()) {
+            throw std::runtime_error (
+                std::format ("attempt to call a {} value", f.type_name()));
+        }
+
+        std::vector<Value> args;
+        args.reserve (c.args.size());
+        for (const auto& arg : c.args) {
+            args.push_back (evaluate (*arg));
+        }
+
+        const auto fn = f.as_function()->fn;
+        return fn (*this, args);
+    }
+
 private:
     using Scope = std::unordered_map<std::string, Value>;
 
     std::ostream& _out;
-    StringTable _strings;             // declared before _scopes, so it's destroyed after the values that point into it
+    StringTable _strings;                                // declared before _scopes, so it's destroyed after the values that point into it
     std::vector<Scope> _scopes = std::vector<Scope> (1); // innermost last; the first is the top level
 
     // Runs a block in a new scope, which ends with the block even if it
@@ -280,3 +317,18 @@ private:
         return a % b;
     }
 };
+
+namespace {
+// print (a, b, ...): writes each argument as `print` shows it, separated
+// by tabs, then a newline. Returns nil.
+Value native_print (Interpreter& i, std::span<const Value> args) {
+    auto& out = i.out();
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (i > 0)
+            out << '\t';
+        out << args[i];
+    }
+    out << std::endl;
+    return Value();
+}
+} // namespace

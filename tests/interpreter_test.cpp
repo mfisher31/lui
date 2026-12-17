@@ -38,12 +38,12 @@ TEST (Interpreter, TrailingInputIsAnError) {
 }
 
 TEST (Interpreter, Print) {
-    EXPECT_EQ (run ("print 1 + 2"), "3\n");
+    EXPECT_EQ (run ("print (1 + 2)"), "3\n");
 }
 
 TEST (Interpreter, MultiplePrints) {
-    EXPECT_EQ (run ("print 1\nprint 2 * 3"), "1\n6\n");
-    EXPECT_EQ (run ("print 1 print 2"), "1\n2\n");   // no separator needed
+    EXPECT_EQ (run ("print (1)\nprint (2 * 3)"), "1\n6\n");
+    EXPECT_EQ (run ("print (1) print (2)"), "1\n2\n");   // no separator needed
 }
 
 TEST (Interpreter, EmptyProgram) {
@@ -86,9 +86,9 @@ TEST (Interpreter, DivisionAlwaysGivesDouble) {
 }
 
 TEST (Interpreter, DivisionByZero) {
-    EXPECT_EQ (run ("print 1 / 0"), "inf\n");
-    EXPECT_EQ (run ("print 0 / 0"), "nan\n");
-    EXPECT_EQ (run ("print 1.5 / 0.0"), "inf\n");
+    EXPECT_EQ (run ("print (1 / 0)"), "inf\n");
+    EXPECT_EQ (run ("print (0 / 0)"), "nan\n");
+    EXPECT_EQ (run ("print (1.5 / 0.0)"), "inf\n");
 }
 
 TEST (Interpreter, IntOverflowWraps) {
@@ -99,30 +99,30 @@ TEST (Interpreter, IntOverflowWraps) {
 }
 
 TEST (Interpreter, PrintShowsTheType) {
-    EXPECT_EQ (run ("print 6 / 2"), "3.0\n");
-    EXPECT_EQ (run ("print 2 * 3"), "6\n");
-    EXPECT_EQ (run ("print 2.0 * 3"), "6.0\n");
-    EXPECT_EQ (run ("print 1 + 2 + 3.2"), "6.2\n");
+    EXPECT_EQ (run ("print (6 / 2)"), "3.0\n");
+    EXPECT_EQ (run ("print (2 * 3)"), "6\n");
+    EXPECT_EQ (run ("print (2.0 * 3)"), "6.0\n");
+    EXPECT_EQ (run ("print (1 + 2 + 3.2)"), "6.2\n");
 }
 
 // ---------------------------------------------------------------------------
 // Variables
 
 TEST (Interpreter, VariableKeepsItsType) {
-    EXPECT_EQ (run ("var x = 5 print x"), "5\n");
-    EXPECT_EQ (run ("var x = 5.0 print x"), "5.0\n");
+    EXPECT_EQ (run ("var x = 5 print (x)"), "5\n");
+    EXPECT_EQ (run ("var x = 5.0 print (x)"), "5.0\n");
 }
 
 TEST (Interpreter, VariableInExpression) {
-    EXPECT_EQ (run ("var x = 2 var y = x * 3 print x + y"), "8\n");
+    EXPECT_EQ (run ("var x = 2 var y = x * 3 print (x + y)"), "8\n");
 }
 
 TEST (Interpreter, AssignmentCanChangeType) {
-    EXPECT_EQ (run ("var x = 100 x = x * 2 print x x = x / 4 print x"), "200\n50.0\n");
+    EXPECT_EQ (run ("var x = 100 x = x * 2 print (x) x = x / 4 print (x)"), "200\n50.0\n");
 }
 
 TEST (Interpreter, UndefinedVariableIsAnError) {
-    EXPECT_THROW (run ("print y"), std::runtime_error);
+    EXPECT_THROW (run ("print (y)"), std::runtime_error);
 }
 
 TEST (Interpreter, AssigningUndefinedVariableIsAnError) {
@@ -133,13 +133,13 @@ TEST (Interpreter, AssigningUndefinedVariableIsAnError) {
 // Literals
 
 TEST (Interpreter, PrintLiterals) {
-    EXPECT_EQ (run ("print true"), "true\n");
-    EXPECT_EQ (run ("print false"), "false\n");
-    EXPECT_EQ (run ("print nil"), "nil\n");
+    EXPECT_EQ (run ("print (true)"), "true\n");
+    EXPECT_EQ (run ("print (false)"), "false\n");
+    EXPECT_EQ (run ("print (nil)"), "nil\n");
 }
 
 TEST (Interpreter, VariablesHoldAnyType) {
-    EXPECT_EQ (run ("var x = true print x x = nil print x x = 3 print x"), "true\nnil\n3\n");
+    EXPECT_EQ (run ("var x = true print (x) x = nil print (x) x = 3 print (x)"), "true\nnil\n3\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -158,18 +158,18 @@ namespace {
 }
 
 TEST (Interpreter, ArithmeticOnNilIsAnError) {
-    EXPECT_EQ (run_error ("print nil + 1"), "attempt to perform arithmetic on a nil value");
-    EXPECT_EQ (run_error ("print 1 * nil"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run_error ("print (nil + 1)"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run_error ("print (1 * nil)"), "attempt to perform arithmetic on a nil value");
 }
 
 TEST (Interpreter, ArithmeticOnBoolIsAnError) {
-    EXPECT_EQ (run_error ("print true + 1"), "attempt to perform arithmetic on a bool value");
-    EXPECT_EQ (run_error ("print 2 / false"), "attempt to perform arithmetic on a bool value");
-    EXPECT_EQ (run_error ("print 7 % true"), "attempt to perform arithmetic on a bool value");
+    EXPECT_EQ (run_error ("print (true + 1)"), "attempt to perform arithmetic on a bool value");
+    EXPECT_EQ (run_error ("print (2 / false)"), "attempt to perform arithmetic on a bool value");
+    EXPECT_EQ (run_error ("print (7 % true)"), "attempt to perform arithmetic on a bool value");
 }
 
 TEST (Interpreter, TypeErrorThroughVariable) {
-    EXPECT_EQ (run_error ("var x = nil print x - 1"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run_error ("var x = nil print (x - 1)"), "attempt to perform arithmetic on a nil value");
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +189,7 @@ TEST (Interpreter, RemainderHasTheSignOfTheLeftOperand) {
 }
 
 TEST (Interpreter, IntRemainderByZeroIsAnError) {
-    EXPECT_EQ (run_error ("print 7 % 0"), "integer remainder by zero");
+    EXPECT_EQ (run_error ("print (7 % 0)"), "integer remainder by zero");
 }
 
 TEST (Interpreter, IntMinRemainderMinusOne) {
@@ -206,7 +206,7 @@ TEST (Interpreter, DoubleRemainder) {
 }
 
 TEST (Interpreter, DoubleRemainderByZeroIsNan) {
-    EXPECT_EQ (run ("print 7.0 % 0"), "nan\n");
+    EXPECT_EQ (run ("print (7.0 % 0)"), "nan\n");
 }
 
 TEST (Interpreter, RemainderPrecedence) {
@@ -227,7 +227,7 @@ TEST (Interpreter, NegateInt) {
 TEST (Interpreter, NegateDouble) {
     EXPECT_TRUE (evaluate ("-2.5").is_double());
     EXPECT_EQ (evaluate ("-2.5").as_double(), -2.5);
-    EXPECT_EQ (run ("print -0.0"), "-0.0\n");
+    EXPECT_EQ (run ("print (-0.0)"), "-0.0\n");
 }
 
 TEST (Interpreter, NegateIntMinWraps) {
@@ -239,7 +239,7 @@ TEST (Interpreter, NegateInExpressions) {
     EXPECT_EQ (evaluate ("-2 * 3").as_int(), -6);
     EXPECT_EQ (evaluate ("1 - -2").as_int(), 3);
     EXPECT_EQ (evaluate ("-(1 + 2)").as_int(), -3);
-    EXPECT_EQ (run ("var x = 4 print -x"), "-4\n");
+    EXPECT_EQ (run ("var x = 4 print (-x)"), "-4\n");
 }
 
 TEST (Interpreter, RemainderWithNegatives) {
@@ -248,21 +248,21 @@ TEST (Interpreter, RemainderWithNegatives) {
 }
 
 TEST (Interpreter, NegateNonNumberIsAnError) {
-    EXPECT_EQ (run_error ("print -nil"), "attempt to perform arithmetic on a nil value");
-    EXPECT_EQ (run_error ("print -true"), "attempt to perform arithmetic on a bool value");
+    EXPECT_EQ (run_error ("print (-nil)"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run_error ("print (-true)"), "attempt to perform arithmetic on a bool value");
 }
 
 TEST (Interpreter, Not) {
-    EXPECT_EQ (run ("print not true"), "false\n");
-    EXPECT_EQ (run ("print not false"), "true\n");
-    EXPECT_EQ (run ("print not nil"), "true\n");
+    EXPECT_EQ (run ("print (not true)"), "false\n");
+    EXPECT_EQ (run ("print (not false)"), "true\n");
+    EXPECT_EQ (run ("print (not nil)"), "true\n");
 }
 
 TEST (Interpreter, NotUsesTruthiness) {
     // Only nil and false are falsy, so numbers, including 0, are truthy
-    EXPECT_EQ (run ("print not 0"), "false\n");
-    EXPECT_EQ (run ("print not 0.0"), "false\n");
-    EXPECT_EQ (run ("print not 5"), "false\n");
+    EXPECT_EQ (run ("print (not 0)"), "false\n");
+    EXPECT_EQ (run ("print (not 0.0)"), "false\n");
+    EXPECT_EQ (run ("print (not 5)"), "false\n");
 }
 
 TEST (Interpreter, NotAlwaysGivesBool) {
@@ -273,38 +273,38 @@ TEST (Interpreter, NotAlwaysGivesBool) {
 
 TEST (Interpreter, NotBindsTighterThanArithmetic) {
     // not true + 1 is (not true) + 1, which is false + 1
-    EXPECT_EQ (run_error ("print not true + 1"), "attempt to perform arithmetic on a bool value");
+    EXPECT_EQ (run_error ("print (not true + 1)"), "attempt to perform arithmetic on a bool value");
 }
 
 // ---------------------------------------------------------------------------
 // Strings
 
 TEST (Interpreter, PrintString) {
-    EXPECT_EQ (run ("print \"hi\""), "hi\n");
-    EXPECT_EQ (run ("print \"\""), "\n");
+    EXPECT_EQ (run ("print (\"hi\")"), "hi\n");
+    EXPECT_EQ (run ("print (\"\")"), "\n");
 }
 
 TEST (Interpreter, PrintStringWithEscapes) {
-    EXPECT_EQ (run (R"(print "a\tb\nc")"), "a\tb\nc\n");
-    EXPECT_EQ (run (R"(print "say \"hi\"")"), "say \"hi\"\n");
+    EXPECT_EQ (run (R"(print ("a\tb\nc"))"), "a\tb\nc\n");
+    EXPECT_EQ (run (R"(print ("say \"hi\""))"), "say \"hi\"\n");
 }
 
 TEST (Interpreter, StringVariable) {
-    EXPECT_EQ (run ("var name = \"osc\" print name name = 5 print name"), "osc\n5\n");
+    EXPECT_EQ (run ("var name = \"osc\" print (name) name = 5 print (name)"), "osc\n5\n");
 }
 
 TEST (Interpreter, ArithmeticOnStringIsAnError) {
-    EXPECT_EQ (run_error ("print \"a\" + 1"), "attempt to perform arithmetic on a string value");
-    EXPECT_EQ (run_error ("print 2 * \"b\""), "attempt to perform arithmetic on a string value");
-    EXPECT_EQ (run_error ("print -\"c\""), "attempt to perform arithmetic on a string value");
+    EXPECT_EQ (run_error ("print (\"a\" + 1)"), "attempt to perform arithmetic on a string value");
+    EXPECT_EQ (run_error ("print (2 * \"b\")"), "attempt to perform arithmetic on a string value");
+    EXPECT_EQ (run_error ("print (-\"c\")"), "attempt to perform arithmetic on a string value");
 }
 
 TEST (Interpreter, NotString) {
-    EXPECT_EQ (run ("print not \"\""), "false\n");   // strings are truthy, even empty
+    EXPECT_EQ (run ("print (not \"\")"), "false\n");   // strings are truthy, even empty
 }
 
 TEST (Interpreter, SampleScript) {
-    EXPECT_EQ (run ("print 1 + 2 + 3.2\nvar x = 100\nprint x\nx = x * 2\nprint x\n\nvar y = 1.3433\nprint \"hi\"\n"),
+    EXPECT_EQ (run ("print (1 + 2 + 3.2)\nvar x = 100\nprint (x)\nx = x * 2\nprint (x)\n\nvar y = 1.3433\nprint (\"hi\")\n"),
                "6.2\n100\n200\nhi\n");
 }
 
@@ -312,19 +312,19 @@ TEST (Interpreter, SampleScript) {
 // Concatenation
 
 TEST (Interpreter, ConcatStrings) {
-    EXPECT_EQ (run ("print \"ab\" .. \"cd\""), "abcd\n");
-    EXPECT_EQ (run ("print \"\" .. \"x\" .. \"\""), "x\n");
+    EXPECT_EQ (run ("print (\"ab\" .. \"cd\")"), "abcd\n");
+    EXPECT_EQ (run ("print (\"\" .. \"x\" .. \"\")"), "x\n");
 }
 
 TEST (Interpreter, ConcatNumbers) {
-    EXPECT_EQ (run ("print \"n = \" .. 3"), "n = 3\n");
-    EXPECT_EQ (run ("print \"gain = \" .. 0.5"), "gain = 0.5\n");
-    EXPECT_EQ (run ("print \"x\" .. 3.0"), "x3.0\n");      // a double always shows it's a double
-    EXPECT_EQ (run ("print 3 .. \" voices\""), "3 voices\n");
-    EXPECT_EQ (run ("print 1 .. 2"), "12\n");
-    EXPECT_EQ (run ("print 1..2"), "12\n");
-    EXPECT_EQ (run ("print -7 .. \"\""), "-7\n");
-    EXPECT_EQ (run ("print 1 / 0 .. \"\""), "inf\n");
+    EXPECT_EQ (run ("print (\"n = \" .. 3)"), "n = 3\n");
+    EXPECT_EQ (run ("print (\"gain = \" .. 0.5)"), "gain = 0.5\n");
+    EXPECT_EQ (run ("print (\"x\" .. 3.0)"), "x3.0\n");      // a double always shows it's a double
+    EXPECT_EQ (run ("print (3 .. \" voices\")"), "3 voices\n");
+    EXPECT_EQ (run ("print (1 .. 2)"), "12\n");
+    EXPECT_EQ (run ("print (1..2)"), "12\n");
+    EXPECT_EQ (run ("print (-7 .. \"\")"), "-7\n");
+    EXPECT_EQ (run ("print (1 / 0 .. \"\")"), "inf\n");
 }
 
 TEST (Interpreter, ConcatGivesString) {
@@ -342,24 +342,24 @@ TEST (Interpreter, ConcatResultIsInterned) {
 }
 
 TEST (Interpreter, ConcatPrecedence) {
-    EXPECT_EQ (run ("print \"n = \" .. 1 + 2"), "n = 3\n");
-    EXPECT_EQ (run ("print \"n = \" .. 2 * 3"), "n = 6\n");
-    EXPECT_EQ (run ("print (\"a\" .. \"b\") .. \"c\""), "abc\n");
+    EXPECT_EQ (run ("print (\"n = \" .. 1 + 2)"), "n = 3\n");
+    EXPECT_EQ (run ("print (\"n = \" .. 2 * 3)"), "n = 6\n");
+    EXPECT_EQ (run ("print ((\"a\" .. \"b\") .. \"c\")"), "abc\n");
 }
 
 TEST (Interpreter, ConcatWithVariables) {
-    EXPECT_EQ (run ("var name = \"osc\" var n = 2 print name .. n"), "osc2\n");
-    EXPECT_EQ (run ("var s = \"a\" s = s .. \"b\" s = s .. \"c\" print s"), "abc\n");
+    EXPECT_EQ (run ("var name = \"osc\" var n = 2 print (name .. n)"), "osc2\n");
+    EXPECT_EQ (run ("var s = \"a\" s = s .. \"b\" s = s .. \"c\" print (s)"), "abc\n");
 }
 
 TEST (Interpreter, ConcatNilOrBoolIsAnError) {
-    EXPECT_EQ (run_error ("print \"a\" .. nil"), "attempt to concatenate a nil value");
-    EXPECT_EQ (run_error ("print nil .. \"a\""), "attempt to concatenate a nil value");
-    EXPECT_EQ (run_error ("print \"a\" .. true"), "attempt to concatenate a bool value");
+    EXPECT_EQ (run_error ("print (\"a\" .. nil)"), "attempt to concatenate a nil value");
+    EXPECT_EQ (run_error ("print (nil .. \"a\")"), "attempt to concatenate a nil value");
+    EXPECT_EQ (run_error ("print (\"a\" .. true)"), "attempt to concatenate a bool value");
 }
 
 TEST (Interpreter, PlusDoesNotConcatenate) {
-    EXPECT_EQ (run_error ("print \"a\" + \"b\""), "attempt to perform arithmetic on a string value");
+    EXPECT_EQ (run_error ("print (\"a\" + \"b\")"), "attempt to perform arithmetic on a string value");
 }
 
 // ---------------------------------------------------------------------------
@@ -373,91 +373,91 @@ TEST (Interpreter, ComparisonGivesBool) {
 }
 
 TEST (Interpreter, IntComparison) {
-    EXPECT_EQ (run ("print 1 < 2 print 2 < 1 print 2 < 2"), "true\nfalse\nfalse\n");
-    EXPECT_EQ (run ("print 2 <= 2 print 3 <= 2"), "true\nfalse\n");
-    EXPECT_EQ (run ("print 3 > 2 print 2 > 2"), "true\nfalse\n");
-    EXPECT_EQ (run ("print 2 >= 2 print 1 >= 2"), "true\nfalse\n");
-    EXPECT_EQ (run ("print -5 < 3"), "true\n");
+    EXPECT_EQ (run ("print (1 < 2) print (2 < 1) print (2 < 2)"), "true\nfalse\nfalse\n");
+    EXPECT_EQ (run ("print (2 <= 2) print (3 <= 2)"), "true\nfalse\n");
+    EXPECT_EQ (run ("print (3 > 2) print (2 > 2)"), "true\nfalse\n");
+    EXPECT_EQ (run ("print (2 >= 2) print (1 >= 2)"), "true\nfalse\n");
+    EXPECT_EQ (run ("print (-5 < 3)"), "true\n");
 }
 
 TEST (Interpreter, MixedNumberComparison) {
-    EXPECT_EQ (run ("print 1 == 1.0"), "true\n");
-    EXPECT_EQ (run ("print 2 < 2.5"), "true\n");
-    EXPECT_EQ (run ("print 3.0 >= 3"), "true\n");
-    EXPECT_EQ (run ("print -2 > -2.5"), "true\n");
+    EXPECT_EQ (run ("print (1 == 1.0)"), "true\n");
+    EXPECT_EQ (run ("print (2 < 2.5)"), "true\n");
+    EXPECT_EQ (run ("print (3.0 >= 3)"), "true\n");
+    EXPECT_EQ (run ("print (-2 > -2.5)"), "true\n");
 }
 
 TEST (Interpreter, LargeIntComparisonIsExact) {
-    EXPECT_EQ (run ("print 9007199254740993 == 9007199254740992.0"), "false\n");
-    EXPECT_EQ (run ("print 9007199254740993 > 9007199254740992.0"), "true\n");
+    EXPECT_EQ (run ("print (9007199254740993 == 9007199254740992.0)"), "false\n");
+    EXPECT_EQ (run ("print (9007199254740993 > 9007199254740992.0)"), "true\n");
 }
 
 TEST (Interpreter, NanComparesFalse) {
-    EXPECT_EQ (run ("var nan = 0 / 0 print nan == nan print nan != nan print nan < 1 print nan >= 1"),
+    EXPECT_EQ (run ("var nan = 0 / 0 print (nan == nan) print (nan != nan) print (nan < 1) print (nan >= 1)"),
                "false\ntrue\nfalse\nfalse\n");
 }
 
 TEST (Interpreter, StringEquality) {
-    EXPECT_EQ (run ("print \"a\" == \"a\" print \"a\" == \"b\" print \"a\" != \"b\""), "true\nfalse\ntrue\n");
-    EXPECT_EQ (run ("print \"fr\" .. \"eq\" == \"freq\""), "true\n");
+    EXPECT_EQ (run ("print (\"a\" == \"a\") print (\"a\" == \"b\") print (\"a\" != \"b\")"), "true\nfalse\ntrue\n");
+    EXPECT_EQ (run ("print (\"fr\" .. \"eq\" == \"freq\")"), "true\n");
 }
 
 TEST (Interpreter, StringOrdering) {
-    EXPECT_EQ (run ("print \"a\" < \"b\" print \"ab\" > \"a\" print \"\" < \"a\""), "true\ntrue\ntrue\n");
-    EXPECT_EQ (run ("print \"B\" < \"a\""), "true\n");    // byte order
-    EXPECT_EQ (run ("print \"abc\" <= \"abc\" print \"abc\" >= \"abd\""), "true\nfalse\n");
+    EXPECT_EQ (run ("print (\"a\" < \"b\") print (\"ab\" > \"a\") print (\"\" < \"a\")"), "true\ntrue\ntrue\n");
+    EXPECT_EQ (run ("print (\"B\" < \"a\")"), "true\n");    // byte order
+    EXPECT_EQ (run ("print (\"abc\" <= \"abc\") print (\"abc\" >= \"abd\")"), "true\nfalse\n");
 }
 
 TEST (Interpreter, EqualityAcrossTypes) {
     // Values of different types are never equal, and comparing them for equality isn't an error
-    EXPECT_EQ (run ("print 1 == \"1\" print 0 == false print nil == false print nil == nil"),
+    EXPECT_EQ (run ("print (1 == \"1\") print (0 == false) print (nil == false) print (nil == nil)"),
                "false\nfalse\nfalse\ntrue\n");
-    EXPECT_EQ (run ("print true == true print true != false print 1 != nil"), "true\ntrue\ntrue\n");
+    EXPECT_EQ (run ("print (true == true) print (true != false) print (1 != nil)"), "true\ntrue\ntrue\n");
 }
 
 TEST (Interpreter, OrderingDifferentTypesIsAnError) {
-    EXPECT_EQ (run_error ("print 1 < \"2\""), "attempt to compare int with string");
-    EXPECT_EQ (run_error ("print \"a\" >= 2.5"), "attempt to compare string with double");
-    EXPECT_EQ (run_error ("print nil < 1"), "attempt to compare nil with int");
-    EXPECT_EQ (run_error ("print true > false"), "attempt to compare bool with bool");
-    EXPECT_EQ (run_error ("print nil <= nil"), "attempt to compare nil with nil");
+    EXPECT_EQ (run_error ("print (1 < \"2\")"), "attempt to compare int with string");
+    EXPECT_EQ (run_error ("print (\"a\" >= 2.5)"), "attempt to compare string with double");
+    EXPECT_EQ (run_error ("print (nil < 1)"), "attempt to compare nil with int");
+    EXPECT_EQ (run_error ("print (true > false)"), "attempt to compare bool with bool");
+    EXPECT_EQ (run_error ("print (nil <= nil)"), "attempt to compare nil with nil");
 }
 
 TEST (Interpreter, ChainedComparisonIsAnError) {
     // 1 < 2 < 3 is (1 < 2) < 3, which compares a bool with an int
-    EXPECT_EQ (run_error ("print 1 < 2 < 3"), "attempt to compare bool with int");
+    EXPECT_EQ (run_error ("print (1 < 2 < 3)"), "attempt to compare bool with int");
 }
 
 TEST (Interpreter, ComparisonPrecedence) {
-    EXPECT_EQ (run ("print 1 + 2 == 3"), "true\n");
-    EXPECT_EQ (run ("print 2 * 3 > 5"), "true\n");
-    EXPECT_EQ (run ("print 1 < 2 == 3 < 4"), "true\n");
-    EXPECT_EQ (run ("print not 1 == 2"), "false\n");   // (not 1) == 2: false == 2
+    EXPECT_EQ (run ("print (1 + 2 == 3)"), "true\n");
+    EXPECT_EQ (run ("print (2 * 3 > 5)"), "true\n");
+    EXPECT_EQ (run ("print (1 < 2 == 3 < 4)"), "true\n");
+    EXPECT_EQ (run ("print (not 1 == 2)"), "false\n");   // (not 1) == 2: false == 2
 }
 
 TEST (Interpreter, ComparisonWithVariables) {
-    EXPECT_EQ (run ("var a = 3 var b = 4.5 var less = a < b print less"), "true\n");
+    EXPECT_EQ (run ("var a = 3 var b = 4.5 var less = a < b print (less)"), "true\n");
 }
 
 // ---------------------------------------------------------------------------
 // and / or
 
 TEST (Interpreter, AndTruthTable) {
-    EXPECT_EQ (run ("print true and true print true and false print false and true print false and false"),
+    EXPECT_EQ (run ("print (true and true) print (true and false) print (false and true) print (false and false)"),
                "true\nfalse\nfalse\nfalse\n");
 }
 
 TEST (Interpreter, OrTruthTable) {
-    EXPECT_EQ (run ("print true or true print true or false print false or true print false or false"),
+    EXPECT_EQ (run ("print (true or true) print (true or false) print (false or true) print (false or false)"),
                "true\ntrue\ntrue\nfalse\n");
 }
 
 TEST (Interpreter, AndOrAlwaysGiveBool) {
     // Operands are tested by truthiness; the result is a bool, never an operand
-    EXPECT_EQ (run ("print 5 or 0"), "true\n");
-    EXPECT_EQ (run ("print 5 and \"x\""), "true\n");
-    EXPECT_EQ (run ("print nil or false"), "false\n");
-    EXPECT_EQ (run ("print 0 and nil"), "false\n");
+    EXPECT_EQ (run ("print (5 or 0)"), "true\n");
+    EXPECT_EQ (run ("print (5 and \"x\")"), "true\n");
+    EXPECT_EQ (run ("print (nil or false)"), "false\n");
+    EXPECT_EQ (run ("print (0 and nil)"), "false\n");
     for (std::string_view code : { "1 and 2", "nil or 3", "false and 1", "1 or nil" }) {
         SCOPED_TRACE (code);
         EXPECT_TRUE (evaluate (code).is_bool());
@@ -466,23 +466,23 @@ TEST (Interpreter, AndOrAlwaysGiveBool) {
 
 TEST (Interpreter, AndShortCircuits) {
     // The right side would be an error if it were evaluated
-    EXPECT_EQ (run ("print false and nil + 1"), "false\n");
-    EXPECT_EQ (run ("print nil and undefined_variable"), "false\n");
-    EXPECT_EQ (run_error ("print true and nil + 1"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run ("print (false and nil + 1)"), "false\n");
+    EXPECT_EQ (run ("print (nil and undefined_variable)"), "false\n");
+    EXPECT_EQ (run_error ("print (true and nil + 1)"), "attempt to perform arithmetic on a nil value");
 }
 
 TEST (Interpreter, OrShortCircuits) {
-    EXPECT_EQ (run ("print true or nil + 1"), "true\n");
-    EXPECT_EQ (run ("print 1 or undefined_variable"), "true\n");
-    EXPECT_EQ (run_error ("print false or nil + 1"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run ("print (true or nil + 1)"), "true\n");
+    EXPECT_EQ (run ("print (1 or undefined_variable)"), "true\n");
+    EXPECT_EQ (run_error ("print (false or nil + 1)"), "attempt to perform arithmetic on a nil value");
 }
 
 TEST (Interpreter, AndOrPrecedence) {
-    EXPECT_EQ (run ("print true or false and false"), "true\n");     // true or (false and false)
-    EXPECT_EQ (run ("print (true or false) and false"), "false\n");
-    EXPECT_EQ (run ("var x = 5 print x > 0 and x < 10"), "true\n");
-    EXPECT_EQ (run ("var x = 15 print x < 0 or x > 10"), "true\n");
-    EXPECT_EQ (run ("print not false and false"), "false\n");       // (not false) and false
+    EXPECT_EQ (run ("print (true or false and false)"), "true\n");     // true or (false and false)
+    EXPECT_EQ (run ("print ((true or false) and false)"), "false\n");
+    EXPECT_EQ (run ("var x = 5 print (x > 0 and x < 10)"), "true\n");
+    EXPECT_EQ (run ("var x = 15 print (x < 0 or x > 10)"), "true\n");
+    EXPECT_EQ (run ("print (not false and false)"), "false\n");       // (not false) and false
 }
 
 // ---------------------------------------------------------------------------
@@ -524,7 +524,7 @@ TEST (Interpreter, ReturnAnyType) {
 TEST (Interpreter, StatementsBeforeReturnRun) {
     std::ostringstream out;
     Interpreter interpreter { out };
-    Value result = interpreter.run (Parser::parse ("print \"before\" return 5", interpreter.strings()));
+    Value result = interpreter.run (Parser::parse ("print (\"before\") return 5", interpreter.strings()));
     EXPECT_EQ (out.str(), "before\n");
     EXPECT_EQ (result.as_int(), 5);
 }
@@ -537,8 +537,8 @@ TEST (Interpreter, ReturnErrorsPropagate) {
 // Semicolons
 
 TEST (Interpreter, SemicolonSeparatedStatements) {
-    EXPECT_EQ (run ("var x = 1; x = x + 1; print x;"), "2\n");
-    EXPECT_EQ (run ("print 1; print 2"), "1\n2\n");
+    EXPECT_EQ (run ("var x = 1; x = x + 1; print (x);"), "2\n");
+    EXPECT_EQ (run ("print (1); print (2)"), "1\n2\n");
 }
 
 TEST (Interpreter, ReturnWithSemicolon) {
@@ -558,90 +558,90 @@ namespace {
 }
 
 TEST (Interpreter, IfTakesTheBranch) {
-    EXPECT_EQ (run ("if true then print 1 end"), "1\n");
-    EXPECT_EQ (run ("if false then print 1 end"), "");
+    EXPECT_EQ (run ("if true then print (1) end"), "1\n");
+    EXPECT_EQ (run ("if false then print (1) end"), "");
 }
 
 TEST (Interpreter, IfElse) {
-    EXPECT_EQ (run ("if 1 > 2 then print \"a\" else print \"b\" end"), "b\n");
-    EXPECT_EQ (run ("if 1 < 2 then print \"a\" else print \"b\" end"), "a\n");
+    EXPECT_EQ (run ("if 1 > 2 then print (\"a\") else print (\"b\") end"), "b\n");
+    EXPECT_EQ (run ("if 1 < 2 then print (\"a\") else print (\"b\") end"), "a\n");
 }
 
 TEST (Interpreter, IfElseifChain) {
-    const char* code = "if x < 0 then print \"negative\" elseif x == 0 then print \"zero\" else print \"positive\" end";
+    const char* code = "if x < 0 then print (\"negative\") elseif x == 0 then print (\"zero\") else print (\"positive\") end";
     EXPECT_EQ (run (std::string ("var x = -3 ") + code), "negative\n");
     EXPECT_EQ (run (std::string ("var x = 0 ") + code), "zero\n");
     EXPECT_EQ (run (std::string ("var x = 7 ") + code), "positive\n");
 }
 
 TEST (Interpreter, OnlyTheFirstTrueBranchRuns) {
-    EXPECT_EQ (run ("if true then print 1 elseif true then print 2 else print 3 end"), "1\n");
+    EXPECT_EQ (run ("if true then print (1) elseif true then print (2) else print (3) end"), "1\n");
 }
 
 TEST (Interpreter, LaterConditionsAreNotEvaluated) {
     // The elseif condition would be an error if it were evaluated
-    EXPECT_EQ (run ("if true then print 1 elseif nil + 1 then print 2 end"), "1\n");
+    EXPECT_EQ (run ("if true then print (1) elseif nil + 1 then print (2) end"), "1\n");
 }
 
 TEST (Interpreter, IfConditionUsesTruthiness) {
-    EXPECT_EQ (run ("if 0 then print \"0 is truthy\" end"), "0 is truthy\n");
-    EXPECT_EQ (run ("if \"\" then print \"empty string is truthy\" end"), "empty string is truthy\n");
-    EXPECT_EQ (run ("if nil then print 1 else print \"nil is falsy\" end"), "nil is falsy\n");
+    EXPECT_EQ (run ("if 0 then print (\"0 is truthy\") end"), "0 is truthy\n");
+    EXPECT_EQ (run ("if \"\" then print (\"empty string is truthy\") end"), "empty string is truthy\n");
+    EXPECT_EQ (run ("if nil then print (1) else print (\"nil is falsy\") end"), "nil is falsy\n");
 }
 
 TEST (Interpreter, NestedIf) {
     EXPECT_EQ (run ("var a = true var b = false "
-                    "if a then if b then print 1 else print 2 end print 3 end"),
+                    "if a then if b then print (1) else print (2) end print (3) end"),
                "2\n3\n");
 }
 
 TEST (Interpreter, ConditionErrorPropagates) {
-    EXPECT_EQ (run_error ("if nil < 1 then print 1 end"), "attempt to compare nil with int");
+    EXPECT_EQ (run_error ("if nil < 1 then print (1) end"), "attempt to compare nil with int");
 }
 
 // ---------------------------------------------------------------------------
 // Scope
 
 TEST (Interpreter, VariableDeclaredInBlockEndsWithIt) {
-    EXPECT_EQ (run ("if true then var inner = 1 print inner end"), "1\n");
-    EXPECT_EQ (run_error ("if true then var inner = 1 end print inner"), "undefined variable 'inner'");
+    EXPECT_EQ (run ("if true then var inner = 1 print (inner) end"), "1\n");
+    EXPECT_EQ (run_error ("if true then var inner = 1 end print (inner)"), "undefined variable 'inner'");
 }
 
 TEST (Interpreter, InnerVariableShadowsOuter) {
-    EXPECT_EQ (run ("var x = 1 if true then var x = 2 print x end print x"), "2\n1\n");
+    EXPECT_EQ (run ("var x = 1 if true then var x = 2 print (x) end print (x)"), "2\n1\n");
 }
 
 TEST (Interpreter, AssignmentUpdatesOuterVariable) {
-    EXPECT_EQ (run ("var x = 1 if true then x = 2 end print x"), "2\n");
+    EXPECT_EQ (run ("var x = 1 if true then x = 2 end print (x)"), "2\n");
 }
 
 TEST (Interpreter, AssignmentUpdatesInnermostVariable) {
-    EXPECT_EQ (run ("var x = 1 if true then var x = 2 x = 3 print x end print x"), "3\n1\n");
+    EXPECT_EQ (run ("var x = 1 if true then var x = 2 x = 3 print (x) end print (x)"), "3\n1\n");
 }
 
 TEST (Interpreter, DeclarationCanUseOuterVariableOfSameName) {
     // The initializer is evaluated before the new variable exists
-    EXPECT_EQ (run ("var x = 1 if true then var x = x + 10 print x end print x"), "11\n1\n");
+    EXPECT_EQ (run ("var x = 1 if true then var x = x + 10 print (x) end print (x)"), "11\n1\n");
 }
 
 TEST (Interpreter, EachBranchHasItsOwnScope) {
-    EXPECT_EQ (run_error ("if false then var a = 1 else print a end"), "undefined variable 'a'");
+    EXPECT_EQ (run_error ("if false then var a = 1 else print (a) end"), "undefined variable 'a'");
 }
 
 TEST (Interpreter, ScopeEndsWhenBlockThrows) {
     // After an error inside a block, the interpreter's scopes are back to the top level
     std::ostringstream out;
     Interpreter interpreter { out };
-    EXPECT_THROW (interpreter.run (Parser::parse ("if true then var inner = 1 print nil + 1 end", interpreter.strings())),
+    EXPECT_THROW (interpreter.run (Parser::parse ("if true then var inner = 1 print (nil + 1) end", interpreter.strings())),
                   std::runtime_error);
-    EXPECT_THROW (interpreter.run (Parser::parse ("print inner", interpreter.strings())), std::runtime_error);
+    EXPECT_THROW (interpreter.run (Parser::parse ("print (inner)", interpreter.strings())), std::runtime_error);
 }
 
 TEST (Interpreter, TopLevelVariablesPersistBetweenRuns) {
     std::ostringstream out;
     Interpreter interpreter { out };
     interpreter.run (Parser::parse ("var x = 5", interpreter.strings()));
-    interpreter.run (Parser::parse ("print x", interpreter.strings()));
+    interpreter.run (Parser::parse ("print (x)", interpreter.strings()));
     EXPECT_EQ (out.str(), "5\n");
 }
 
@@ -663,7 +663,7 @@ TEST (Interpreter, ReturnFromElseAndElseif) {
 TEST (Interpreter, ReturnStopsTheRestOfTheProgram) {
     std::ostringstream out;
     Interpreter interpreter { out };
-    Value v = interpreter.run (Parser::parse ("print 1 if true then print 2 return 3 end print 4", interpreter.strings()));
+    Value v = interpreter.run (Parser::parse ("print (1) if true then print (2) return 3 end print (4)", interpreter.strings()));
     EXPECT_EQ (out.str(), "1\n2\n");
     EXPECT_EQ (v.as_int(), 3);
 }

@@ -47,9 +47,9 @@ TEST (Source, EndOfInput) {
 TEST (Source, ParserErrorReportsLineAndColumn) {
     try {
         StringTable strings;
-        Parser::parse ("print 1\nvar x = 2\nprint $", strings);
+        Parser::parse ("print (1)\nvar x = 2\nprint ($)", strings);
         FAIL() << "expected a parse error";
     } catch (const std::runtime_error& e) {
-        EXPECT_EQ (std::string (e.what()).rfind ("error:3:7 ", 0), 0u) << e.what();
+        EXPECT_EQ (std::string (e.what()).rfind ("error:3:8 ", 0), 0u) << e.what();
     }
 }

@@ -5,7 +5,6 @@
 
 namespace {
 constexpr std::array<std::pair<std::string_view, Token::Type>, 14> keywords { {
-    { "print", Token::kw_print },
     { "var", Token::kw_var },
     { "true", Token::kw_true },
     { "false", Token::kw_false },
@@ -89,6 +88,8 @@ Token Scanner::next() {
                 break;
             case ';':
                 return make (Token::semicolon);
+            case ',':
+                return make (Token::comma);
 
             case '=':
                 return make (match ('=') ? Token::equal : Token::assign);
