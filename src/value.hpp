@@ -1,13 +1,14 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
 #include <array>
 #include <bit>
 #include <charconv>
 #include <cmath>
 #include <compare>
-#include <cstddef>
-#include <cstdint>
-#include <cstring>
 #include <ostream>
 #include <span>
 #include <string_view>
@@ -16,10 +17,10 @@
 
 #include "stringtable.hpp"
 
-struct NativeFunction;
 class Interpreter;
-struct Function; // a function written in the language: its node in the syntax tree
 class Table;
+struct Function;
+struct NativeFunction;
 
 using Variant = std::variant<std::monostate, int64_t, double, bool, const String*, const NativeFunction*, const Function*, Table*>;
 
