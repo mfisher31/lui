@@ -679,3 +679,185 @@ TEST (Interpreter, BareReturnFromIfGivesNil) {
 TEST (Interpreter, IfWithoutReturnGivesNil) {
     EXPECT_TRUE (result ("if false then return 1 end").is_nil());
 }
+
+// ---------------------------------------------------------------------------
+// Calls and built-in functions
+
+TEST (Interpreter, PrintIsAFunction) {
+    EXPECT_EQ (run ("print (print)"), "function: print\n");
+}
+
+TEST (Interpreter, PrintSeveralArguments) {
+    EXPECT_EQ (run ("print (1, \"a\", true, nil)"), "1\ta\ttrue\tnil\n");
+}
+
+TEST (Interpreter, PrintNoArguments) {
+    EXPECT_EQ (run ("print ()"), "\n");
+}
+
+TEST (Interpreter, PrintReturnsNil) {
+    EXPECT_EQ (run ("print (print (1))"), "1\nnil\n");
+}
+
+TEST (Interpreter, PrintCanBeStoredAndCalled) {
+    EXPECT_EQ (run ("var p = print p (5)"), "5\n");
+}
+
+TEST (Interpreter, PrintCanBeReplaced) {
+    // Built-ins are ordinary global variables
+    EXPECT_EQ (run_error ("print = 1 print (2)"), "attempt to call a int value");
+}
+
+TEST (Interpreter, CallingANonFunctionIsAnError) {
+    EXPECT_EQ (run_error ("var x = 5 x (1)"), "attempt to call a int value");
+    EXPECT_EQ (run_error ("nil_value ()"), "undefined variable 'nil_value'");
+    EXPECT_EQ (run_error ("var s = \"f\" s ()"), "attempt to call a string value");
+    EXPECT_EQ (run_error ("var n = nil n ()"), "attempt to call a nil value");
+}
+
+TEST (Interpreter, ArgumentsAreEvaluatedLeftToRight) {
+    EXPECT_EQ (run ("print (print (1), print (2))"), "1\n2\nnil\tnil\n");
+}
+
+TEST (Interpreter, ExpressionStatementDiscardsItsValue) {
+    EXPECT_EQ (run ("var x = 1 x + 2"), "");
+}
+
+// ---------------------------------------------------------------------------
+// Script functions
+
+TEST (Interpreter, FunctionStatement) {
+    EXPECT_EQ (run ("function add (a, b) return a + b end print (add (2, 3))"), "5\n");
+}
+
+TEST (Interpreter, FunctionExpression) {
+    EXPECT_EQ (run ("var sq = function (x) return x * x end print (sq (4))"), "16\n");
+}
+
+TEST (Interpreter, FunctionIsAValue) {
+    EXPECT_EQ (run ("function f () end print (f == f) var g = f print (g == f)"), "true\ntrue\n");
+    EXPECT_EQ (run ("function f () end function g () end print (f == g)"), "false\n");
+}
+
+TEST (Interpreter, FunctionTypeName) {
+    EXPECT_EQ (run_error ("function f () end print (f + 1)"), "attempt to perform arithmetic on a function value");
+}
+
+TEST (Interpreter, DefiningAFunctionDoesntRunIt) {
+    EXPECT_EQ (run ("function f () print (1) end"), "");
+}
+
+TEST (Interpreter, FunctionWithoutReturnGivesNil) {
+    EXPECT_EQ (run ("function f () var x = 1 end print (f ())"), "nil\n");
+    EXPECT_EQ (run ("function f () return end print (f ())"), "nil\n");
+}
+
+TEST (Interpreter, ReturnStopsTheFunctionNotTheProgram) {
+    EXPECT_EQ (run ("function f () print (1) return 2 end print (f ()) print (3)"), "1\n2\n3\n");
+}
+
+TEST (Interpreter, ReturnFromInsideIfInAFunction) {
+    const char* code = "function sign (x) if x < 0 then return -1 elseif x == 0 then return 0 end return 1 end "
+                       "print (sign (-5), sign (0), sign (5))";
+    EXPECT_EQ (run (code), "-1\t0\t1\n");
+}
+
+TEST (Interpreter, Recursion) {
+    EXPECT_EQ (run ("function fact (n) if n <= 1 then return 1 end return n * fact (n - 1) end print (fact (10))"),
+               "3628800\n");
+}
+
+TEST (Interpreter, FunctionAsArgument) {
+    EXPECT_EQ (run ("function twice (f, x) return f (f (x)) end "
+                    "print (twice (function (x) return x * 3 end, 2))"),
+               "18\n");
+}
+
+TEST (Interpreter, NativeFunctionAsArgument) {
+    EXPECT_EQ (run ("function call (f, x) f (x) end call (print, \"hi\")"), "hi\n");
+}
+
+TEST (Interpreter, FunctionReturningAFunction) {
+    EXPECT_EQ (run ("function make () return function (x) return x + 1 end end print (make () (1))"), "2\n");
+}
+
+TEST (Interpreter, MissingArgumentsAreNil) {
+    EXPECT_EQ (run ("function f (a, b) print (a, b) end f (1)"), "1\tnil\n");
+}
+
+TEST (Interpreter, ExtraArgumentsAreIgnored) {
+    EXPECT_EQ (run ("function f (a) print (a) end f (1, 2, 3)"), "1\n");
+}
+
+TEST (Interpreter, ExtraArgumentsAreStillEvaluated) {
+    EXPECT_EQ (run ("function f () end f (print (1))"), "1\n");
+}
+
+TEST (Interpreter, ParametersAreLocal) {
+    EXPECT_EQ (run_error ("function f (a) end f (1) print (a)"), "undefined variable 'a'");
+}
+
+TEST (Interpreter, ParametersShadowGlobals) {
+    EXPECT_EQ (run ("var a = 1 function f (a) print (a) end f (2) print (a)"), "2\n1\n");
+}
+
+TEST (Interpreter, AssigningAParameterDoesntChangeTheArgument) {
+    EXPECT_EQ (run ("var x = 1 function f (a) a = 5 end f (x) print (x)"), "1\n");
+}
+
+TEST (Interpreter, LocalsInAFunctionAreLocal) {
+    EXPECT_EQ (run_error ("function f () var inner = 1 end f () print (inner)"), "undefined variable 'inner'");
+}
+
+TEST (Interpreter, FunctionCanReadAndWriteGlobals) {
+    EXPECT_EQ (run ("var count = 0 function bump () count = count + 1 end bump () bump () print (count)"), "2\n");
+}
+
+TEST (Interpreter, FunctionCanDeclareGlobalsLater) {
+    // The global is looked up when the function runs, not when it's defined
+    EXPECT_EQ (run ("function f () print (later) end var later = 7 f ()"), "7\n");
+}
+
+TEST (Interpreter, FunctionDoesntSeeTheCallersLocals) {
+    // No dynamic scoping: a function sees its own scope and the top level only
+    EXPECT_EQ (run_error ("function show () print (secret) end if true then var secret = 42 show () end"),
+               "undefined variable 'secret'");
+    EXPECT_EQ (run_error ("function inner () print (x) end function outer () var x = 1 inner () end outer ()"),
+               "undefined variable 'x'");
+}
+
+TEST (Interpreter, EachCallHasItsOwnLocals) {
+    EXPECT_EQ (run ("function f (n) var local = n if n > 0 then f (n - 1) end print (local) end f (2)"),
+               "0\n1\n2\n");
+}
+
+TEST (Interpreter, ErrorInAFunctionRestoresTheCallersScopes) {
+    std::ostringstream out;
+    Interpreter interpreter { out };
+    // Kept alive: `bad` points into this program's syntax tree
+    const auto defs = Parser::parse ("var x = 1 function bad () var y = 2 return nil + 1 end", interpreter.strings());
+    interpreter.run (defs);
+    EXPECT_THROW (interpreter.run (Parser::parse ("if true then var z = 3 bad () end", interpreter.strings())),
+                  std::runtime_error);
+    interpreter.run (Parser::parse ("print (x)", interpreter.strings()));
+    EXPECT_EQ (out.str(), "1\n");
+    EXPECT_THROW (interpreter.run (Parser::parse ("print (y)", interpreter.strings())), std::runtime_error);
+    EXPECT_THROW (interpreter.run (Parser::parse ("print (z)", interpreter.strings())), std::runtime_error);
+}
+
+TEST (Interpreter, GlobalChangedInAFailedCallIsKept) {
+    std::ostringstream out;
+    Interpreter interpreter { out };
+    const auto defs = Parser::parse ("var x = 1 function bad () x = 2 return nil + 1 end", interpreter.strings());
+    interpreter.run (defs);
+    EXPECT_THROW (interpreter.run (Parser::parse ("bad ()", interpreter.strings())), std::runtime_error);
+    interpreter.run (Parser::parse ("print (x)", interpreter.strings()));
+    EXPECT_EQ (out.str(), "2\n");
+}
+
+TEST (Interpreter, ReturningAFunctionFromTheProgram) {
+    Interpreter interpreter;
+    auto program = Parser::parse ("return function () end", interpreter.strings());
+    Value v = interpreter.run (program);
+    EXPECT_TRUE (v.is_script_function());
+}

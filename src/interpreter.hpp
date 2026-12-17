@@ -6,10 +6,12 @@
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <span>
 #include <ostream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -161,6 +163,11 @@ public:
         }
     }
 
+    // Makes a function value. The body doesn't run until the value is called.
+    Value operator() (const Function& f) {
+        return Value (&f);
+    }
+
     Value operator() (const Call& c) {
         auto f = evaluate (*c.callee);
         if (! f.is_function()) {
@@ -174,8 +181,9 @@ public:
             args.push_back (evaluate (*arg));
         }
 
-        const auto fn = f.as_function()->fn;
-        return fn (*this, args);
+        if (f.is_native_function())
+            return f.as_native_function()->fn (*this, args);
+        return call_script (*f.as_script_function(), args);
     }
 
 private:
@@ -199,6 +207,36 @@ private:
                 return returned;
         }
         return std::nullopt;
+    }
+
+    // Runs a script function. Its body sees only its own scope (parameters and
+    // locals) and the top level, never the caller's locals, so the caller's
+    // scopes are set aside for the call and put back afterwards, even if the
+    // body throws. A missing argument is nil, and extra arguments are ignored.
+    Value call_script (const Function& f, std::span<const Value> args) {
+        Scope locals;
+        for (std::size_t i = 0; i < f.args.size(); ++i)
+            locals[f.args[i]] = i < args.size() ? args[i] : Value();
+
+        std::vector<Scope> callee;
+        callee.reserve (2);
+        callee.push_back (std::move (_scopes.front())); // the top level, shared by every call
+        callee.push_back (std::move (locals));
+
+        struct RestoreScopes {
+            std::vector<Scope>& current;
+            std::vector<Scope> saved;
+            ~RestoreScopes() {
+                saved.front() = std::move (current.front()); // the top level, with any changes the call made
+                current       = std::move (saved);
+            }
+        } restore { _scopes, std::exchange (_scopes, std::move (callee)) };
+
+        for (const auto& stmt : f.body) {
+            if (auto returned = execute (*stmt))
+                return *returned;
+        }
+        return Value();
     }
 
     // The innermost variable with this name, or null

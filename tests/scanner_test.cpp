@@ -322,3 +322,22 @@ TEST (Scanner, IfKeywords) {
     EXPECT_EQ (tokens[4].type, Token::kw_end);
     EXPECT_EQ (tokens[5].type, Token::identifier);
 }
+
+TEST (Scanner, Comma) {
+    auto tokens = scan ("f (a, b)");
+    ASSERT_EQ (tokens.size(), 6u);
+    EXPECT_EQ (tokens[3].type, Token::comma);
+}
+
+TEST (Scanner, FunctionKeyword) {
+    auto tokens = scan ("function functions");
+    ASSERT_EQ (tokens.size(), 2u);
+    EXPECT_EQ (tokens[0].type, Token::kw_function);
+    EXPECT_EQ (tokens[1].type, Token::identifier);   // only the whole word is the keyword
+}
+
+TEST (Scanner, PrintIsAnIdentifier) {
+    auto tokens = scan ("print");
+    ASSERT_EQ (tokens.size(), 1u);
+    EXPECT_EQ (tokens[0].type, Token::identifier);
+}

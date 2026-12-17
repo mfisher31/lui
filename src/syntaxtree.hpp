@@ -2,6 +2,7 @@
 
 #include <concepts>
 #include <memory>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -10,6 +11,14 @@
 
 struct Expr;
 using ExprPtr = std::unique_ptr<Expr>;
+
+// Declared up here because a Function expression holds a Block. Stmt is
+// defined further down; unique_ptr and vector only need it complete by then.
+struct Stmt;
+using StmtPtr = std::unique_ptr<Stmt>;
+
+// A sequence of statements with its own scope
+using Block = std::vector<StmtPtr>;
 
 // A literal value: a number (int or double, decided by its form), true, false or nil
 struct Literal {
@@ -39,12 +48,18 @@ struct Logical {
     ExprPtr rhs;
 };
 
+// `function (a, b) ... end`: makes a function value
+struct Function {
+    std::vector<std::string> args; // the parameter names, in order
+    Block body;
+};
+
 struct Call {
     ExprPtr callee;
     std::vector<ExprPtr> args;
 };
 
-using ExprNode = std::variant<Literal, Unary, Binary, Logical, Call, Variable>;
+using ExprNode = std::variant<Literal, Unary, Binary, Logical, Function, Call, Variable>;
 
 struct Expr {
     ExprNode node;
@@ -55,12 +70,6 @@ ExprPtr make_expr (Args&&... args) {
     return std::make_unique<Expr> (Expr {
         Nd { std::forward<Args> (args)... } });
 }
-
-struct Stmt;
-using StmtPtr = std::unique_ptr<Stmt>;
-
-// A sequence of statements with its own scope
-using Block = std::vector<StmtPtr>;
 
 // if c then ... elseif c then ... else ... end
 struct If {

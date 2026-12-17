@@ -407,3 +407,140 @@ TEST (Parser, StatementAfterReturnInIfBlockIsAnError) {
     EXPECT_EQ (program_error ("if x then return 1 print (2) end"),
                "error:1:20 'return' must be the last statement in its block");
 }
+
+// ---------------------------------------------------------------------------
+// Calls
+
+TEST (Parser, Call) {
+    auto expr = parse ("f (1, 2 + 3)");
+    const auto& call = std::get<Call> (expr->node);
+    EXPECT_EQ (std::get<Variable> (call.callee->node).name, "f");
+    ASSERT_EQ (call.args.size(), 2u);
+    EXPECT_EQ (std::get<Literal> (call.args[0]->node).value, Value (1));
+    EXPECT_EQ (std::get<Binary> (call.args[1]->node).op, Token::add);
+}
+
+TEST (Parser, CallWithoutArguments) {
+    auto expr = parse ("f ()");
+    EXPECT_TRUE (std::get<Call> (expr->node).args.empty());
+}
+
+TEST (Parser, CallArgumentsCanBeCalls) {
+    auto expr = parse ("f (g (x))");
+    const auto& outer = std::get<Call> (expr->node);
+    ASSERT_EQ (outer.args.size(), 1u);
+    EXPECT_TRUE (std::holds_alternative<Call> (outer.args[0]->node));
+}
+
+TEST (Parser, ChainedCalls) {
+    // make () (1): calls whatever make () returns
+    auto expr = parse ("make () (1)");
+    const auto& outer = std::get<Call> (expr->node);
+    ASSERT_EQ (outer.args.size(), 1u);
+    const auto& inner = std::get<Call> (outer.callee->node);
+    EXPECT_EQ (std::get<Variable> (inner.callee->node).name, "make");
+    EXPECT_TRUE (inner.args.empty());
+}
+
+TEST (Parser, CallBindsTighterThanUnary) {
+    // -f (x) is -(f (x))
+    auto expr = parse ("-f (x)");
+    const auto& u = std::get<Unary> (expr->node);
+    EXPECT_TRUE (std::holds_alternative<Call> (u.operand->node));
+}
+
+TEST (Parser, CallBindsTighterThanBinary) {
+    auto expr = parse ("f (1) + g (2)");
+    const auto& b = std::get<Binary> (expr->node);
+    EXPECT_TRUE (std::holds_alternative<Call> (b.lhs->node));
+    EXPECT_TRUE (std::holds_alternative<Call> (b.rhs->node));
+}
+
+TEST (Parser, AnyExpressionCanBeCalled) {
+    // Whether the callee is a function is checked when the program runs
+    EXPECT_TRUE (std::holds_alternative<Call> (parse ("(f) (1)")->node));
+    EXPECT_TRUE (std::holds_alternative<Call> (parse ("1 (2)")->node));
+}
+
+TEST (Parser, UnclosedCallIsAnError) {
+    EXPECT_NE (parse_error ("f (1, 2"), "");
+    EXPECT_NE (parse_error ("f (1,)"), "");
+    EXPECT_NE (parse_error ("f (1 2)"), "");
+}
+
+TEST (Parser, CallStatement) {
+    auto program = Parser::parse ("f (1) g ()", strings);
+    ASSERT_EQ (program.size(), 2u);
+    const auto& stmt = std::get<ExprStmt> (program[0]->node);
+    EXPECT_TRUE (std::holds_alternative<Call> (stmt.expr->node));
+}
+
+TEST (Parser, AssignmentIsStillAStatement) {
+    auto program = Parser::parse ("x = f (1)", strings);
+    ASSERT_EQ (program.size(), 1u);
+    const auto& assign = std::get<Assign> (program[0]->node);
+    EXPECT_EQ (assign.name, "x");
+    EXPECT_TRUE (std::holds_alternative<Call> (assign.expr->node));
+}
+
+TEST (Parser, CannotAssignToACall) {
+    EXPECT_NE (program_error ("f (1) = 2"), "");
+}
+
+// ---------------------------------------------------------------------------
+// Functions
+
+TEST (Parser, FunctionExpression) {
+    auto expr = parse ("function (a, b) return a + b end");
+    const auto& f = std::get<Function> (expr->node);
+    ASSERT_EQ (f.args.size(), 2u);
+    EXPECT_EQ (f.args[0], "a");
+    EXPECT_EQ (f.args[1], "b");
+    ASSERT_EQ (f.body.size(), 1u);
+    EXPECT_TRUE (std::holds_alternative<Return> (f.body[0]->node));
+}
+
+TEST (Parser, FunctionWithoutParametersOrBody) {
+    auto expr = parse ("function () end");
+    const auto& f = std::get<Function> (expr->node);
+    EXPECT_TRUE (f.args.empty());
+    EXPECT_TRUE (f.body.empty());
+}
+
+TEST (Parser, FunctionStatementDeclaresAVariable) {
+    // function add (a, b) ... end is var add = function (a, b) ... end
+    auto program = Parser::parse ("function add (a, b) return a + b end", strings);
+    ASSERT_EQ (program.size(), 1u);
+    const auto& var = std::get<VarAssign> (program[0]->node);
+    EXPECT_EQ (var.name, "add");
+    const auto& f = std::get<Function> (var.init->node);
+    EXPECT_EQ (f.args.size(), 2u);
+    EXPECT_EQ (f.body.size(), 1u);
+}
+
+TEST (Parser, FunctionAsArgument) {
+    auto expr = parse ("apply (function (x) return x end, 1)");
+    const auto& call = std::get<Call> (expr->node);
+    ASSERT_EQ (call.args.size(), 2u);
+    EXPECT_TRUE (std::holds_alternative<Function> (call.args[0]->node));
+}
+
+TEST (Parser, FunctionMissingEndIsAnError) {
+    EXPECT_EQ (program_error ("var f = function (a) print (a)"),
+               "error:1:31 expected 'end' after function body, found end of input");
+}
+
+TEST (Parser, FunctionParametersMustBeNames) {
+    EXPECT_EQ (program_error ("var f = function (1) end"), "error:1:19 expected an argument name, found '1'");
+    EXPECT_NE (program_error ("var f = function (a, ) end"), "");
+    EXPECT_NE (program_error ("var f = function (a b) end"), "");
+}
+
+TEST (Parser, FunctionStatementNeedsAName) {
+    EXPECT_EQ (program_error ("function 1 () end"), "error:1:10 expected a function name, found '1'");
+    EXPECT_EQ (program_error ("function () end"), "error:1:10 expected a function name, found '('");
+}
+
+TEST (Parser, ReturnMustBeLastInFunctionBody) {
+    EXPECT_NE (program_error ("function f () return 1 print (2) end"), "");
+}

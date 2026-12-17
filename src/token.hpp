@@ -44,6 +44,7 @@ struct Token {
         kw_elseif,
         kw_else,
         kw_end,
+        kw_function,
 
         end,
         error

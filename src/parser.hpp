@@ -32,12 +32,15 @@ private:
 
     std::string string_value (const Token& token) const;
 
+    Block block();
+
     StmtPtr statement();
     StmtPtr if_statement();
-    Block block();
     StmtPtr return_statement();
     bool at_block_end() const;
     void skip_semicolons();
+
+    ExprPtr function();
 
     ExprPtr expression();
     ExprPtr logical_or();

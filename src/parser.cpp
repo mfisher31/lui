@@ -165,6 +165,12 @@ StmtPtr Parser::statement() {
         return make_stmt<ExprStmt> (std::move (expr));
     }
 
+    if (_current.type == Token::kw_function) {
+        advance();
+        std::string name { expect (Token::identifier, "a function name").lexeme };
+        return make_stmt<VarAssign> (name, function());
+    }
+    
     error ("a statement");
 }
 
@@ -231,6 +237,28 @@ StmtPtr Parser::return_statement() {
         error ("end of input after 'return'");
     }
     return make_stmt<Return> (std::move (value));
+}
+
+ExprPtr Parser::function() {
+    expect (Token::lparen, "'(' after function");
+    
+    std::vector<std::string> args;
+    auto emplace_arg = [&]() {
+        args.emplace_back(expect(Token::identifier, "an argument name").lexeme);
+    };
+
+    if (_current.type != Token::rparen) {
+        emplace_arg();
+        while (_current.type == Token::comma) {
+            advance();
+            emplace_arg();
+        }
+    }
+
+    expect (Token::rparen, "')' after argument list");
+    auto blk = block();
+    expect (Token::kw_end, "'end' after function body");
+   return make_expr<Function> (std::move(args), std::move(blk));
 }
 
 ExprPtr Parser::expression() {
@@ -375,6 +403,12 @@ ExprPtr Parser::primary() {
         std::string name { _current.lexeme };
         advance();
         return make_expr<Variable> (name);
+    }
+
+    if (_current.type == Token::kw_function) {
+        // std::string name { _current.lexeme };
+        advance();
+        return function();
     }
 
     if (_current.type == Token::error && _current.lexeme.starts_with ('"'))

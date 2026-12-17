@@ -18,6 +18,7 @@ constexpr std::array<std::pair<std::string_view, Token::Type>, 14> keywords { {
     { "elseif", Token::kw_elseif },
     { "else", Token::kw_else },
     { "end", Token::kw_end },
+    { "function", Token::kw_function }
 } };
 
 bool is_alpha (char c) {

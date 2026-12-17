@@ -3,6 +3,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "interpreter.hpp"
 #include "parser.hpp"
@@ -34,6 +35,10 @@ int run_file (const fs::path& path) {
 // A line that is a single expression has its value printed.
 int repl() {
     Interpreter interp;
+    // Every line's syntax tree is kept until the REPL exits: a function defined
+    // on one line points into that line's tree and may be called on any later line.
+    std::vector<Program> programs;
+    std::vector<ExprPtr> expressions;
     std::string line;
     while (true) {
         std::cout << "> " << std::flush;
@@ -53,10 +58,11 @@ int repl() {
 
         try {
             if (expr) {
-                std::cout << interp.evaluate (*expr) << std::endl;
+                const auto& kept = expressions.emplace_back (std::move (expr));
+                std::cout << interp.evaluate (*kept) << std::endl;
                 continue;
             }
-            auto program = Parser::parse (line, interp.strings());
+            const auto& program = programs.emplace_back (Parser::parse (line, interp.strings()));
             interp.run (program);
         } catch (const std::exception& e) {
             std::cerr << e.what() << std::endl;

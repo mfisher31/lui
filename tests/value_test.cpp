@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include "syntaxtree.hpp"
 #include "value.hpp"
 
 // Value has no accessors yet, so these tests check what a Value holds through
@@ -659,4 +660,66 @@ TEST (Value, PrintString) {
     EXPECT_EQ (str (Value (table.intern ("hi"))), "hi");
     EXPECT_EQ (str (Value (table.intern (""))), "");
     EXPECT_EQ (str (Value (table.intern ("a\nb"))), "a\nb");
+}
+
+// ---------------------------------------------------------------------------
+// Functions
+
+namespace {
+    Value return_one (Interpreter&, std::span<const Value>) { return 1; }
+    const NativeFunction native_one { "one", &return_one };
+    const NativeFunction native_other { "other", &return_one };
+}
+
+TEST (Value, NativeFunction) {
+    Value v { &native_one };
+    EXPECT_TRUE (v.is_function());
+    EXPECT_TRUE (v.is_native_function());
+    EXPECT_FALSE (v.is_script_function());
+    EXPECT_STREQ (v.type_name(), "function");
+    EXPECT_EQ (v.as_native_function(), &native_one);
+}
+
+TEST (Value, ScriptFunction) {
+    Function f;
+    Value v { &f };
+    EXPECT_TRUE (v.is_function());
+    EXPECT_TRUE (v.is_script_function());
+    EXPECT_FALSE (v.is_native_function());
+    EXPECT_STREQ (v.type_name(), "function");
+    EXPECT_EQ (v.as_script_function(), &f);
+}
+
+TEST (Value, FunctionsAreTruthy) {
+    Function f;
+    EXPECT_TRUE (static_cast<bool> (Value { &native_one }));
+    EXPECT_TRUE (static_cast<bool> (Value { &f }));
+}
+
+TEST (Value, FunctionsAreEqualOnlyToThemselves) {
+    Function f, g;
+    EXPECT_TRUE (Value { &native_one } == Value { &native_one });
+    EXPECT_FALSE (Value { &native_one } == Value { &native_other });
+    EXPECT_TRUE (Value { &f } == Value { &f });
+    EXPECT_FALSE (Value { &f } == Value { &g });
+    EXPECT_FALSE (Value { &f } == Value { &native_one });
+    EXPECT_FALSE (Value { &native_one } == Value (1));
+}
+
+TEST (Value, FunctionsAreUnordered) {
+    Function f, g;
+    EXPECT_EQ (Value { &f } <=> Value { &g }, std::partial_ordering::unordered);
+}
+
+TEST (Value, PrintNativeFunction) {
+    std::ostringstream out;
+    out << Value { &native_one };
+    EXPECT_EQ (out.str(), "function: one");
+}
+
+TEST (Value, PrintScriptFunction) {
+    Function f;
+    std::ostringstream out;
+    out << Value { &f };
+    EXPECT_EQ (out.str().rfind ("function: 0x", 0), 0u) << out.str();
 }
