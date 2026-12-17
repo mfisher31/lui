@@ -27,6 +27,7 @@ struct Token {
         rbrace,
         lbracket,
         rbracket,
+        dot,
         semicolon,
         comma,
 

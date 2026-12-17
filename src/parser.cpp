@@ -183,15 +183,23 @@ StmtPtr Parser::statement() {
         return make_stmt<VarAssign> (name, expression());
     }
 
+    // A name starts an assignment, `x = 1` or `t[k] = 1`, or an expression
+    // statement such as a call. Parse the expression first; an `=` after it
+    // decides which, and what it assigns to.
     if (_current.type == Token::identifier) {
-        std::string name { _current.lexeme };
         auto expr = expression();
-        if (node::holds<Variable> (*expr) && _current.type == Token::assign) {
-            advance();
-            return make_stmt<Assign> (name, expression());
-        }
+        if (_current.type != Token::assign)
+            return make_stmt<ExprStmt> (std::move (expr));
 
-        return make_stmt<ExprStmt> (std::move (expr));
+        if (auto* var = std::get_if<Variable> (&expr->node)) {
+            advance();
+            return make_stmt<Assign> (std::move (var->name), expression());
+        }
+        if (auto* index = std::get_if<Index> (&expr->node)) {
+            advance();
+            return make_stmt<IndexAssign> (std::move (index->object), std::move (index->key), expression());
+        }
+        fail ("can't assign to this expression: only a variable, t[key] or t.name can be assigned");
     }
 
     if (_current.type == Token::kw_function) {
@@ -411,26 +419,41 @@ ExprPtr Parser::unary() {
     return call();
 }
 
+// A primary followed by any number of calls `(args)`, indexes `[key]` and
+// fields `.name`, applied left to right: t.items[0] (x) indexes t, then
+// indexes the result, then calls that.
 ExprPtr Parser::call() {
     auto expr = primary();
 
-    while (_current.type == Token::lparen) {
-        advance();
-        std::vector<ExprPtr> args;
+    while (true) {
+        if (_current.type == Token::lparen) {
+            advance();
+            std::vector<ExprPtr> args;
 
-        if (_current.type != Token::rparen) {
-            args.push_back (expression());
-            while (_current.type == Token::comma) {
-                advance();
+            if (_current.type != Token::rparen) {
                 args.push_back (expression());
+                while (_current.type == Token::comma) {
+                    advance();
+                    args.push_back (expression());
+                }
             }
+
+            expect (Token::rparen, "')' after the arguments");
+            expr = make_expr<Call> (std::move (expr), std::move (args));
+        } else if (_current.type == Token::lbracket) {
+            advance();
+            auto key = expression();
+            expect (Token::rbracket, "']' after the index");
+            expr = make_expr<Index> (std::move (expr), std::move (key));
+        } else if (_current.type == Token::dot) {
+            advance();
+            const Token name = expect (Token::identifier, "a field name after '.'");
+            auto key         = make_expr<Literal> (Value { _strings.intern (name.lexeme) });
+            expr             = make_expr<Index> (std::move (expr), std::move (key));
+        } else {
+            return expr;
         }
-
-        expect (Token::rparen, "expected ')' in function signature");
-        expr = make_expr<Call> (std::move (expr), std::move (args));
     }
-
-    return expr;
 }
 
 ExprPtr Parser::primary() {

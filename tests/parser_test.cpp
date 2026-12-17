@@ -713,3 +713,87 @@ TEST (Parser, BadTableEntriesAreErrors) {
     EXPECT_EQ (parse_error ("{ x = }"), "error:1:7 expected an expression, found '}'");
     EXPECT_EQ (parse_error ("{ , }"), "error:1:3 expected an expression, found ','");
 }
+
+// ---------------------------------------------------------------------------
+// Indexing
+
+TEST (Parser, Index) {
+    auto expr = parse ("t[i + 1]");
+    const auto& index = std::get<Index> (expr->node);
+    EXPECT_EQ (std::get<Variable> (index.object->node).name, "t");
+    EXPECT_EQ (std::get<Binary> (index.key->node).op, Token::add);
+}
+
+TEST (Parser, FieldIsAStringIndex) {
+    auto expr = parse ("t.freq");
+    const auto& index = std::get<Index> (expr->node);
+    const auto& key   = std::get<Literal> (index.key->node).value;
+    ASSERT_TRUE (key.is_string());
+    EXPECT_EQ (key.as_string()->view(), "freq");
+}
+
+TEST (Parser, KeywordsAreNotFieldNames) {
+    EXPECT_EQ (parse_error ("t.end"), "error:1:3 expected a field name after '.', found 'end'");
+    EXPECT_NE (parse_error ("t."), "");
+    EXPECT_NE (parse_error ("t.1"), "");
+}
+
+TEST (Parser, ChainedIndexesFieldsAndCalls) {
+    // t.items[0] (x) is ((t.items)[0]) (x)
+    auto expr = parse ("t.items[0] (x)");
+    const auto& call  = std::get<Call> (expr->node);
+    const auto& outer = std::get<Index> (call.callee->node);
+    EXPECT_EQ (std::get<Literal> (outer.key->node).value, Value (0));
+    const auto& inner = std::get<Index> (outer.object->node);
+    EXPECT_EQ (std::get<Variable> (inner.object->node).name, "t");
+}
+
+TEST (Parser, IndexTheResultOfACall) {
+    auto expr = parse ("f ()[1].x");
+    const auto& field = std::get<Index> (expr->node);
+    const auto& index = std::get<Index> (field.object->node);
+    EXPECT_TRUE (std::holds_alternative<Call> (index.object->node));
+}
+
+TEST (Parser, IndexBindsTighterThanUnaryAndBinary) {
+    auto expr = parse ("-t[0] + t.x");
+    const auto& b = std::get<Binary> (expr->node);
+    EXPECT_TRUE (std::holds_alternative<Index> (std::get<Unary> (b.lhs->node).operand->node));
+    EXPECT_TRUE (std::holds_alternative<Index> (b.rhs->node));
+}
+
+TEST (Parser, IndexATableConstructor) {
+    EXPECT_TRUE (std::holds_alternative<Index> (parse ("{ 1, 2 }[0]")->node));
+    EXPECT_TRUE (std::holds_alternative<Index> (parse ("{ x = 1 }.x")->node));
+}
+
+TEST (Parser, UnclosedIndexIsAnError) {
+    EXPECT_EQ (parse_error ("t[0"), "error:1:4 expected ']' after the index, found end of input");
+    EXPECT_NE (parse_error ("t[]"), "");
+}
+
+TEST (Parser, IndexAssignment) {
+    auto program = Parser::parse ("t[0] = 1 t.x = 2 t.a.b[c] = 3", strings);
+    ASSERT_EQ (program.size(), 3u);
+    const auto& a = std::get<IndexAssign> (program[0]->node);
+    EXPECT_EQ (std::get<Variable> (a.object->node).name, "t");
+    EXPECT_EQ (std::get<Literal> (a.key->node).value, Value (0));
+    EXPECT_EQ (std::get<Literal> (a.value->node).value, Value (1));
+    const auto& b = std::get<IndexAssign> (program[1]->node);
+    EXPECT_EQ (std::get<Literal> (b.key->node).value.as_string()->view(), "x");
+    const auto& c = std::get<IndexAssign> (program[2]->node);
+    EXPECT_TRUE (std::holds_alternative<Index> (c.object->node));   // t.a.b
+    EXPECT_TRUE (std::holds_alternative<Variable> (c.key->node));   // c
+}
+
+TEST (Parser, IndexIsStillAnExpressionStatement) {
+    auto program = Parser::parse ("t.handler (1)", strings);
+    ASSERT_EQ (program.size(), 1u);
+    EXPECT_TRUE (std::holds_alternative<Call> (std::get<ExprStmt> (program[0]->node).expr->node));
+}
+
+TEST (Parser, CantAssignToOtherExpressions) {
+    const std::string message = "can't assign to this expression: only a variable, t[key] or t.name can be assigned";
+    EXPECT_EQ (program_error ("f () = 1"), "error:1:6 " + message);
+    EXPECT_EQ (program_error ("a + b = 1"), "error:1:7 " + message);
+}

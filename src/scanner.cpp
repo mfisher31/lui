@@ -77,12 +77,13 @@ Token Scanner::next() {
                 return make (Token::modulo);
                 break;
             case '.':
-                // A lone '.' (not starting a number) is only valid as ".."
+                // ".." is concatenation; a '.' starting a number, as in .5,
+                // was handled above; any other '.' is field access, as in t.x
                 if (peak() == '.') {
                     advance();
                     return make (Token::concat);
                 }
-                return make (Token::error);
+                return make (Token::dot);
             case '(':
                 return make (Token::lparen);
                 break;

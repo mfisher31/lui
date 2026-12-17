@@ -77,16 +77,31 @@ TEST (Scanner, LeadingDotThenSecondDot) {
     EXPECT_EQ (tokens[1].lexeme, ".3");
 }
 
-TEST (Scanner, LoneDotIsNotANumber) {
+TEST (Scanner, LoneDotIsTheDotToken) {
     auto tokens = scan (".");
     ASSERT_EQ (tokens.size(), 1u);
-    EXPECT_EQ (tokens[0].type, Token::error);
+    EXPECT_EQ (tokens[0].type, Token::dot);
 
     tokens = scan ("1 . 2");
     ASSERT_EQ (tokens.size(), 3u);
     EXPECT_EQ (tokens[0].type, Token::number);
-    EXPECT_EQ (tokens[1].type, Token::error);
+    EXPECT_EQ (tokens[1].type, Token::dot);
     EXPECT_EQ (tokens[2].type, Token::number);
+}
+
+TEST (Scanner, FieldAccess) {
+    auto tokens = scan ("t.x .. a.b");
+    ASSERT_EQ (tokens.size(), 7u);
+    EXPECT_EQ (tokens[1].type, Token::dot);
+    EXPECT_EQ (tokens[3].type, Token::concat);
+    EXPECT_EQ (tokens[5].type, Token::dot);
+}
+
+TEST (Scanner, Brackets) {
+    auto tokens = scan ("t[0]");
+    ASSERT_EQ (tokens.size(), 4u);
+    EXPECT_EQ (tokens[1].type, Token::lbracket);
+    EXPECT_EQ (tokens[3].type, Token::rbracket);
 }
 
 TEST (Scanner, Identifier) {

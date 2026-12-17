@@ -65,12 +65,18 @@ struct TableConstructor {
     std::size_t positional { 0 }; // how many entries are positional
 };
 
+// `object[key]`, or `object.name`, which is `object["name"]`
+struct Index {
+    ExprPtr object;
+    ExprPtr key;
+};
+
 struct Call {
     ExprPtr callee;
     std::vector<ExprPtr> args;
 };
 
-using ExprNode = std::variant<Literal, Unary, Binary, Logical, Function, TableConstructor, Call, Variable>;
+using ExprNode = std::variant<Literal, Unary, Binary, Logical, Function, TableConstructor, Call, Index, Variable>;
 
 struct Expr {
     ExprNode node;
@@ -112,12 +118,19 @@ struct Assign {
     ExprPtr expr;
 };
 
+// `object[key] = value`, or `object.name = value`
+struct IndexAssign {
+    ExprPtr object;
+    ExprPtr key;
+    ExprPtr value;
+};
+
 struct While {
     ExprPtr condition;
     Block body;
 };
 
-using StmtNode = std::variant<If, For, Return, VarAssign, Assign, While, ExprStmt>;
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, While, ExprStmt>;
 
 struct Stmt {
     StmtNode node;

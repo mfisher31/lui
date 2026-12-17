@@ -1079,3 +1079,89 @@ TEST (Interpreter, NilOrNanKeyIsAnError) {
 TEST (Interpreter, TableConstructorArgument) {
     EXPECT_EQ (run ("function count (t) return t end print (count ({ 1, 2 }) == nil)"), "false\n");
 }
+
+// ---------------------------------------------------------------------------
+// Indexing
+
+TEST (Interpreter, IndexReads) {
+    EXPECT_EQ (run ("var t = { 10, 20, 30 } print (t[0], t[2])"), "10\t30\n");
+    EXPECT_EQ (run ("var t = { freq = 440 } print (t.freq, t[\"freq\"])"), "440\t440\n");
+}
+
+TEST (Interpreter, MissingKeysAreNil) {
+    EXPECT_EQ (run ("var t = { 1 } print (t[1], t[-1], t.nothing, t[nil], t[0 / 0])"), "nil\tnil\tnil\tnil\tnil\n");
+}
+
+TEST (Interpreter, IndexWrites) {
+    EXPECT_EQ (run ("var t = {} t[0] = \"a\" t.x = 5 t[\"y\"] = 6 print (t[0], t.x, t.y)"), "a\t5\t6\n");
+}
+
+TEST (Interpreter, IndexWriteReplacesAndRemoves) {
+    EXPECT_EQ (run ("var t = { x = 1 } t.x = 2 print (t.x) t.x = nil print (t.x)"), "2\nnil\n");
+}
+
+TEST (Interpreter, FillAnArrayInALoop) {
+    EXPECT_EQ (run ("var t = {} var i = 0 while i < 5 do t[i] = i * i i = i + 1 end print (t[0], t[2], t[4])"),
+               "0\t4\t16\n");
+}
+
+TEST (Interpreter, WholeNumberDoubleIndexesTheSameKey) {
+    EXPECT_EQ (run ("var t = { \"a\", \"b\" } print (t[1.0], t[1 / 1]) t[0.0] = \"z\" print (t[0])"), "b\tb\nz\n");
+}
+
+TEST (Interpreter, NestedIndexing) {
+    EXPECT_EQ (run ("var t = { inner = { 1, { deep = \"yes\" } } } print (t.inner[1].deep)"), "yes\n");
+    EXPECT_EQ (run ("var grid = { { 1, 2 }, { 3, 4 } } grid[1][0] = 9 print (grid[1][0], grid[0][1])"), "9\t2\n");
+}
+
+TEST (Interpreter, FieldsHoldFunctions) {
+    EXPECT_EQ (run ("var m = { double = function (x) return x * 2 end } print (m.double (21))"), "42\n");
+    EXPECT_EQ (run ("var t = {} t.say = print t.say (\"hi\")"), "hi\n");
+}
+
+TEST (Interpreter, IndexTheResultOfACall) {
+    EXPECT_EQ (run ("function make () return { 1, 2, 3 } end print (make ()[2])"), "3\n");
+    EXPECT_EQ (run ("print ({ x = 7 }.x, { 4, 5 }[1])"), "7\t5\n");
+}
+
+TEST (Interpreter, TablesAreSharedThroughIndexing) {
+    EXPECT_EQ (run ("var a = {} var b = a b.x = 1 print (a.x)"), "1\n");
+    EXPECT_EQ (run ("function set (t) t.done = true end var t = {} set (t) print (t.done)"), "true\n");
+}
+
+TEST (Interpreter, KeysCanBeAnyValue) {
+    EXPECT_EQ (run ("var t = {} var k = {} t[k] = 1 t[true] = 2 t[print] = 3 t[1.5] = 4 print (t[k], t[true], t[print], t[1.5])"),
+               "1\t2\t3\t4\n");
+}
+
+TEST (Interpreter, IndexingANonTableIsAnError) {
+    EXPECT_EQ (run_error ("var x = 5 print (x[0])"), "attempt to index a int value");
+    EXPECT_EQ (run_error ("var x = nil print (x.y)"), "attempt to index a nil value");
+    EXPECT_EQ (run_error ("var s = \"str\" print (s.len)"), "attempt to index a string value");
+    EXPECT_EQ (run_error ("var x = nil x.y = 1"), "attempt to index a nil value");
+    EXPECT_EQ (run_error ("var t = {} t.a.b = 1"), "attempt to index a nil value");
+}
+
+TEST (Interpreter, AssigningANilOrNanKeyIsAnError) {
+    EXPECT_EQ (run_error ("var t = {} t[nil] = 1"), "table key is nil");
+    EXPECT_EQ (run_error ("var t = {} t[0 / 0] = 1"), "table key is NaN");
+}
+
+TEST (Interpreter, IndexAssignmentEvaluatesTableThenKeyThenValue) {
+    EXPECT_EQ (run ("var t = {} function f (x) print (x) return x end "
+                    "function get () print (\"t\") return t end "
+                    "get ()[f (\"k\")] = f (\"v\") print (t.k)"),
+               "t\nk\nv\nv\n");
+}
+
+TEST (Interpreter, IndexErrorStopsBeforeTheValueIsEvaluated) {
+    EXPECT_EQ (run_error ("var x = nil x.y = print (\"never\")"), "attempt to index a nil value");
+    EXPECT_EQ (run ("var x = nil if false then x.y = 1 end print (\"ok\")"), "ok\n");
+}
+
+TEST (Interpreter, TableAsAStruct) {
+    const char* code = "function make_voice (note) return { note = note, gain = 0.5, on = true } end "
+                       "var v = make_voice (60) v.gain = v.gain * 2 v.on = false "
+                       "print (v.note, v.gain, v.on)";
+    EXPECT_EQ (run (code), "60\t1.0\tfalse\n");
+}

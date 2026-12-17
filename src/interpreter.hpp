@@ -117,6 +117,17 @@ public:
         return std::nullopt;
     }
 
+    // Evaluates the table, then the key, then the value
+    Outcome operator() (const IndexAssign& a) {
+        Value object = evaluate (*a.object);
+        if (! object.is_table())
+            throw std::runtime_error (std::format ("attempt to index a {} value", object.type_name()));
+        Value key   = evaluate (*a.key);
+        Value value = evaluate (*a.value);
+        object.as_table()->set (key, value);
+        return std::nullopt;
+    }
+
     // Expressions
     Value operator() (const Variable& var) {
         const Value* variable = find (var.name);
@@ -195,6 +206,14 @@ public:
         }
         table->trim();
         return Value (table);
+    }
+
+    // A missing key, including nil, gives nil
+    Value operator() (const Index& node) {
+        Value object = evaluate (*node.object);
+        if (! object.is_table())
+            throw std::runtime_error (std::format ("attempt to index a {} value", object.type_name()));
+        return object.as_table()->get (evaluate (*node.key));
     }
 
     Value operator() (const Call& c) {
