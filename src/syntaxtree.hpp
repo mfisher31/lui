@@ -28,7 +28,7 @@ struct Literal {
 };
 
 struct Unary {
-    Token::Type op; // Token::subtract or Token::kw_not
+    Token::Type op; // Token::subtract, Token::bit_not or Token::kw_not
     ExprPtr operand;
 };
 

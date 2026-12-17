@@ -1588,3 +1588,68 @@ TEST (Interpreter, UpdateErrors) {
     EXPECT_EQ (run_error ("var t = {} t.name ..= \"x\""), "attempt to concatenate a nil value");
     EXPECT_EQ (run_error ("var n = 1 n.x += 1"), "attempt to index a int value");
 }
+
+// ---------------------------------------------------------------------------
+// Bitwise operators
+
+TEST (Interpreter, HexLiterals) {
+    EXPECT_EQ (evaluate ("0xFF"), Value (255));
+    EXPECT_EQ (evaluate ("0xff + 0X01"), Value (256));
+    EXPECT_EQ (evaluate ("0x0000000000000000001"), Value (1));   // leading zeros don't count
+    EXPECT_EQ (evaluate ("0xFFFFFFFFFFFFFFFF"), Value (-1));
+    EXPECT_EQ (evaluate ("0x8000000000000000"), Value (std::numeric_limits<int64_t>::min()));
+}
+
+TEST (Interpreter, AndOrXorNot) {
+    EXPECT_EQ (evaluate ("12 & 10"), Value (8));
+    EXPECT_EQ (evaluate ("12 | 10"), Value (14));
+    EXPECT_EQ (evaluate ("12 ^ 10"), Value (6));
+    EXPECT_EQ (evaluate ("~0"), Value (-1));
+    EXPECT_EQ (evaluate ("~~5"), Value (5));
+    EXPECT_EQ (evaluate ("-1 & 0xFFFFFFFF"), Value (int64_t { 4294967295 }));
+}
+
+TEST (Interpreter, Shifts) {
+    EXPECT_EQ (evaluate ("1 << 10"), Value (1024));
+    EXPECT_EQ (evaluate ("1024 >> 3"), Value (128));
+    EXPECT_EQ (evaluate ("-8 >> 1"), Value (-4));
+    EXPECT_EQ (evaluate ("1 << 63"), Value (std::numeric_limits<int64_t>::min()));
+    EXPECT_EQ (evaluate ("3 << 63"), Value (std::numeric_limits<int64_t>::min()));
+    EXPECT_EQ (evaluate ("-1 >> 63"), Value (-1));
+}
+
+TEST (Interpreter, ShiftsOfSixtyFourOrMore) {
+    EXPECT_EQ (evaluate ("1 << 64"), Value (0));
+    EXPECT_EQ (evaluate ("-1 << 1000"), Value (0));
+    EXPECT_EQ (evaluate ("5 >> 64"), Value (0));
+    EXPECT_EQ (evaluate ("-5 >> 64"), Value (-1));
+    EXPECT_EQ (evaluate ("1 >> 0x7FFFFFFFFFFFFFFF"), Value (0));
+}
+
+TEST (Interpreter, NegativeShiftIsAnError) {
+    EXPECT_EQ (run_error ("print (1 << -1)"), "negative shift amount");
+    EXPECT_EQ (run_error ("print (1 >> -1)"), "negative shift amount");
+}
+
+TEST (Interpreter, BitwisePrecedence) {
+    EXPECT_EQ (evaluate ("1 | 6 ^ 3 & 2"), Value (1 | (6 ^ (3 & 2))));
+    EXPECT_EQ (evaluate ("1 << 2 + 1"), Value (8));
+    EXPECT_EQ (evaluate ("64 >> 2 >> 1"), Value (8));
+    EXPECT_EQ (evaluate ("1 << 2 < 5"), Value (true));
+    EXPECT_EQ (evaluate ("(6 & 1) == 0 and 4 | 1"), Value (true));
+    EXPECT_EQ (evaluate ("-1 & 7"), Value (7));
+    EXPECT_EQ (run_error ("print (6 & 1 == 0)"), "attempt to perform bitwise operation on a bool value");   // 6 & (1 == 0)
+}
+
+TEST (Interpreter, BitwiseOperandsMustBeInts) {
+    EXPECT_EQ (run_error ("print (1.0 & 1)"), "attempt to perform bitwise operation on a double value");
+    EXPECT_EQ (run_error ("print (1 | nil)"), "attempt to perform bitwise operation on a nil value");
+    EXPECT_EQ (run_error ("print (\"a\" << 1)"), "attempt to perform bitwise operation on a string value");
+    EXPECT_EQ (run_error ("print (~1.5)"), "attempt to perform bitwise operation on a double value");
+}
+
+TEST (Interpreter, BitwiseAssignment) {
+    EXPECT_EQ (run ("var x = 12 x &= 10 print (x) x |= 1 print (x) x ^= 3 print (x) x <<= 4 print (x) x >>= 5 print (x)"),
+               "8\n9\n10\n160\n5\n");
+    EXPECT_EQ (run ("var t = { flags = 1 } t.flags |= 1 << 3 print (t.flags)"), "9\n");
+}

@@ -411,3 +411,25 @@ TEST (Scanner, SpacedOperatorsStaySeparate) {
     EXPECT_EQ (tokens[6].type, Token::subtract);
     EXPECT_EQ (tokens[9].type, Token::concat);
 }
+
+TEST (Scanner, BitwiseOperators) {
+    auto tokens = scan ("& | ^ ~ << >> &= |= ^= <<= >>= < <= > >=");
+    const Token::Type expected[] = { Token::bit_and, Token::bit_or, Token::bit_xor, Token::bit_not,
+                                     Token::shift_left, Token::shift_right, Token::and_assign, Token::or_assign,
+                                     Token::xor_assign, Token::left_assign, Token::right_assign,
+                                     Token::less, Token::less_equal, Token::greater, Token::greater_equal };
+    ASSERT_EQ (tokens.size(), std::size (expected));
+    for (std::size_t i = 0; i < tokens.size(); ++i)
+        EXPECT_EQ (tokens[i].type, expected[i]) << tokens[i].lexeme;
+}
+
+TEST (Scanner, HexNumbers) {
+    auto tokens = scan ("0xFF 0Xa0 0x1..2 0");
+    ASSERT_EQ (tokens.size(), 6u);
+    EXPECT_EQ (tokens[0].lexeme, "0xFF");
+    EXPECT_EQ (tokens[1].lexeme, "0Xa0");
+    EXPECT_EQ (tokens[2].lexeme, "0x1");
+    EXPECT_EQ (tokens[3].type, Token::concat);
+    EXPECT_EQ (scan ("0x").at (0).type, Token::error);
+    EXPECT_EQ (scan ("0xg").at (0).type, Token::error);
+}

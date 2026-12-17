@@ -31,7 +31,7 @@ A number literal's type is decided by its form:
 
 | Literal | Type |
 | --- | --- |
-| `5` | `int` |
+| `5`, `0xFF` | `int` |
 | `5.0`, `5.`, `.5` | `double` |
 
 ## Arithmetic
@@ -74,7 +74,7 @@ The bitwise operators are:
 | `<<` | shift left |
 | `>>` | shift right |
 
-Bitwise operators work on `int`s and treat them as 64-bit patterns. For 32-bit patterns, mask with `x & 0xFFFFFFFF`.
+Bitwise operators work on `int`s and treat them as 64-bit patterns. Any other operand, including a `double`, is a runtime error. For 32-bit patterns, mask with `x & 0xFFFFFFFF`.
 
 Where signed and unsigned readings differ, the signed reading is used:
 
@@ -84,7 +84,9 @@ Where signed and unsigned readings differ, the signed reading is used:
 | `<` `>` `<=` `>=` | signed; a library function compares as unsigned |
 | Printing | signed; hex formatting shows the bits |
 
-Integer literals can be written in hex: `0xFF`.
+Shifting by 64 or more moves every bit out: `<<` gives `0`, and `>>` gives `0`, or `-1` for a negative number. Shifting by a negative amount is a runtime error.
+
+Integer literals can be written in hex, with digits in either case: `0xFF`. A hex literal gives an `int`'s 64 bits, so `0xFFFFFFFFFFFFFFFF` is `-1`. More than 64 bits is an error.
 
 ## Operator precedence
 

@@ -223,6 +223,9 @@ public:
         if (u.op == Token::kw_not)
             return ! static_cast<bool> (v);
 
+        if (u.op == Token::bit_not)
+            return ~bits_of (v);
+
         if (v.is_int()) // wraps: negating the smallest int gives the smallest int
             return static_cast<int64_t> (0 - static_cast<uint64_t> (v.as_int()));
         if (v.is_double())
@@ -259,6 +262,15 @@ public:
             case Token::greater:
             case Token::greater_equal:
                 return compare (op, l, r);
+            case Token::bit_and:
+                return bits_of (l) & bits_of (r);
+            case Token::bit_or:
+                return bits_of (l) | bits_of (r);
+            case Token::bit_xor:
+                return bits_of (l) ^ bits_of (r);
+            case Token::shift_left:
+            case Token::shift_right:
+                return shift (op, bits_of (l), bits_of (r));
             default:
                 return arithmetic (op, l, r);
         }
@@ -430,6 +442,24 @@ private:
     // A new, empty table, owned by this interpreter
     Table* new_table() {
         return _tables.emplace_back (std::make_unique<Table>()).get();
+    }
+
+    // The operand of a bitwise operator, which has to be an int
+    static int64_t bits_of (const Value& v) {
+        if (! v.is_int())
+            throw std::runtime_error (std::format ("attempt to perform bitwise operation on a {} value", v.type_name()));
+        return v.as_int();
+    }
+
+    // << and >>. Shifting by 64 or more is undefined behavior in C++, so it's
+    // handled here: every bit is shifted out. `>>` copies the sign bit, which
+    // leaves 0, or -1 for a negative number.
+    static Value shift (Token::Type op, int64_t bits, int64_t amount) {
+        if (amount < 0)
+            throw std::runtime_error ("negative shift amount");
+        if (op == Token::shift_left)
+            return amount > 63 ? int64_t { 0 } : bits << amount; // keeps the low 64 bits (C++20)
+        return bits >> std::min<int64_t> (amount, 63);
     }
 
     // + - * / %

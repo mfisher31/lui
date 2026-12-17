@@ -51,8 +51,12 @@ private:
     ExprPtr expression();
     ExprPtr logical_or();
     ExprPtr logical_and();
+    ExprPtr bit_or();
+    ExprPtr bit_xor();
+    ExprPtr bit_and();
     ExprPtr equality();
     ExprPtr comparison();
+    ExprPtr shift();
     ExprPtr concat();
     ExprPtr additive();
     ExprPtr multiplicative();

@@ -35,6 +35,11 @@ var gain = 0.5 # a comment after a statement
 | `x /= v` | `x = x / v` |
 | `x %= v` | `x = x % v` |
 | `x ..= v` | `x = x .. v` |
+| `x &= v` | `x = x & v` |
+| `x \|= v` | `x = x \| v` |
+| `x ^= v` | `x = x ^ v` |
+| `x <<= v` | `x = x << v` |
+| `x >>= v` | `x = x >> v` |
 | `x++` | `x = x + 1` |
 | `x--` | `x = x - 1` |
 

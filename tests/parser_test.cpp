@@ -844,3 +844,16 @@ TEST (Parser, VarNeedsAPlainAssignment) {
 TEST (Parser, CommentsDontMoveErrorPositions) {
     EXPECT_EQ (program_error ("# first\nx = # second\n  )"), "error:3:3 expected an expression, found ')'");
 }
+
+// ---------------------------------------------------------------------------
+// Bitwise operators
+
+TEST (Parser, HexLiteralErrors) {
+    EXPECT_EQ (program_error ("x = 0x10000000000000000"), "error:1:5 integer literal '0x10000000000000000' is too large");
+    EXPECT_EQ (program_error ("x = 0x"), "error:1:5 expected an expression, found '0x'");
+}
+
+TEST (Parser, BitwiseNotCanStartAReturnValue) {
+    auto program = Parser::parse ("return ~1", strings);
+    EXPECT_NE (std::get<Return> (program[0]->node).value, nullptr);
+}

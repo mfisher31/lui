@@ -12,6 +12,13 @@ struct Token {
         modulo,
         concat,
 
+        bit_and,     // &
+        bit_or,      // |
+        bit_xor,     // ^
+        bit_not,     // ~
+        shift_left,  // <<
+        shift_right, // >>
+
         assign,
         add_assign,      // +=
         subtract_assign, // -=
@@ -19,6 +26,11 @@ struct Token {
         divide_assign,   // /=
         modulo_assign,   // %=
         concat_assign,   // ..=
+        and_assign,      // &=
+        or_assign,       // |=
+        xor_assign,      // ^=
+        left_assign,     // <<=
+        right_assign,    // >>=
         increment,       // ++
         decrement,       // --
 

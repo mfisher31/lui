@@ -36,7 +36,7 @@ class LuiLexer(RegexLexer):
             (r"(true|false|nil)\b", token.Keyword.Constant),
             (r"(print|len)\b", token.Name.Builtin),
             (r"[A-Za-z_]\w*", token.Name),
-            (r"\.\.=?|\+\+|--|<<|>>|[-+*/%=!<>]=?|[&|^~]", token.Operator),
+            (r"\.\.=?|\+\+|--|<<=?|>>=?|[-+*/%=!<>&|^]=?|~", token.Operator),
             (r"[()\[\]{},;.]", token.Punctuation),
             (r".", token.Text),
         ]

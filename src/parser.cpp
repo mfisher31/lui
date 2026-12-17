@@ -11,11 +11,19 @@
 #include "token.hpp"
 
 namespace {
-// A literal with a '.' is a double, otherwise an int. Returns nothing if an
-// int literal is too large for an int.
+// A literal with a '.' is a double, otherwise an int. A hex literal is an int's
+// 64 bits, so 0xFFFFFFFFFFFFFFFF is -1. Returns nothing if an int literal is
+// too large for an int, or a hex one for 64 bits.
 std::optional<Value> to_number (std::string_view lexeme) {
     const char* first = lexeme.data();
     const char* last  = first + lexeme.size();
+
+    if (lexeme.starts_with ("0x") || lexeme.starts_with ("0X")) {
+        uint64_t bits { 0 };
+        if (std::from_chars (first + 2, last, bits, 16).ec == std::errc::result_out_of_range)
+            return std::nullopt;
+        return Value (static_cast<int64_t> (bits));
+    }
 
     if (lexeme.find ('.') != std::string_view::npos) {
         double d { 0.0 };
@@ -43,6 +51,7 @@ bool starts_expression (Token::Type type) {
         case Token::lbrace:
         case Token::lparen:
         case Token::subtract:
+        case Token::bit_not:
         case Token::kw_not:
             return true;
         default:
@@ -70,6 +79,16 @@ std::optional<Token::Type> assignment_operator (Token::Type type) {
             return Token::modulo;
         case Token::concat_assign:
             return Token::concat;
+        case Token::and_assign:
+            return Token::bit_and;
+        case Token::or_assign:
+            return Token::bit_or;
+        case Token::xor_assign:
+            return Token::bit_xor;
+        case Token::left_assign:
+            return Token::shift_left;
+        case Token::right_assign:
+            return Token::shift_right;
         default:
             return std::nullopt;
     }
@@ -396,10 +415,38 @@ ExprPtr Parser::logical_or() {
 }
 
 ExprPtr Parser::logical_and() {
-    auto expr = equality();
+    auto expr = bit_or();
     while (_current.type == Token::kw_and) {
         advance();
-        expr = make_expr<Logical> (std::move (expr), Token::kw_and, equality());
+        expr = make_expr<Logical> (std::move (expr), Token::kw_and, bit_or());
+    }
+    return expr;
+}
+
+// `&`, `^` and `|` bind more loosely than `==`: x & mask == 0 is x & (mask == 0)
+ExprPtr Parser::bit_or() {
+    auto expr = bit_xor();
+    while (_current.type == Token::bit_or) {
+        advance();
+        expr = make_expr<Binary> (std::move (expr), Token::bit_or, bit_xor());
+    }
+    return expr;
+}
+
+ExprPtr Parser::bit_xor() {
+    auto expr = bit_and();
+    while (_current.type == Token::bit_xor) {
+        advance();
+        expr = make_expr<Binary> (std::move (expr), Token::bit_xor, bit_and());
+    }
+    return expr;
+}
+
+ExprPtr Parser::bit_and() {
+    auto expr = equality();
+    while (_current.type == Token::bit_and) {
+        advance();
+        expr = make_expr<Binary> (std::move (expr), Token::bit_and, equality());
     }
     return expr;
 }
@@ -415,9 +462,19 @@ ExprPtr Parser::equality() {
 }
 
 ExprPtr Parser::comparison() {
-    auto expr = concat();
+    auto expr = shift();
     while (_current.type == Token::less || _current.type == Token::less_equal
            || _current.type == Token::greater || _current.type == Token::greater_equal) {
+        const auto op = _current.type;
+        advance();
+        expr = make_expr<Binary> (std::move (expr), op, shift());
+    }
+    return expr;
+}
+
+ExprPtr Parser::shift() {
+    auto expr = concat();
+    while (_current.type == Token::shift_left || _current.type == Token::shift_right) {
         const auto op = _current.type;
         advance();
         expr = make_expr<Binary> (std::move (expr), op, concat());
@@ -457,7 +514,7 @@ ExprPtr Parser::multiplicative() {
 
 // Right-associative: the operand is itself a unary, so `- - x` and `not not x` nest
 ExprPtr Parser::unary() {
-    if (_current.type == Token::subtract || _current.type == Token::kw_not) {
+    if (_current.type == Token::subtract || _current.type == Token::bit_not || _current.type == Token::kw_not) {
         const auto op = _current.type;
         advance();
         return make_expr<Unary> (op, unary());

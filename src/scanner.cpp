@@ -37,6 +37,10 @@ bool is_number (char c, int& pc) {
     return is_number (c);
 }
 
+bool is_hex_digit (char c) {
+    return is_number (c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
 bool is_whitespace (char c) {
     return c == '\n' || c == '\r' || c == '\t' || c == ' ';
 }
@@ -103,9 +107,21 @@ Token Scanner::next() {
             case '!':
                 // `not` is the logical operator; '!' only appears in "!="
                 return make (match ('=') ? Token::not_equal : Token::error);
+            case '&':
+                return make (match ('=') ? Token::and_assign : Token::bit_and);
+            case '|':
+                return make (match ('=') ? Token::or_assign : Token::bit_or);
+            case '^':
+                return make (match ('=') ? Token::xor_assign : Token::bit_xor);
+            case '~':
+                return make (Token::bit_not);
             case '<':
+                if (match ('<'))
+                    return make (match ('=') ? Token::left_assign : Token::shift_left);
                 return make (match ('=') ? Token::less_equal : Token::less);
             case '>':
+                if (match ('>'))
+                    return make (match ('=') ? Token::right_assign : Token::shift_right);
                 return make (match ('=') ? Token::greater_equal : Token::greater);
 
             default:
@@ -168,6 +184,15 @@ Token Scanner::make (Token::Type type) const {
 }
 
 Token Scanner::number() {
+    // Hex: 0x and at least one digit. Without one it's an error token.
+    if (_code[_start] == '0' && (match ('x') || match ('X'))) {
+        if (! is_hex_digit (peak()))
+            return make (Token::error);
+        while (is_hex_digit (peak()))
+            ++_current;
+        return make (Token::number);
+    }
+
     // next() already consumed the first character; count it if it was the dot
     int pc = _code[_start] == '.' ? 1 : 0;
     while (is_number (peak(), pc)) {
