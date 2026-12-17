@@ -341,3 +341,11 @@ TEST (Scanner, PrintIsAnIdentifier) {
     ASSERT_EQ (tokens.size(), 1u);
     EXPECT_EQ (tokens[0].type, Token::identifier);
 }
+
+TEST (Scanner, WhileAndDoKeywords) {
+    auto tokens = scan ("while do done");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[0].type, Token::kw_while);
+    EXPECT_EQ (tokens[1].type, Token::kw_do);
+    EXPECT_EQ (tokens[2].type, Token::identifier);   // only the whole word is the keyword
+}

@@ -861,3 +861,85 @@ TEST (Interpreter, ReturningAFunctionFromTheProgram) {
     Value v = interpreter.run (program);
     EXPECT_TRUE (v.is_script_function());
 }
+
+// ---------------------------------------------------------------------------
+// while loops
+
+TEST (Interpreter, While) {
+    EXPECT_EQ (run ("var i = 0 while i < 3 do print (i) i = i + 1 end"), "0\n1\n2\n");
+}
+
+TEST (Interpreter, WhileFalseNeverRunsItsBody) {
+    EXPECT_EQ (run ("while false do print (1) end"), "");
+    EXPECT_EQ (run ("var i = 5 while i < 3 do print (i) end print (\"done\")"), "done\n");
+}
+
+TEST (Interpreter, WhileConditionIsCheckedBeforeEachPass) {
+    EXPECT_EQ (run ("var i = 0 while i < 2 do i = i + 1 print (i) end print (i)"), "1\n2\n2\n");
+}
+
+TEST (Interpreter, WhileConditionUsesTruthiness) {
+    EXPECT_EQ (run ("var x = 3 while x do print (x) if x == 1 then x = nil else x = x - 1 end end"), "3\n2\n1\n");
+    EXPECT_EQ (run ("var s = \"\" var n = 0 while s and n < 2 do n = n + 1 end print (n)"), "2\n");   // strings are truthy
+    EXPECT_EQ (run ("while nil do print (1) end while 0 and false do print (2) end"), "");
+}
+
+TEST (Interpreter, WhileConditionErrorStopsTheProgram) {
+    EXPECT_EQ (run_error ("while nil < 1 do end"), "attempt to compare nil with int");
+}
+
+TEST (Interpreter, WhileBodyHasItsOwnScope) {
+    EXPECT_EQ (run_error ("var i = 0 while i < 1 do var inner = 1 i = i + 1 end print (inner)"),
+               "undefined variable 'inner'");
+}
+
+TEST (Interpreter, WhileBodyScopeIsNewEachPass) {
+    // `var` in the body starts fresh on every pass: it doesn't see last pass's value
+    EXPECT_EQ (run ("var i = 0 while i < 3 do var seen = i * 10 print (seen) i = i + 1 end"), "0\n10\n20\n");
+}
+
+TEST (Interpreter, WhileBodyCanShadowAndUpdateOuterVariables) {
+    EXPECT_EQ (run ("var i = 0 var total = 0 while i < 4 do var i2 = i * i total = total + i2 i = i + 1 end print (total)"),
+               "14\n");
+    EXPECT_EQ (run ("var x = 1 var n = 0 while n < 1 do var x = 5 n = n + 1 end print (x)"), "1\n");
+}
+
+TEST (Interpreter, NestedWhile) {
+    const char* code = "var i = 0 "
+                       "while i < 2 do "
+                       "    var j = 0 "
+                       "    while j < 2 do print (i .. \",\" .. j) j = j + 1 end "
+                       "    i = i + 1 "
+                       "end";
+    EXPECT_EQ (run (code), "0,0\n0,1\n1,0\n1,1\n");
+}
+
+TEST (Interpreter, ReturnFromWhileInAFunction) {
+    EXPECT_EQ (run ("function f () var i = 0 while true do if i == 2 then return i end i = i + 1 end end print (f ())"),
+               "2\n");
+}
+
+TEST (Interpreter, ReturnFromNestedWhileStopsBothLoops) {
+    EXPECT_EQ (run ("function f () while true do while true do return 7 end print (1) end end print (f ())"), "7\n");
+}
+
+TEST (Interpreter, ReturnFromWhileStopsTheProgram) {
+    EXPECT_EQ (result ("var i = 0 while true do i = i + 1 if i == 3 then return i end end return 0").as_int(), 3);
+}
+
+TEST (Interpreter, WhileCallingFunctions) {
+    EXPECT_EQ (run ("function sum (n) var total = 0 var i = 0 while i < n do i = i + 1 total = total + i end return total end "
+                    "print (sum (10))"),
+               "55\n");
+}
+
+TEST (Interpreter, WhileInRecursion) {
+    // Each call has its own loop counter
+    EXPECT_EQ (run ("function f (depth) var i = 0 while i < 2 do i = i + 1 if depth > 0 then f (depth - 1) end end print (depth) end "
+                    "f (1)"),
+               "0\n0\n1\n");
+}
+
+TEST (Interpreter, ReturnAFunctionExpression) {
+    EXPECT_EQ (run ("function make () return function (x) return x * 2 end end print (make () (4))"), "8\n");
+}

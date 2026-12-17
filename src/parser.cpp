@@ -3,7 +3,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <variant>
 
 #include "parser.hpp"
 #include "source.hpp"
@@ -27,6 +26,26 @@ std::optional<Value> to_number (std::string_view lexeme) {
     if (std::from_chars (first, last, i).ec == std::errc::result_out_of_range)
         return std::nullopt;
     return Value (i);
+}
+
+// True if a token of this type can begin an expression: the tokens unary()
+// and primary() accept first. Add to it when a new kind of expression is added.
+bool starts_expression (Token::Type type) {
+    switch (type) {
+        case Token::number:
+        case Token::string:
+        case Token::identifier:
+        case Token::kw_true:
+        case Token::kw_false:
+        case Token::kw_nil:
+        case Token::kw_function:
+        case Token::lparen:
+        case Token::subtract:
+        case Token::kw_not:
+            return true;
+        default:
+            return false;
+    }
 }
 } // namespace
 Parser::Parser (std::string_view code, StringTable& strings)
@@ -147,6 +166,9 @@ StmtPtr Parser::statement() {
     if (_current.type == Token::kw_if)
         return if_statement();
 
+    if (_current.type == Token::kw_while)
+        return while_statement();
+
     if (_current.type == Token::kw_var) {
         advance();
         std::string name { expect (Token::identifier, "a variable name").lexeme };
@@ -220,23 +242,28 @@ StmtPtr Parser::if_statement() {
 StmtPtr Parser::return_statement() {
     advance();
 
-    const auto is_statement_start = [this] {
-        return _current.type == Token::kw_var || _current.type == Token::kw_return;
-    };
-    if (is_statement_start())
-        fail ("'return' must be the last statement in its block");
-
+    // A value follows only if the next token can begin an expression, so
+    // `return` followed by a statement, `end` or `;` has no value
     ExprPtr value;
-    if (! at_block_end() && _current.type != Token::semicolon)
+    if (starts_expression (_current.type))
         value = expression();
 
+    // Anything left before the end of the block comes after the return
     skip_semicolons();
-    if (! at_block_end()) {
-        if (is_statement_start() || _current.type == Token::identifier)
-            fail ("'return' must be the last statement in its block");
-        error ("end of input after 'return'");
-    }
+    if (! at_block_end())
+        fail ("'return' must be the last statement in its block");
+
     return make_stmt<Return> (std::move (value));
+}
+
+StmtPtr Parser::while_statement() {
+    const auto line = line_col (_code, _current.position).line;
+    advance();
+    auto condition = expression();
+    expect (Token::kw_do, "'do' after while condition");
+    auto body = block();
+    expect (Token::kw_end, "'end' to close the 'while' on line " + std::to_string (line));
+    return make_stmt<While> (std::move(condition), std::move(body));
 }
 
 ExprPtr Parser::function() {

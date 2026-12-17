@@ -83,6 +83,14 @@ public:
         return execute_block (node.otherwise);
     }
 
+    Outcome operator() (const While& node) {
+        while (static_cast<bool> (evaluate(*node.condition))) {
+            if (auto ret = execute_block (node.body))
+                return ret;
+        }
+        return std::nullopt;
+    }
+
     Outcome operator() (const For&) { throw std::runtime_error ("for: not implemented"); }
 
     Outcome operator() (const Return& r) {

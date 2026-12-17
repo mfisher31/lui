@@ -101,7 +101,12 @@ struct Assign {
     ExprPtr expr;
 };
 
-using StmtNode = std::variant<If, For, Return, VarAssign, Assign, ExprStmt>;
+struct While {
+    ExprPtr condition;
+    Block body;
+};
+
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, While, ExprStmt>;
 
 struct Stmt {
     StmtNode node;

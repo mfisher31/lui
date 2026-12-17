@@ -306,7 +306,33 @@ TEST (Parser, StatementAfterReturnIsAnError) {
 }
 
 TEST (Parser, TrailingInputAfterReturnIsAnError) {
-    EXPECT_EQ (program_error ("return 1 2"), "error:1:10 expected end of input after 'return', found '2'");
+    EXPECT_EQ (program_error ("return 1 2"), "error:1:10 'return' must be the last statement in its block");
+}
+
+TEST (Parser, AnyStatementAfterReturnIsAnError) {
+    EXPECT_EQ (program_error ("return 1 while true do end"), "error:1:10 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return 1 if x then end"), "error:1:10 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return 1 function f () end"), "error:1:10 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return while true do end"), "error:1:8 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return if x then end"), "error:1:8 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("while x do return 1 x = 2 end"), "error:1:21 'return' must be the last statement in its block");
+}
+
+TEST (Parser, ReturnAFunction) {
+    auto program = Parser::parse ("return function (x) return x end", strings);
+    ASSERT_EQ (program.size(), 1u);
+    const auto& r = std::get<Return> (program[0]->node);
+    ASSERT_NE (r.value, nullptr);
+    EXPECT_TRUE (std::holds_alternative<Function> (r.value->node));
+}
+
+TEST (Parser, ReturnValueCanStartWithAnyExpressionToken) {
+    for (const char* code : { "return 1", "return \"s\"", "return x", "return true", "return false", "return nil",
+                              "return (1)", "return -1", "return not x", "return f (1)" }) {
+        auto program = Parser::parse (code, strings);
+        ASSERT_EQ (program.size(), 1u) << code;
+        EXPECT_NE (std::get<Return> (program[0]->node).value, nullptr) << code;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -543,4 +569,56 @@ TEST (Parser, FunctionStatementNeedsAName) {
 
 TEST (Parser, ReturnMustBeLastInFunctionBody) {
     EXPECT_NE (program_error ("function f () return 1 print (2) end"), "");
+}
+
+// ---------------------------------------------------------------------------
+// while loops
+
+TEST (Parser, While) {
+    auto program = Parser::parse ("while x < 3 do x = x + 1 print (x) end", strings);
+    ASSERT_EQ (program.size(), 1u);
+    const auto& loop = std::get<While> (program[0]->node);
+    EXPECT_EQ (std::get<Binary> (loop.condition->node).op, Token::less);
+    ASSERT_EQ (loop.body.size(), 2u);
+    EXPECT_TRUE (std::holds_alternative<Assign> (loop.body[0]->node));
+    EXPECT_TRUE (std::holds_alternative<ExprStmt> (loop.body[1]->node));
+}
+
+TEST (Parser, WhileWithEmptyBody) {
+    auto program = Parser::parse ("while false do end", strings);
+    EXPECT_TRUE (std::get<While> (program[0]->node).body.empty());
+}
+
+TEST (Parser, WhileAcrossLines) {
+    auto program = Parser::parse ("while x do\n  print (x);\n  x = false\nend\nprint (1)", strings);
+    ASSERT_EQ (program.size(), 2u);
+    EXPECT_EQ (std::get<While> (program[0]->node).body.size(), 2u);
+}
+
+TEST (Parser, NestedWhile) {
+    auto program = Parser::parse ("while a do while b do end if c then end end", strings);
+    const auto& outer = std::get<While> (program[0]->node);
+    ASSERT_EQ (outer.body.size(), 2u);
+    EXPECT_TRUE (std::holds_alternative<While> (outer.body[0]->node));
+    EXPECT_TRUE (std::holds_alternative<If> (outer.body[1]->node));
+}
+
+TEST (Parser, ReturnAsLastStatementInWhile) {
+    auto program = Parser::parse ("function f () while true do return 1 end end", strings);
+    const auto& f = std::get<Function> (std::get<VarAssign> (program[0]->node).init->node);
+    const auto& loop = std::get<While> (f.body[0]->node);
+    EXPECT_TRUE (std::holds_alternative<Return> (loop.body[0]->node));
+}
+
+TEST (Parser, WhileMissingDoIsAnError) {
+    EXPECT_EQ (program_error ("while x print (1) end"), "error:1:9 expected 'do' after while condition, found 'print'");
+}
+
+TEST (Parser, WhileMissingEndIsAnError) {
+    EXPECT_EQ (program_error ("print (0)\nwhile x do\n  print (1)"),
+               "error:3:12 expected 'end' to close the 'while' on line 2, found end of input");
+}
+
+TEST (Parser, WhileMissingConditionIsAnError) {
+    EXPECT_EQ (program_error ("while do end"), "error:1:7 expected an expression, found 'do'");
 }
