@@ -14,7 +14,7 @@ namespace {
 int run_file (const fs::path& path) {
     std::ifstream input { path };
     if (! fs::is_regular_file (path) || ! input) {
-        std::cerr << "lang: cannot open " << path.string() << std::endl;
+        std::cerr << "lui: cannot open " << path.string() << std::endl;
         return 1;
     }
     std::ostringstream code;
@@ -75,7 +75,7 @@ int repl() {
 
 int main (int argc, char* argv[]) {
     if (argc > 2) {
-        std::cerr << "usage: lang [script]" << std::endl;
+        std::cerr << "usage: lui [script]" << std::endl;
         return 1;
     }
     return argc == 2 ? run_file (argv[1]) : repl();

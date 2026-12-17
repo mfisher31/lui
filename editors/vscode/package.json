@@ -1,7 +1,7 @@
 {
-    "name": "lang",
-    "displayName": "lang",
-    "description": "Syntax highlighting for lang",
+    "name": "lui",
+    "displayName": "lui",
+    "description": "Syntax highlighting for lui",
     "version": "0.0.1",
     "publisher": "local",
     "engines": { "vscode": "^1.60.0" },
@@ -9,17 +9,17 @@
     "contributes": {
         "languages": [
             {
-                "id": "lang",
-                "aliases": ["lang"],
-                "extensions": [".lang"],
+                "id": "lui",
+                "aliases": ["lui"],
+                "extensions": [".lui"],
                 "configuration": "./language-configuration.json"
             }
         ],
         "grammars": [
             {
-                "language": "lang",
-                "scopeName": "source.lang",
-                "path": "./syntaxes/lang.tmLanguage.json"
+                "language": "lui",
+                "scopeName": "source.lui",
+                "path": "./syntaxes/lui.tmLanguage.json"
             }
         ]
     }

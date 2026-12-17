@@ -6,7 +6,7 @@ set(BUILD_GMOCK OFF)
 set(INSTALL_GTEST OFF)
 FetchContent_MakeAvailable(googletest)
 
-add_executable(lang_tests
+add_executable(lui_tests
     interpreter_test.cpp
     parser_test.cpp
     scanner_test.cpp
@@ -14,7 +14,7 @@ add_executable(lang_tests
     stringtable_test.cpp
     value_test.cpp
 )
-target_link_libraries(lang_tests PRIVATE langcore lang_warnings GTest::gtest_main)
+target_link_libraries(lui_tests PRIVATE luicore lui_warnings GTest::gtest_main)
 
 include(GoogleTest)
-gtest_discover_tests(lang_tests)
+gtest_discover_tests(lui_tests)

@@ -1,4 +1,6 @@
-This is the language spec. It describes the language as designed, and parts of it aren't implemented yet.
+# lui
+
+This is the lui language spec. It describes the language as designed, and parts of it aren't implemented yet.
 
 ## Grammar
 
@@ -305,7 +307,7 @@ var sequence = <coroutine> (
 
 ### Threads
 
-Script code runs in parallel by giving each thread its own `lang::State`.
+Script code runs in parallel by giving each thread its own `lui::State`.
 
 - States share nothing: each has its own globals, heap, garbage collector and string table. A value from one state can't be used directly in another.
 - States communicate by sending messages. Sending a value copies it into the receiving state. Tables are copied deeply, and values that can't be copied, such as functions and coroutines, can't be sent.
@@ -324,17 +326,17 @@ The same C++ API is used to embed the language in a host program and to write mo
 
 ### No global state
 
-The interpreter and the C++ API use no global or static mutable data. All state, including registered modules, bound types and interned strings, belongs to a `lang::State`. Any number of states can exist in one process, each used by one thread at a time, and they share nothing. This allows the language to be embedded in audio plugins, where a host loads several instances of the same plugin into one process.
+The interpreter and the C++ API use no global or static mutable data. All state, including registered modules, bound types and interned strings, belongs to a `lui::State`. Any number of states can exist in one process, each used by one thread at a time, and they share nothing. This allows the language to be embedded in audio plugins, where a host loads several instances of the same plugin into one process.
 
-Module code follows the same rule: a module stores its state in the `lang::State` it is registered with, never in global or static variables.
+Module code follows the same rule: a module stores its state in the `lui::State` it is registered with, never in global or static variables.
 
 ### Embedding
 
 The host creates an interpreter, runs code, and reads and writes the script's variables and functions directly:
 
 ```cpp
-lang::State state;
-lang::Value result = state.run_file ("patch.lang");   // the script's returned value
+lui::State state;
+lui::Value result = state.run_file ("patch.lui");   // the script's returned value
 
 state["gain"] = 0.5;
 double gain = state["gain"];
@@ -354,7 +356,7 @@ public:
     double freq;
 };
 
-void register_synth (lang::Module& m) {
+void register_synth (lui::Module& m) {
     m.function ("midi_to_hz", &midi_to_hz);
 
     m.type<Oscillator> ("Oscillator")
@@ -367,7 +369,7 @@ void register_synth (lang::Module& m) {
 The host registers modules with each state, usually before running any script:
 
 ```cpp
-lang::State state;
+lui::State state;
 state.add_module ("synth", &register_synth);
 ```
 
