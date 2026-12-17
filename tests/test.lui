@@ -1,8 +1,102 @@
-print (1 + 2 + 3.2 )
+print ("== values ==")
+print (42, 3.5, "text", true, false, nil)
+print (7 / 2, 6 / 2, 7 % 3, -7 % 3, 7.5 % 2)
+print (2 + 3 * 4, (2 + 3) * 4, -(1 + 1))
+
+print ("== strings ==")
+var name = "osc"
+print (name .. " " .. 2 .. " " .. 0.5)
+print ("tab:\tquote:\"\"")
+
+print ("== comparison and logic ==")
+print (1 < 2, 2 <= 1, 1 == 1.0, "a" < "b", 1 != nil)
+print (true and false, true or false, not nil, not 0)
+print (5 or 0, nil and undefined_name)
+
+print ("== variables ==")
 var x = 100
-print (x)
 x = x * 2
 print (x)
+x = "now a string"
+print (x)
 
-var y = 1.3433
-print ("hi")
+print ("== if ==")
+var level = 0.25
+if level > 0.5 then
+    print ("loud")
+elseif level > 0.1 then
+    print ("medium")
+else
+    print ("quiet")
+end
+
+print ("== scope ==")
+var shadowed = "outer"
+if true then
+    var shadowed = "inner"
+    print (shadowed)
+end
+print (shadowed)
+
+print ("== while ==")
+var i = 0
+while i < 3 do
+    print ("step", i)
+    i = i + 1
+end
+
+print ("== functions ==")
+function add (a, b)
+    return a + b
+end
+print (add (2, 3))
+
+var square = function (n) return n * n end
+print (square (add (1, 2)))
+
+function factorial (n)
+    if n <= 1 then
+        return 1
+    end
+    return n * factorial (n - 1)
+end
+print (factorial (10))
+
+function twice (f, value)
+    return f (f (value))
+end
+print (twice (square, 3))
+
+function make_scaler ()
+    return function (n) return n * 10 end
+end
+print (make_scaler () (4))
+
+function show (a, b)
+    print (a, b)
+end
+show (1)
+show (1, 2, 3)
+
+var count = 0
+function bump ()
+    count = count + 1
+end
+bump ()
+bump ()
+print (count)
+
+function sum_to (n)
+    var total = 0
+    var k = 1
+    while k <= n do
+        total = total + k
+        k = k + 1
+    end
+    return total
+end
+print (sum_to (100))
+
+print (print)
+
+return "done"
