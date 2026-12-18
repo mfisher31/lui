@@ -21,6 +21,7 @@ add_library(luicore STATIC
     src/scanner.cpp
     src/parser.cpp
     src/resolver.cpp
+    src/threadstack.cpp
 )
 target_include_directories(luicore PUBLIC src)
 target_link_libraries(luicore PRIVATE lui_warnings)

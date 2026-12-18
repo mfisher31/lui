@@ -5,6 +5,10 @@
 
 #include <gtest/gtest.h>
 
+#if defined(__APPLE__) || defined(__linux__)
+    #include <pthread.h>
+#endif
+
 #include "interpreter.hpp"
 #include "parser.hpp"
 
@@ -1193,8 +1197,8 @@ TEST (Interpreter, SiblingBlocksReusingASlotDontShareValues) {
 
 TEST (Interpreter, DeepRecursionGetsAFrameEachCall) {
     EXPECT_EQ (run ("function depth (n) var here = n if n == 0 then return 0 end return depth (n - 1) + here - n + 1 end "
-                    "print (depth (2000))"),
-               "2000\n");
+                    "print (depth (1000))"),
+               "1000\n");
 }
 
 TEST (Interpreter, FramesArePoppedAfterAnError) {
@@ -1503,6 +1507,62 @@ TEST (Interpreter, CallerIsRestoredAfterAnErrorInAClosure) {
     interpreter.run (Parser::parse ("print (f (false))", interpreter.strings()));
     EXPECT_EQ (out.str(), "5\n");
 }
+
+TEST (Interpreter, RunawayRecursionIsAnError) {
+    EXPECT_EQ (run_error ("function f () f () end f ()"), "stack overflow");
+    EXPECT_EQ (run_error ("function f (n) return f (n + 1) + 1 end f (0)"), "stack overflow");
+    // Each call goes through more C++ frames
+    EXPECT_EQ (run_error ("function f (n) while true do if n >= 0 then return 1 + f (n + 1) end end end f (0)"),
+               "stack overflow");
+    EXPECT_EQ (run_error ("var g = function (n) return g (n) end g (1)"), "stack overflow");
+}
+
+// Debug builds use about 5 KB of C++ stack for each script call, so the depths
+// in these tests stay well under what an 8 MB stack holds there
+TEST (Interpreter, RecursionWorksAfterAStackOverflow) {
+    std::ostringstream out;
+    Interpreter interpreter { out };
+    const auto defs = Parser::parse ("function forever (n) return forever (n + 1) end "
+                                     "function depth (n) if n == 0 then return 0 end return depth (n - 1) + 1 end",
+                                     interpreter.strings());
+    interpreter.run (defs);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_THROW (interpreter.run (Parser::parse ("forever (0)", interpreter.strings())), std::runtime_error);
+        interpreter.run (Parser::parse ("print (depth (500))", interpreter.strings()));
+    }
+    EXPECT_EQ (out.str(), "500\n500\n500\n");
+}
+
+#if defined(__APPLE__) || defined(__linux__)
+TEST (Interpreter, RunawayRecursionOnASmallThreadStackIsAnError) {
+    // Audio threads often have small stacks
+    struct Result {
+        std::string error;
+        std::string printed;
+    } result;
+
+    pthread_attr_t attr;
+    pthread_attr_init (&attr);
+    pthread_attr_setstacksize (&attr, 512 * 1024);
+    pthread_t thread;
+    const auto body = [] (void* r) -> void* {
+        auto& result = *static_cast<Result*> (r);
+        result.error = run_error ("function f (n) return f (n + 1) end f (0)");
+        try {
+            result.printed = run ("function d (n) if n == 0 then return 0 end return d (n - 1) + 1 end print (d (20))");
+        } catch (const std::runtime_error& e) {
+            result.printed = e.what();
+        }
+        return nullptr;
+    };
+    ASSERT_EQ (pthread_create (&thread, &attr, body, &result), 0);
+    pthread_join (thread, nullptr);
+    pthread_attr_destroy (&attr);
+
+    EXPECT_EQ (result.error, "stack overflow");
+    EXPECT_EQ (result.printed, "20\n");
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Arguments on the stack

@@ -82,6 +82,10 @@ end
 - `break` and `continue` outside a loop are errors when the script is parsed. So are they in a function inside a loop: a function can't leave a loop around it.
 - A `return` inside a loop leaves the loop and the function together.
 
+## Recursion
+
+A function can call itself, directly or through other functions. Calls nested too deeply are a runtime error, `stack overflow`, and the script stops instead of crashing the program running it. How deep calls can go depends on the stack of the thread running the script. A thread with a smaller stack allows fewer nested calls.
+
 ## Scope
 
 Each block has its own scope: the body of each `if`, `elseif` and `else` branch, the body of a loop, and the whole script. Each pass of a loop runs its body as a new block, so its variables are new each time.
