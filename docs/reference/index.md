@@ -1,4 +1,4 @@
-# Language reference
+# Language Reference
 
 The language as designed. Parts of it aren't implemented yet.
 

@@ -1,8 +1,8 @@
-# lui
+# Lui
 
-lui is a small, dynamically typed scripting language for realtime audio and user interfaces. Its syntax is close to Lua's, with C's operators, and it embeds in C++ programs.
+Lui is a small, dynamically typed scripting language for realtime audio and user interfaces. Its syntax is close to Lua's, with C's operators, and it embeds in C++ programs.
 
-lui is in early development: parts of the language aren't implemented yet.
+Lui is in early development: parts of the language aren't implemented yet.
 
 ## Building
 
@@ -31,6 +31,6 @@ docs/.venv/bin/sphinx-build -b html docs docs/_build/html
 
 Then open `docs/_build/html/index.html`.
 
-## Editor support
+## Editor Support
 
 [editors/vscode/](editors/vscode/) has syntax highlighting for VSCode.

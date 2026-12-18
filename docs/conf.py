@@ -1,10 +1,10 @@
-# Sphinx configuration for the lui documentation.
+# Sphinx configuration for the Lui documentation.
 # Build: pip install -r docs/requirements.txt && sphinx-build -b html docs docs/_build/html
 
 from pygments import token
 from pygments.lexer import RegexLexer
 
-project = "lui"
+project = "Lui"
 author = "Michael Fisher"
 copyright = "2026, Michael Fisher"
 
@@ -21,7 +21,7 @@ myst_enable_extensions = ["colon_fence"]
 myst_fence_as_directive = ["mermaid"]
 mermaid_version = "12.4.1"
 
-# Highlights unlabeled code blocks, which are lui code. Unknown characters in
+# Highlights unlabeled code blocks, which are Lui code. Unknown characters in
 # the illustrative snippets come out as plain text.
 class LuiLexer(RegexLexer):
     name = "lui"
@@ -54,4 +54,4 @@ def setup(app):
 highlight_language = "lui"
 
 html_theme = "furo"
-html_title = "lui"
+html_title = "Lui"

@@ -1,4 +1,4 @@
-# Statements and scripts
+# Statements and Scripts
 
 ## Statements
 
@@ -48,7 +48,7 @@ var gain = 0.5 # a comment after a statement
 - An assignment is a statement and has no value, so `x = i++` is an error. `++` and `--` are written after the variable only.
 - `--` is always this operator. To subtract a negative, put a space between: `a - -b`.
 
-## If statements
+## If Statements
 
 ```
 if x < 0 then
@@ -65,7 +65,7 @@ end
 - `elseif` and `else` are optional. Any block may be empty.
 - At the start of a statement, `if` begins an `if` statement. Anywhere an expression is expected, it begins a [conditional expression](types.md#conditional-expressions).
 
-## While loops
+## While Loops
 
 ```
 var i = 0
@@ -100,7 +100,7 @@ Each block has its own scope: the body of each `if`, `elseif` and `else` branch,
 - A declaration's initializer is evaluated before the new variable exists, so `var x = x + 1` in an inner block reads the outer `x`.
 - Declaring a name that's already declared in the same block replaces it.
 
-## Script results
+## Script Results
 
 A script can end with `return`, giving a value back to whatever ran it, such as the host program:
 

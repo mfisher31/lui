@@ -31,7 +31,7 @@ All three engines run every program with the same results. Each later engine is 
 
 Coroutines are implemented with the bytecode virtual machine. Its call frames are stored on the heap, so suspending a coroutine only means saving its frames. The tree-walking interpreter runs on the C++ call stack, which can't be suspended in the middle of a script call.
 
-## Implementation notes
+## Implementation Notes
 
 These aren't part of the language.
 

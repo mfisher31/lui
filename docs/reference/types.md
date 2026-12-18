@@ -1,4 +1,4 @@
-# Types and operators
+# Types and Operators
 
 ## Typing
 
@@ -11,7 +11,7 @@ x = 0.5         # now x holds a double
 
 Type errors, such as applying an operator to a type it doesn't support, are reported when the program runs.
 
-## Built-in types
+## Built-In Types
 
 | Type | Description |
 | --- | --- |
@@ -25,7 +25,7 @@ Type errors, such as applying an operator to a type it doesn't support, are repo
 
 There is no separate unsigned integer or byte type. An `int` holds any 64-bit pattern, and a byte is an `int` from 0 to 255 (see [Bitwise operations](#bitwise-operations)).
 
-## Number literals
+## Number Literals
 
 A number literal's type is decided by its form:
 
@@ -57,11 +57,11 @@ Division by zero follows IEEE 754 and is never an error: `1 / 0` is infinity, an
 
 There is no power operator. Exponentiation is the built-in function `pow (x, y)`.
 
-## Integer overflow
+## Integer Overflow
 
 Integer arithmetic wraps around on overflow (two's complement). For example, adding 1 to the largest `int` gives the smallest `int`. The smallest `int` `% -1` gives `0`.
 
-## Bitwise operations
+## Bitwise Operations
 
 The bitwise operators are:
 
@@ -88,7 +88,7 @@ Shifting by 64 or more moves every bit out: `<<` gives `0`, and `>>` gives `0`, 
 
 Integer literals can be written in hex, with digits in either case: `0xFF`. A hex literal gives an `int`'s 64 bits, so `0xFFFFFFFFFFFFFFFF` is `-1`. More than 64 bits is an error.
 
-## Operator precedence
+## Operator Precedence
 
 From highest to lowest:
 
@@ -114,7 +114,7 @@ From highest to lowest:
 
 `and` and `or` short-circuit: `a and b` doesn't evaluate `b` if `a` is falsy, and `a or b` doesn't evaluate `b` if `a` is truthy.
 
-## Conditional expressions
+## Conditional Expressions
 
 A conditional expression uses `if`, `then` and `else`:
 
@@ -157,7 +157,7 @@ A string is a sequence of bytes. It can contain any byte, including `0`.
 
 Strings are **immutable**: once created, a string never changes. Operations such as concatenation create a new string.
 
-### String literals
+### String Literals
 
 A string literal is written in double quotes: `"hi"`. It can't contain a newline; use `\n` instead.
 

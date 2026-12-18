@@ -1,8 +1,8 @@
-# Getting started
+# Getting Started
 
 ## Building
 
-lui builds with CMake and a C++20 compiler:
+Lui builds with CMake and a C++20 compiler:
 
 ```sh
 cmake -S . -B build
@@ -11,7 +11,7 @@ cmake --build build
 
 This builds the interpreter, `build/lui`, and the unit tests, which run with `ctest --test-dir build`.
 
-## Running scripts
+## Running Scripts
 
 Run a script by passing its file to the interpreter. Scripts use the `.lui` extension:
 
@@ -32,7 +32,7 @@ nil
 
 Variables stay defined from one line to the next. Type `quit()` or press Ctrl-D to leave.
 
-## A first script
+## A First Script
 
 ```
 # describe an oscillator

@@ -1,11 +1,22 @@
-# Stack safety
+# Stack Safety
 
-The parser, the resolver, the tree-walking interpreter and the syntax tree's destructor are all recursive: each level of nested code is another C++ function call. A thread that runs out of stack crashes the whole program, not just the script, so two guards turn deep code into an error first:
+Each C++ function call takes a piece of the thread's stack, and gives it back when it returns. A function that calls itself, directly or through other functions, is **recursive**, and it takes one more piece for each level it goes down.
 
-- **The nesting limit** keeps every syntax tree at most 200 levels tall. Deeper code is the parse error `nesting too deep`.
-- **`StackLimit`** watches the real stack of the running thread. Recursion that would use it up is an error instead: `nesting too deep` while parsing, and `stack overflow` for script calls.
+Lui recurses in four places: the parser, the resolver, the tree-walking interpreter and the syntax tree's destructor. Each of them handles nested code by calling itself for the inner part, so each level of nesting in a script is another level of recursion in C++.
 
-## Height and depth
+A thread's stack has a fixed size. A thread that goes past the end of it crashes, and takes the whole program with it, not just the script. So Lui stops deep code with an error before that can happen. Three different things recurse, and each one has its own guard:
+
+| What recurses | When | Guard | Error |
+| --- | --- | --- | --- |
+| The parser, on its way down into nested code | while parsing | a level counter, plus `StackLimit` | `nesting too deep` |
+| The resolver, the interpreter and the destructor, walking the finished tree | after parsing, including while the script runs | the tree's height, checked once while parsing | `nesting too deep` |
+| Script functions calling each other | while the script runs | `StackLimit`, at each script call | `stack overflow` |
+
+The second row is the least obvious: a check made while parsing is what keeps a running script safe. Evaluating any one expression or statement walks down its part of the tree, and the parser has already made sure no tree is more than 200 levels tall.
+
+The sections below explain each guard. Height comes first, because two of them depend on it.
+
+## Height and Depth
 
 Both measure distance in the tree, from opposite ends:
 
@@ -62,11 +73,11 @@ flowchart TD
 - **Height and depth are independent.** `print`, `a` and `b` all have height 1, at depths 4, 5 and 6.
 - **A block isn't a node.** The `then` body and the `else` part are lists of statements. A list's height is the height of its tallest statement, with no level for the list itself.
 
-## The nesting limit
+## The Nesting Limit
 
 `Parser::max_nesting` is 200. It limits two things: the height of the tree, and the depth of the parser's own recursion.
 
-### Tree height
+### Tree Height
 
 `Expr` and `Stmt` each have a `height` field. The parser makes every node through its `make_expr` and `make_stmt` members, which set the height and check it:
 
@@ -104,9 +115,18 @@ The height limit keeps all of them within a known amount of stack.
 
 A long chain of one operator, such as `a + a + ... + a`, is parsed in a loop without recursion, but it builds a tree as tall as the chain is long. The height check limits it like any other nesting.
 
-### Parser recursion
+### Parser Recursion
 
-Parentheses make no nodes: `((1))` is just the literal `1`, with height 1. The parser still recurses once for each `(`, so the height can't limit it.
+The height check can't protect the parser itself, because of when it runs. Take `- - - 1`:
+
+1. The parser calls `unary` for the first `-`.
+2. That calls `unary` for the second `-`, which calls `unary` for the third.
+3. The third reaches `1` and makes the `Literal` node.
+4. Only now does the recursion start to return. Each `unary` makes its `Unary` node on the way back up, and each node's height is checked as it's made.
+
+So the heights are checked on the way **up**, after the parser has already gone all the way **down**. With 100,000 `-` signs, the parser would run out of stack in step 2, before a single height was checked. Parentheses are worse: `((1))` makes no nodes at all, just the literal `1` with height 1, but the parser still goes one level down for each `(`.
+
+The parser's way down needs a guard of its own, one that counts levels as it goes.
 
 `_nesting` counts the levels of the parser's own recursion. It's a depth: the parser enters nested code from the outside in. A `Nesting` guard adds one level for as long as it's in scope, and fails with `nesting too deep` when the count would pass `max_nesting`. There's a guard in each place the parser can recurse without limit:
 
@@ -145,14 +165,25 @@ The reserve is room for everything that runs between two checks:
 - native functions
 - throwing the error and unwinding
 
-### Where it's checked
+### Where It's Checked
 
 - **The parser** makes a `StackLimit` when it starts, on the thread that's parsing. Each `Nesting` guard checks it, as well as the level count.
 - **The interpreter** makes one when it's created, and again at the start of each `run`, since that may be on a different thread. Each script call checks it before entering the function, and throws `stack overflow` when it's reached.
 
-The interpreter's stack is checked only at script calls. Between two calls, the code is one function body, whose tree is at most 200 levels tall.
+Script calls need this check because the tree can't limit them. This script is a tree only a few levels tall:
 
-### Stack use
+```
+function f ()
+    f ()
+end
+f ()
+```
+
+But running it calls `f` forever, and each call goes one more level down the C++ stack. How deep calls go depends on what the script does as it runs, not on the shape of its code, so only a check made while it runs can catch it.
+
+That's the only check the interpreter needs. Between two script calls, it's running one function body, and that body's tree is at most 200 levels tall.
+
+### Stack Use
 
 | | Release build | Debug build |
 | --- | --- | --- |

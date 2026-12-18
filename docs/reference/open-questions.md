@@ -1,4 +1,4 @@
-# Open questions
+# Open Questions
 
 - **Integer division:** an operator, `//`, rounding down (`-7 // 2` is `-4`); or a function, `div (a, b)`, truncating toward zero to match `%`
 - **String literals:** more escape sequences, such as `\0`, `\r` and `\x41`; and whether single quotes are also allowed

@@ -1,7 +1,7 @@
 {
     "name": "lui",
-    "displayName": "lui",
-    "description": "Syntax highlighting for lui",
+    "displayName": "Lui",
+    "description": "Syntax highlighting for Lui",
     "version": "0.0.1",
     "publisher": "local",
     "engines": { "vscode": "^1.60.0" },
@@ -10,7 +10,7 @@
         "languages": [
             {
                 "id": "lui",
-                "aliases": ["lui"],
+                "aliases": ["Lui", "lui"],
                 "extensions": [".lui"],
                 "configuration": "./language-configuration.json"
             }

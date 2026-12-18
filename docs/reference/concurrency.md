@@ -28,7 +28,7 @@ Script code runs in parallel by giving each thread its own `lui::State`.
 - States communicate by sending messages. Sending a value copies it into the receiving state. Tables are copied deeply, and values that can't be copied, such as functions and coroutines, can't be sent.
 - Message queues are lock-free, so sending and receiving don't block. A state on a realtime audio thread can exchange messages with a state on another thread.
 
-## Promises and futures
+## Promises and Futures
 
 A promise holds a value that arrives later.
 

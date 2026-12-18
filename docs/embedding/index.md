@@ -1,8 +1,8 @@
-# Embedding and modules
+# Embedding and Modules
 
 The same C++ API is used to embed the language in a host program and to write modules. It is a header-based C++ API: templates work out argument and return types, so C++ functions and classes are bound without writing conversion code.
 
-## No global state
+## No Global State
 
 The interpreter and the C++ API use no global or static mutable data. All state, including registered modules, bound types and interned strings, belongs to a `lui::State`. Any number of states can exist in one process, each used by one thread at a time, and they share nothing. This allows the language to be embedded in audio plugins, where a host loads several instances of the same plugin into one process.
 
@@ -22,7 +22,7 @@ double gain = state["gain"];
 double hz = state["midi_to_hz"] (69);   // calls a script function
 ```
 
-## Modules and user types
+## Modules and User Types
 
 A module binds C++ functions and classes as script functions and types:
 
@@ -63,7 +63,7 @@ print osc.process()
 
 Calling a bound function with the wrong number or types of arguments is a runtime error, reported with the function's name.
 
-## Ownership of user-type objects
+## Ownership of User-Type Objects
 
 A user-type object is owned either by the script or by the host:
 
@@ -74,7 +74,7 @@ A user-type object is owned either by the script or by the host:
 
 Both kinds are used the same way in scripts. Because a script-owned object's destructor runs during garbage collection, the host controls when destructors run by controlling when collection runs.
 
-## Call performance
+## Call Performance
 
 - Each bound function compiles to one wrapper with a fixed signature, called through a single function pointer.
 - Arguments are read in place from the interpreter's storage. A call never allocates unless the function itself does, or returns a new object.

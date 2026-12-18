@@ -1,6 +1,6 @@
-# lui
+# Lui
 
-lui is a small, dynamically typed scripting language for realtime audio and user interfaces. Its syntax is close to Lua's, with C's operators, and it embeds in C++ programs through a header-based API.
+Lui is a small, dynamically typed scripting language for realtime audio and user interfaces. Its syntax is close to Lua's, with C's operators, and it embeds in C++ programs through a header-based API.
 
 ```
 function scale (x, gain)
@@ -11,7 +11,7 @@ var voices = 8
 print ("voices: " .. voices .. ", level: " .. scale (0.5, 0.8))
 ```
 
-lui is in early development. The reference describes the language as designed, and parts of it aren't implemented yet.
+Lui is in early development. The reference describes the language as designed, and parts of it aren't implemented yet.
 
 ```{toctree}
 :maxdepth: 2
