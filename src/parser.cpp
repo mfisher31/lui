@@ -3,6 +3,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "parser.hpp"
 #include "resolver.hpp"
@@ -223,6 +224,14 @@ StmtPtr Parser::statement() {
     if (_current.type == Token::kw_while)
         return while_statement();
 
+    if (_current.type == Token::kw_break || _current.type == Token::kw_continue) {
+        if (_loops == 0)
+            fail ("'" + std::string (_current.lexeme) + "' outside a loop");
+        const bool is_break = _current.type == Token::kw_break;
+        advance();
+        return is_break ? make_stmt<Break>() : make_stmt<Continue>();
+    }
+
     if (_current.type == Token::kw_var) {
         advance();
         std::string name { expect (Token::identifier, "a variable name").lexeme };
@@ -341,7 +350,9 @@ StmtPtr Parser::while_statement() {
     advance();
     auto condition = expression();
     expect (Token::kw_do, "'do' after while condition");
+    ++_loops;
     auto body = block();
+    --_loops;
     expect (Token::kw_end, "'end' to close the 'while' on line " + std::to_string (line));
     return make_stmt<While> (std::move (condition), std::move (body));
 }
@@ -363,7 +374,11 @@ ExprPtr Parser::function() {
     }
 
     expect (Token::rparen, "')' after argument list");
-    auto blk = block();
+
+    // A loop around the function isn't one that break and continue in it can leave
+    const auto loops = std::exchange (_loops, 0);
+    auto blk         = block();
+    _loops           = loops;
     expect (Token::kw_end, "'end' after function body");
     return make_expr<Function> (std::move (args), std::move (blk));
 }

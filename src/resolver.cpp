@@ -51,6 +51,8 @@ public:
     }
 
     void operator() (For&) {}
+    void operator() (Break&) {}
+    void operator() (Continue&) {}
 
     void operator() (Return& node) {
         if (node.value)

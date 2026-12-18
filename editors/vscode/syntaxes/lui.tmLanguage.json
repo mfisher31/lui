@@ -82,7 +82,7 @@
             "patterns": [
                 {
                     "name": "keyword.control.lui",
-                    "match": "\\b(if|then|elseif|else|end|while|do|for|return)\\b"
+                    "match": "\\b(if|then|elseif|else|end|while|do|break|continue|for|return)\\b"
                 },
                 {
                     "name": "keyword.operator.logical.lui",

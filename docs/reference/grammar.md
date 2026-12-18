@@ -3,17 +3,19 @@
 ```text
 program         → block
 block           → ";"* ( statement ";"* )* ( return ";"* )?
-statement       → print | varDecl | assignment | if
+statement       → varDecl | functionDecl | assignment | call
+                  | if | while | "break" | "continue"
 return          → "return" expression?
-if              → "if" expression "then" block
-                  ( "elseif" expression "then" block )*
-                  ( "else" block )? "end"
-print           → "print" expression
 varDecl         → "var" IDENTIFIER "=" expression
+functionDecl    → "function" IDENTIFIER functionBody
 assignment      → target ( assignOp expression | "++" | "--" )
 target          → IDENTIFIER | call "[" expression "]" | call "." IDENTIFIER
 assignOp        → "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "..="
                   | "&=" | "|=" | "^=" | "<<=" | ">>="
+if              → "if" expression "then" block
+                  ( "elseif" expression "then" block )*
+                  ( "else" block )? "end"
+while           → "while" expression "do" block "end"
 
 expression      → or
 or              → and ( "or" and )*
@@ -27,8 +29,15 @@ shift           → concat ( ("<<" | ">>") concat )*
 concat          → additive ( ".." concat )?
 additive        → multiplicative ( ("+" | "-") multiplicative )*
 multiplicative  → unary ( ("*" | "/" | "%") unary )*
-unary           → ("-" | "~" | "not") unary | primary
-primary         → NUMBER | STRING | "true" | "false" | "nil" | IDENTIFIER | "(" expression ")"
+unary           → ("-" | "~" | "not") unary | call
+call            → primary ( "(" arguments? ")" | "[" expression "]" | "." IDENTIFIER )*
+arguments       → expression ( "," expression )*
+primary         → NUMBER | STRING | "true" | "false" | "nil" | IDENTIFIER
+                  | "(" expression ")" | "function" functionBody | table
+functionBody    → "(" parameters? ")" block "end"
+parameters      → IDENTIFIER ( "," IDENTIFIER )*
+table           → "{" ( entry ( ( "," | ";" ) entry )* ( "," | ";" )? )? "}"
+entry           → "[" expression "]" "=" expression | IDENTIFIER "=" expression | expression
 ```
 
 | Precedence | Operators | Associativity | Rule |
@@ -44,4 +53,7 @@ primary         → NUMBER | STRING | "true" | "false" | "nil" | IDENTIFIER | "(
 | 9 | `..` | right | `concat` |
 | 10 | `+` `-` | left | `additive` |
 | 11 | `*` `/` `%` | left | `multiplicative` |
-| 12 (highest) | unary `-` `~` `not` | right | `unary` |
+| 12 | unary `-` `~` `not` | right | `unary` |
+| 13 (highest) | calls `f (x)`, indexing `t[k]` and `t.name` | left | `call` |
+
+A statement that's only an expression has to be a call, such as `print (x)`. `break` and `continue` have to be inside a loop in the same function. Comments, which run from `#` to the end of a line, can appear between any two tokens.

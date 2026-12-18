@@ -1653,3 +1653,102 @@ TEST (Interpreter, BitwiseAssignment) {
                "8\n9\n10\n160\n5\n");
     EXPECT_EQ (run ("var t = { flags = 1 } t.flags |= 1 << 3 print (t.flags)"), "9\n");
 }
+
+// ---------------------------------------------------------------------------
+// break and continue
+
+TEST (Interpreter, Break) {
+    EXPECT_EQ (run ("var i = 0 while true do if i == 3 then break end print (i) i++ end print (\"done\", i)"), "0\n1\n2\ndone\t3\n");
+}
+
+TEST (Interpreter, Continue) {
+    EXPECT_EQ (run ("var i = 0 while i < 6 do i++ if i % 2 == 0 then continue end print (i) end"), "1\n3\n5\n");
+}
+
+TEST (Interpreter, ContinueTestsTheConditionAgain) {
+    EXPECT_EQ (run ("var i = 0 while i < 3 do i++ continue print (\"never\") end print (i)"), "3\n");
+}
+
+TEST (Interpreter, BreakLeavesOnlyTheInnermostLoop) {
+    EXPECT_EQ (run (R"(
+        var i = 0
+        while i < 3 do
+            var j = 0
+            while true do
+                if j == i then break end
+                j++
+            end
+            print (i, j)
+            i++
+        end
+    )"),
+               "0\t0\n1\t1\n2\t2\n");
+}
+
+TEST (Interpreter, ContinueInANestedLoop) {
+    EXPECT_EQ (run (R"(
+        var total = 0
+        var i = 0
+        while i < 3 do
+            i++
+            var j = 0
+            while j < 3 do
+                j++
+                if j == 2 then continue end
+                total += i * j
+            end
+        end
+        print (total)
+    )"),
+               "24\n");
+}
+
+TEST (Interpreter, BreakAndContinueInsideAFunction) {
+    EXPECT_EQ (run (R"(
+        function find (t, x)
+            var i = 0
+            var at = -1
+            while i < len (t) do
+                if t[i] == x then at = i break end
+                i++
+            end
+            return at
+        end
+        print (find ({ 5, 6, 7 }, 6), find ({ 5 }, 9))
+    )"),
+               "1\t-1\n");
+}
+
+TEST (Interpreter, LoopInACalledFunctionDoesntAffectTheCaller) {
+    EXPECT_EQ (run (R"(
+        function first () var i = 0 while true do i++ if i > 2 then break end end return i end
+        var n = 0
+        while n < 3 do n++ print (first ()) end
+    )"),
+               "3\n3\n3\n");
+}
+
+TEST (Interpreter, BreakAtTheTopLevel) {
+    EXPECT_EQ (run ("var n = 0 while true do n++ if n == 4 then break end end print (n)"), "4\n");
+}
+
+TEST (Interpreter, ReturnStillLeavesAFunctionFromALoop) {
+    EXPECT_EQ (run ("function f () while true do while true do return 7 end end end print (f ())"), "7\n");
+}
+
+TEST (Interpreter, ClosureMadeBeforeBreakKeepsTheLoopVariable) {
+    EXPECT_EQ (run (R"(
+        function f ()
+            var got = nil
+            var i = 0
+            while true do
+                var k = i * 10
+                if i == 2 then got = function () return k end break end
+                i++
+            end
+            return got ()
+        end
+        print (f ())
+    )"),
+               "20\n");
+}

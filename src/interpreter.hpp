@@ -72,15 +72,28 @@ public:
         StackScope scope { *this };
         enter (scope.base, 0, program.frame_size, nullptr);
         for (const auto& stmt : program) {
-            if (auto returned = execute (*stmt))
-                return *returned;
+            if (auto outcome = execute (*stmt))
+                return outcome.value;
         }
         return Value();
     }
 
-    /** What running a statement leads to: nothing, so the next statement runs,
-        or a returned value, which stops every enclosing block. */
-    using Outcome = std::optional<Value>;
+    /** What running a statement leads to: carrying on with the next one, or
+        jumping out of the blocks around it. A `return` stops every block up to
+        the function or program, and gives its value. A `break` or `continue`
+        stops the blocks up to the innermost loop, which the parser checked is
+        inside the same function. */
+    struct Outcome {
+        enum Kind : uint8_t { next,
+                              returned,
+                              broke,
+                              continued };
+        Kind kind { next };
+        Value value {}; // what a `return` gives
+
+        /** True unless it's `next`: the block running the statement stops. */
+        explicit operator bool() const noexcept { return kind != next; }
+    };
 
     Outcome execute (const Stmt& stmt) {
         return std::visit (*this, stmt.node);
@@ -94,7 +107,7 @@ public:
 
     Outcome operator() (const ExprStmt& s) {
         evaluate (*s.expr);
-        return std::nullopt;
+        return {};
     }
 
     Outcome operator() (const If& node) {
@@ -107,17 +120,23 @@ public:
 
     Outcome operator() (const While& node) {
         while (static_cast<bool> (evaluate (*node.condition))) {
-            if (auto ret = execute_block (node.body))
-                return ret;
+            Outcome outcome = execute_block (node.body);
+            if (outcome.kind == Outcome::broke)
+                break;
+            if (outcome.kind == Outcome::returned)
+                return outcome;
         }
-        return std::nullopt;
+        return {};
     }
 
     Outcome operator() (const For&) { throw std::runtime_error ("for: not implemented"); }
 
     Outcome operator() (const Return& r) {
-        return r.value ? evaluate (*r.value) : Value();
+        return { Outcome::returned, r.value ? evaluate (*r.value) : Value() };
     }
+
+    Outcome operator() (const Break&) { return { Outcome::broke }; }
+    Outcome operator() (const Continue&) { return { Outcome::continued }; }
 
     // A local declaration stores into its slot; a top-level one defines a
     // global, replacing any global with the same name. A variable that needs a
@@ -142,7 +161,7 @@ public:
                 _globals[va.name] = evaluate (*va.init);
                 break;
         }
-        return std::nullopt;
+        return {};
     }
 
     // Assigning a global that was never declared is an error
@@ -166,7 +185,7 @@ public:
                 break;
             }
         }
-        return std::nullopt;
+        return {};
     }
 
     // Evaluates the table, then the key, then the value
@@ -177,7 +196,7 @@ public:
         Value key   = evaluate (*a.key);
         Value value = evaluate (*a.value);
         object.as_table()->set (key, value);
-        return std::nullopt;
+        return {};
     }
 
     // Like IndexAssign of `t[k] op value`, but the table and the key are
@@ -189,7 +208,7 @@ public:
         Value key = evaluate (*u.key);
         Value old = object.as_table()->get (key);
         object.as_table()->set (key, binary (u.op, old, evaluate (*u.value)));
-        return std::nullopt;
+        return {};
     }
 
     // Expressions
@@ -412,10 +431,10 @@ private:
     // the running frame, so there's nothing to set up or tear down.
     Outcome execute_block (const Block& block) {
         for (const auto& stmt : block) {
-            if (auto returned = execute (*stmt))
-                return returned;
+            if (auto outcome = execute (*stmt))
+                return outcome;
         }
-        return std::nullopt;
+        return {};
     }
 
     // Runs a script function. Its `count` arguments are on the stack at `args`,
@@ -429,8 +448,8 @@ private:
             _frame[slot] = new_cell (_frame[slot]);
 
         for (const auto& stmt : f.body) {
-            if (auto returned = execute (*stmt))
-                return *returned;
+            if (auto outcome = execute (*stmt))
+                return outcome.value;
         }
         return Value();
     }

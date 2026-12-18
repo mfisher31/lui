@@ -857,3 +857,39 @@ TEST (Parser, BitwiseNotCanStartAReturnValue) {
     auto program = Parser::parse ("return ~1", strings);
     EXPECT_NE (std::get<Return> (program[0]->node).value, nullptr);
 }
+
+// ---------------------------------------------------------------------------
+// break and continue
+
+TEST (Parser, BreakAndContinueInALoop) {
+    auto program  = Parser::parse ("while true do break continue end", strings);
+    const auto& w = std::get<While> (program[0]->node);
+    ASSERT_EQ (w.body.size(), 2u);
+    EXPECT_TRUE (std::holds_alternative<Break> (w.body[0]->node));
+    EXPECT_TRUE (std::holds_alternative<Continue> (w.body[1]->node));
+}
+
+TEST (Parser, BreakInsideBlocksInsideALoop) {
+    EXPECT_NO_THROW (Parser::parse ("while a do if b then break elseif c then continue else while d do break end end end", strings));
+}
+
+TEST (Parser, BreakOutsideALoopIsAnError) {
+    EXPECT_EQ (program_error ("break"), "error:1:1 'break' outside a loop");
+    EXPECT_EQ (program_error ("if a then continue end"), "error:1:11 'continue' outside a loop");
+    EXPECT_EQ (program_error ("while a do end break"), "error:1:16 'break' outside a loop");
+    EXPECT_EQ (program_error ("function f () break end"), "error:1:15 'break' outside a loop");
+}
+
+TEST (Parser, FunctionInsideALoopCantLeaveIt) {
+    EXPECT_EQ (program_error ("while a do var f = function () continue end end"), "error:1:32 'continue' outside a loop");
+    // and the loop is still a loop after the function
+    EXPECT_NO_THROW (Parser::parse ("while a do function f () end break end", strings));
+}
+
+TEST (Parser, LoopInsideAFunctionInsideALoop) {
+    EXPECT_NO_THROW (Parser::parse ("while a do function f () while b do break end end end", strings));
+}
+
+TEST (Parser, StatementsMayFollowBreak) {
+    EXPECT_NO_THROW (Parser::parse ("while a do break print (1) end", strings));
+}

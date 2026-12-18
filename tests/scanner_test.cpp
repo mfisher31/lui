@@ -433,3 +433,11 @@ TEST (Scanner, HexNumbers) {
     EXPECT_EQ (scan ("0x").at (0).type, Token::error);
     EXPECT_EQ (scan ("0xg").at (0).type, Token::error);
 }
+
+TEST (Scanner, BreakAndContinueKeywords) {
+    auto tokens = scan ("break continue breaks");
+    ASSERT_EQ (tokens.size(), 3u);
+    EXPECT_EQ (tokens[0].type, Token::kw_break);
+    EXPECT_EQ (tokens[1].type, Token::kw_continue);
+    EXPECT_EQ (tokens[2].type, Token::identifier);
+}

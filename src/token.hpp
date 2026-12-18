@@ -72,6 +72,8 @@ struct Token {
         kw_function,
         kw_while,
         kw_do,
+        kw_break,
+        kw_continue,
 
         end,
         error

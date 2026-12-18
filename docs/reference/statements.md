@@ -65,9 +65,26 @@ end
 - `elseif` and `else` are optional. Any block may be empty.
 - At the start of a statement, `if` begins an `if` statement. Anywhere an expression is expected, it begins a [conditional expression](types.md#conditional-expressions).
 
+## While loops
+
+```
+var i = 0
+while i < 10 do
+    i++
+    if i % 2 == 0 then continue end
+    if i > 7 then break end
+    print (i)
+end
+```
+
+- The condition is tested by [truthiness](types.md#truthiness) before every pass, including the first, so the body may not run at all.
+- `break` leaves the innermost loop. `continue` skips the rest of its body and goes on to the next test of the condition.
+- `break` and `continue` outside a loop are errors when the script is parsed. So are they in a function inside a loop: a function can't leave a loop around it.
+- A `return` inside a loop leaves the loop and the function together.
+
 ## Scope
 
-Each block has its own scope: the body of each `if`, `elseif` and `else` branch, and the whole script.
+Each block has its own scope: the body of each `if`, `elseif` and `else` branch, the body of a loop, and the whole script. Each pass of a loop runs its body as a new block, so its variables are new each time.
 
 - A variable declared with `var` is visible from its declaration to the end of the block it's declared in.
 - A variable declared in an inner block shadows a variable with the same name in an outer block, until the inner block ends.

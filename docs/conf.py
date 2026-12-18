@@ -31,7 +31,7 @@ class LuiLexer(RegexLexer):
             (r"\d+\.(?!\.)\d*|\.\d+", token.Number.Float),
             (r"\d+", token.Number.Integer),
             (r"(var|function)\b", token.Keyword.Declaration),
-            (r"(if|then|elseif|else|end|while|do|for|return)\b", token.Keyword),
+            (r"(if|then|elseif|else|end|while|do|for|break|continue|return)\b", token.Keyword),
             (r"(and|or|not)\b", token.Operator.Word),
             (r"(true|false|nil)\b", token.Keyword.Constant),
             (r"(print|len)\b", token.Name.Builtin),

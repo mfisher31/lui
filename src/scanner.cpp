@@ -4,7 +4,7 @@
 #include "scanner.hpp"
 
 namespace {
-constexpr std::array<std::pair<std::string_view, Token::Type>, 16> keywords { { { "var", Token::kw_var },
+constexpr std::array<std::pair<std::string_view, Token::Type>, 18> keywords { { { "var", Token::kw_var },
                                                                                 { "true", Token::kw_true },
                                                                                 { "false", Token::kw_false },
                                                                                 { "nil", Token::kw_nil },
@@ -19,7 +19,9 @@ constexpr std::array<std::pair<std::string_view, Token::Type>, 16> keywords { { 
                                                                                 { "end", Token::kw_end },
                                                                                 { "function", Token::kw_function },
                                                                                 { "while", Token::kw_while },
-                                                                                { "do", Token::kw_do } } };
+                                                                                { "do", Token::kw_do },
+                                                                                { "break", Token::kw_break },
+                                                                                { "continue", Token::kw_continue } } };
 
 bool is_alpha (char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';

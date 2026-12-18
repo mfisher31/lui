@@ -24,6 +24,7 @@ private:
     StringTable& _strings;
     Scanner _scanner;
     Token _current;
+    uint32_t _loops { 0 }; // how many loops the current position is inside, in its function
 
     void advance();
     Token peek() const;

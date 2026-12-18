@@ -175,7 +175,13 @@ struct While {
     Block body;
 };
 
-using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, ExprStmt>;
+// Leaves the innermost loop
+struct Break {};
+
+// Skips the rest of the innermost loop's body, to its next test
+struct Continue {};
+
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt>;
 
 struct Stmt {
     StmtNode node;
