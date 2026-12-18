@@ -39,6 +39,11 @@ These aren't part of the language.
 - **A string** is one heap block: a header (length, hash) followed directly by its bytes and a terminating `0` byte. That's one allocation per string and no extra pointer to follow.
 - **Strings are interned** by a string table: there is only ever one copy of each string, so equality is a pointer comparison and table lookups with string keys are fast. A string's hash is calculated once, when it's created.
 - **Each interpreter owns its string table.** Until there is a garbage collector, the table owns every string and frees them all when the interpreter is destroyed.
-- **Script calls nest on the C++ stack** in the tree-walking interpreter. Each call checks how much of the running thread's stack is left, and throws `stack overflow` when less than 128 KB remains, or half of what was left when the script started, on a small stack. That room is for the code that runs between two calls, native functions, and throwing the error. A release build uses under 1 KB per script call, and a debug build about 5 KB.
-- **The syntax tree is at most 200 nodes deep.** Each node stores its height, and the parser checks it as each node is made, so a long chain such as `a + a + ...`, built by a loop without recursion, is limited as well. The resolver, the interpreter and the tree's destructor all recurse over the tree, and this keeps them safe without checks of their own. The parser's own recursion is limited to 200 levels too, and it checks the thread's stack the same way calls do, because each parenthesis goes through all twelve precedence levels: 200 of them take about 400 KB in a release build.
+- **Deep code is an error, not a crash.** Syntax trees are at most 200 levels tall, and the parser and interpreter check how much of the thread's stack is left. See [](stack-safety.md).
 - **Planned:** with the garbage collector, the header gains GC information, and only short strings are interned. Long strings compare by content, and their hash is calculated the first time it's needed.
+
+```{toctree}
+:hidden:
+
+stack-safety
+```

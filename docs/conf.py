@@ -19,6 +19,7 @@ myst_enable_extensions = ["colon_fence"]
 
 # Fenced ```mermaid blocks are drawn as diagrams.
 myst_fence_as_directive = ["mermaid"]
+mermaid_version = "12.4.1"
 
 # Highlights unlabeled code blocks, which are lui code. Unknown characters in
 # the illustrative snippets come out as plain text.
