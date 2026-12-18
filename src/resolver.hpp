@@ -10,8 +10,9 @@
     every use of a name at the slot it refers to, so the interpreter reads
     and writes variables by index instead of looking up names.
 
-    A name that isn't a local in scope is a global: a top-level variable,
-    looked up by name when the code runs. `var` at the top level of a program
+    A name that isn't a local in scope is a global: a top-level variable.
+    The interpreter numbers globals as they're defined, and a binding for one
+    gets its number the first time the interpreter runs it. `var` at the top level of a program
     (outside any block) declares a global, so it stays defined after the
     program ends and is visible to functions and to later programs.
 

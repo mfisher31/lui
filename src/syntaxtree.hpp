@@ -41,14 +41,21 @@ struct Binary {
 // Where a variable lives, worked out by the resolver after parsing
 struct Binding {
     enum Kind : uint8_t {
-        global,      // a top-level variable, looked up by name when the code runs
+        global,      // a top-level variable: a slot in the interpreter's globals
         local,       // a slot in the frame of the function (or program) running
         local_cell,  // the same, but the slot holds the variable's Cell
         capture,     // a value the running closure captured
         capture_cell // the same, but it's the variable's Cell
     };
+    static constexpr uint32_t unbound = UINT32_MAX; // a global's slot before the interpreter has found it
+
     Kind kind { global };
-    uint32_t slot { 0 }; // its index: in the frame for a local, in the closure for a capture
+
+    // Its index: in the frame for a local, in the closure for a capture, and in
+    // the interpreter's globals for a global. The resolver can't number globals,
+    // since a later program can define more, so a global's slot is `unbound`
+    // until the interpreter first runs the node and fills it in.
+    uint32_t slot { unbound };
 };
 
 // Where a new closure gets one of its captures from
@@ -62,9 +69,10 @@ struct Capture {
     uint32_t slot { 0 }; // for local and capture: its index there
 };
 
+// A binding is mutable so the interpreter can fill in a global's slot
 struct Variable {
     std::string name;
-    Binding binding {};
+    mutable Binding binding {};
 };
 
 // `and` / `or`. Separate from Binary because the right side is only evaluated
@@ -146,13 +154,13 @@ struct VarAssign {
     std::string name;
     ExprPtr init;
     bool is_function { false }; // `function name () ... end`: the name is visible inside the function
-    Binding binding {};         // what the declaration creates (set by the resolver)
+    mutable Binding binding {}; // what the declaration creates (set by the resolver)
 };
 
 struct Assign {
     std::string name;
     ExprPtr expr;
-    Binding binding {};
+    mutable Binding binding {};
 };
 
 // `object[key] = value`, or `object.name = value`

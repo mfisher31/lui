@@ -39,6 +39,7 @@ These aren't part of the language.
 - **A string** is one heap block: a header (length, hash) followed directly by its bytes and a terminating `0` byte. That's one allocation per string and no extra pointer to follow.
 - **Strings are interned** by a string table: there is only ever one copy of each string, so equality is a pointer comparison and table lookups with string keys are fast. A string's hash is calculated once, when it's created.
 - **Each interpreter owns its string table.** Until there is a garbage collector, the table owns every string and frees them all when the interpreter is destroyed.
+- **Variables are found by number, not by name.** The resolver gives each local variable a slot, a numbered place in its function's frame, so reading a local is reading an array element. Globals can't be numbered that way, because a program run later can define more of them. So the interpreter numbers each global when it's first defined, and each place in the code that uses a global looks up its number by name the first time it runs and keeps it. Every use after that is an array element too: there's one name lookup per place in the code, not one per use.
 - **Deep code is an error, not a crash.** Syntax trees are at most 200 levels tall, and the parser and interpreter check how much of the thread's stack is left. See [](stack-safety.md).
 - **Planned:** with the garbage collector, the header gains GC information, and only short strings are interned. Long strings compare by content, and their hash is calculated the first time it's needed.
 

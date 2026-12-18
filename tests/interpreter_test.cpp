@@ -861,6 +861,73 @@ TEST (Interpreter, GlobalChangedInAFailedCallIsKept) {
     EXPECT_EQ (out.str(), "2\n");
 }
 
+// ---------------------------------------------------------------------------
+// Global slots
+
+namespace {
+    // Runs each program in turn on one interpreter, as the console does, and
+    // returns what they printed, with each error's message on its own line
+    std::string run_each (std::vector<std::string_view> codes) {
+        std::ostringstream out;
+        Interpreter interpreter { out };
+        std::vector<Program> programs; // kept: functions point into them
+        for (const auto code : codes) {
+            try {
+                interpreter.run (programs.emplace_back (Parser::parse (code, interpreter.strings())));
+            } catch (const std::runtime_error& e) {
+                out << e.what() << "\n";
+            }
+        }
+        return out.str();
+    }
+}
+
+TEST (Interpreter, AGlobalDefinedLaterIsFoundWhenTheCodeRuns) {
+    EXPECT_EQ (run_each ({ "function f () return g end",
+                           "print (f ())",
+                           "var g = 1",
+                           "print (f ())",
+                           "g = 2 print (f ())" }),
+               "undefined variable 'g'\n1\n2\n");
+}
+
+TEST (Interpreter, AssigningAGlobalBeforeItsDefinedStaysAnError) {
+    EXPECT_EQ (run_each ({ "function set () h = 5 end",
+                           "set ()",
+                           "set ()",
+                           "var h = 0 set () print (h)" }),
+               "cannot assign undefined variable 'h'\n"
+               "cannot assign undefined variable 'h'\n"
+               "5\n");
+}
+
+TEST (Interpreter, RedeclaringAGlobalKeepsItsSlot) {
+    EXPECT_EQ (run_each ({ "var x = 1 function f () return x end",
+                           "var x = 2 print (f ())",
+                           "var x = \"three\" print (f (), x)" }),
+               "2\nthree\tthree\n");
+}
+
+TEST (Interpreter, AGlobalWhoseInitializerFailsIsntDefined) {
+    EXPECT_EQ (run_each ({ "var y = nil + 1", "print (y)" }),
+               "attempt to perform arithmetic on a nil value\nundefined variable 'y'\n");
+}
+
+TEST (Interpreter, BuiltInFunctionsAreGlobals) {
+    EXPECT_EQ (run_each ({ "var show = print show (len ({ 1, 2 }))",
+                           "var len = 7 print (len)" }),
+               "2\n7\n");
+}
+
+TEST (Interpreter, ManyGlobals) {
+    std::string defs, sum = "var total = 0 ";
+    for (int i = 0; i < 1000; ++i) {
+        defs += "var g" + std::to_string (i) + " = " + std::to_string (i) + " ";
+        sum += "total += g" + std::to_string (999 - i) + " ";
+    }
+    EXPECT_EQ (run_each ({ defs, sum + "print (total)" }), "499500\n");
+}
+
 TEST (Interpreter, ReturningAFunctionFromTheProgram) {
     Interpreter interpreter;
     auto program = Parser::parse ("return function () end", interpreter.strings());

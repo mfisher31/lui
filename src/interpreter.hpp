@@ -14,6 +14,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -45,7 +46,7 @@ public:
     explicit Interpreter (std::ostream& out = std::cout)
         : _out (out) {
         for (const auto& f : s_funcs)
-            _globals[f.name] = &f;
+            _global_values[define_global (f.name)] = &f;
     }
 
     ~Interpreter() {
@@ -160,9 +161,14 @@ public:
                     _frame[va.binding.slot] = new_cell (evaluate (*va.init));
                 }
                 break;
-            default:
-                _globals[va.name] = evaluate (*va.init);
+            default: {
+                // Evaluated first: if it throws, the global isn't defined
+                Value value = evaluate (*va.init);
+                if (va.binding.slot == Binding::unbound)
+                    va.binding.slot = define_global (va.name);
+                _global_values[va.binding.slot] = value;
                 break;
+            }
         }
         return {};
     }
@@ -180,13 +186,11 @@ public:
             case Binding::capture_cell:
                 _closure->captures()[a.binding.slot].as_cell()->value = value;
                 break;
-            default: { // never a plain capture: assigning a captured variable gives it a cell
-                auto it = _globals.find (a.name);
-                if (it == _globals.end())
-                    throw std::runtime_error ("cannot assign undefined variable '" + a.name + "'");
-                it->second = value;
+            default: // never a plain capture: assigning a captured variable gives it a cell
+                if (a.binding.slot == Binding::unbound)
+                    a.binding.slot = find_global (a.name, "cannot assign undefined variable '");
+                _global_values[a.binding.slot] = value;
                 break;
-            }
         }
         return {};
     }
@@ -228,10 +232,9 @@ public:
             case Binding::global:
                 break;
         }
-        auto it = _globals.find (var.name);
-        if (it == _globals.end())
-            throw std::runtime_error ("undefined variable '" + var.name + "'");
-        return it->second;
+        if (var.binding.slot == Binding::unbound)
+            var.binding.slot = find_global (var.name, "undefined variable '");
+        return _global_values[var.binding.slot];
     }
 
     Value operator() (const Literal& l) {
@@ -375,7 +378,31 @@ private:
     std::ostream& _out;
     StringTable _strings;                        // declared before the values below, so it's destroyed after the values that point into it
     std::vector<std::unique_ptr<Table>> _tables; // every table made, freed with the interpreter until there's a GC; also before the values
-    std::unordered_map<std::string, Value> _globals;
+
+    // Globals are numbered in the order they're defined. A node that uses one
+    // finds its number by name the first time it runs, and keeps it in its
+    // binding, so after that it's read like a local, by index. Numbers are
+    // never reused, since nothing undefines a global. This is why a program
+    // must only be run by the interpreter it was parsed for.
+    std::unordered_map<std::string, uint32_t> _global_slots;
+    std::vector<Value> _global_values;
+
+    // The global's slot, a new one holding nil if it isn't defined yet
+    uint32_t define_global (const std::string& name) {
+        const auto [it, added] = _global_slots.try_emplace (name, static_cast<uint32_t> (_global_values.size()));
+        if (added)
+            _global_values.emplace_back();
+        return it->second;
+    }
+
+    // The slot of a global that has to be defined already. `error` begins the
+    // message for one that isn't, and the name and a closing quote follow.
+    uint32_t find_global (const std::string& name, std::string_view error) const {
+        const auto it = _global_slots.find (name);
+        if (it == _global_slots.end())
+            throw std::runtime_error (std::string (error) + name + "'");
+        return it->second;
+    }
 
     // Every closure and cell made, as linked lists, freed with the interpreter
     // until there's a GC
