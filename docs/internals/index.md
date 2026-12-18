@@ -10,6 +10,23 @@ A program is parsed into a syntax tree, and then run by one of three execution e
 | 2 | Bytecode virtual machine: the syntax tree is compiled to bytecode, which a register-based VM runs. Instructions name their operands' registers directly, such as `ADD r1, r2, r3` | planned |
 | 3 | Native compilation: the syntax tree is compiled to machine code | planned |
 
+```mermaid
+---
+title: Console - Run Script File
+---
+sequenceDiagram
+    participant Console
+    participant Parser
+    activate Console
+    create participant Interpreter
+    Console->>Interpreter: create
+    Console->>+Parser: parse(code, interp.strings())
+    Parser-->>-Console: program
+    Console->>+Interpreter: run(program)
+    deactivate Interpreter
+    deactivate Console
+```
+
 All three engines run every program with the same results. Each later engine is another pass over the same syntax tree, so the scanner, parser and syntax tree are shared by all of them.
 
 Coroutines are implemented with the bytecode virtual machine. Its call frames are stored on the heap, so suspending a coroutine only means saving its frames. The tree-walking interpreter runs on the C++ call stack, which can't be suspended in the middle of a script call.

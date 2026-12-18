@@ -8,7 +8,7 @@ project = "lui"
 author = "Michael Fisher"
 copyright = "2026, Michael Fisher"
 
-extensions = ["myst_parser"]
+extensions = ["myst_parser", "sphinxcontrib.mermaid"]
 source_suffix = {".md": "markdown"}
 exclude_patterns = ["_build", ".venv"]
 
@@ -16,6 +16,9 @@ exclude_patterns = ["_build", ".venv"]
 # each other's sections: [truthiness](types.md#truthiness)
 myst_heading_anchors = 3
 myst_enable_extensions = ["colon_fence"]
+
+# Fenced ```mermaid blocks are drawn as diagrams.
+myst_fence_as_directive = ["mermaid"]
 
 # Highlights unlabeled code blocks, which are lui code. Unknown characters in
 # the illustrative snippets come out as plain text.
