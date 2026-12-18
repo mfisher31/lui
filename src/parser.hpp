@@ -5,6 +5,7 @@
 #include "scanner.hpp"
 #include "stringtable.hpp"
 #include "syntaxtree.hpp"
+#include "threadstack.hpp"
 #include "token.hpp"
 
 class Parser final {
@@ -25,6 +26,26 @@ private:
     Scanner _scanner;
     Token _current;
     uint32_t _loops { 0 }; // how many loops the current position is inside, in its function
+
+    // How deep code can nest: both the syntax tree's height and the parser's
+    // own recursion. Deeper is the error "nesting too deep", and so is
+    // nesting that would use up the stack of the thread parsing.
+    static constexpr uint32_t max_nesting = 200;
+    uint32_t _nesting { 0 }; // the parser's recursion, in levels
+    StackLimit _stack_limit;
+
+    struct Nesting {
+        Parser& parser;
+        explicit Nesting (Parser& p);
+        ~Nesting();
+        Nesting (const Nesting&)            = delete;
+        Nesting& operator= (const Nesting&) = delete;
+    };
+
+    template <class Nd, typename... Args>
+    ExprPtr make_expr (Args&&... args);
+    template <class Nd, typename... Args>
+    StmtPtr make_stmt (Args&&... args);
 
     void advance();
     Token peek() const;

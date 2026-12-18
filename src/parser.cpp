@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <charconv>
 #include <optional>
 #include <sstream>
@@ -10,6 +11,96 @@
 #include "source.hpp"
 #include "syntaxtree.hpp"
 #include "token.hpp"
+
+namespace {
+uint32_t height (const ExprPtr& expr) { return expr ? expr->height : 0; }
+uint32_t height (const StmtPtr& stmt) { return stmt->height; }
+
+uint32_t height (const Block& block) {
+    uint32_t tallest = 0;
+    for (const auto& stmt : block)
+        tallest = std::max (tallest, height (stmt));
+    return tallest;
+}
+
+template <typename... Children>
+uint32_t tallest (const Children&... children) {
+    return std::max ({ uint32_t { 0 }, height (children)... });
+}
+
+// The height of a node's tallest child, or 0 if it has none
+struct ChildHeight {
+    // Expressions
+    uint32_t operator() (const Literal&) const { return 0; }
+    uint32_t operator() (const Variable&) const { return 0; }
+    uint32_t operator() (const Unary& u) const { return height (u.operand); }
+    uint32_t operator() (const Binary& b) const { return tallest (b.lhs, b.rhs); }
+    uint32_t operator() (const Logical& l) const { return tallest (l.lhs, l.rhs); }
+    uint32_t operator() (const Index& i) const { return tallest (i.object, i.key); }
+    uint32_t operator() (const Function& f) const { return height (f.body); }
+    uint32_t operator() (const Call& c) const {
+        uint32_t h = height (c.callee);
+        for (const auto& arg : c.args)
+            h = std::max (h, height (arg));
+        return h;
+    }
+    uint32_t operator() (const TableConstructor& t) const {
+        uint32_t h = 0;
+        for (const auto& entry : t.entries)
+            h = std::max ({ h, height (entry.key), height (entry.value) });
+        return h;
+    }
+
+    // Statements
+    uint32_t operator() (const For&) const { return 0; }
+    uint32_t operator() (const Break&) const { return 0; }
+    uint32_t operator() (const Continue&) const { return 0; }
+    uint32_t operator() (const Return& r) const { return height (r.value); }
+    uint32_t operator() (const ExprStmt& e) const { return height (e.expr); }
+    uint32_t operator() (const VarAssign& v) const { return height (v.init); }
+    uint32_t operator() (const Assign& a) const { return height (a.expr); }
+    uint32_t operator() (const IndexAssign& a) const { return tallest (a.object, a.key, a.value); }
+    uint32_t operator() (const IndexUpdate& u) const { return tallest (u.object, u.key, u.value); }
+    uint32_t operator() (const While& w) const { return tallest (w.condition, w.body); }
+    uint32_t operator() (const If& i) const {
+        uint32_t h = height (i.otherwise);
+        for (const auto& branch : i.branches)
+            h = std::max ({ h, height (branch.condition), height (branch.body) });
+        return h;
+    }
+};
+} // namespace
+
+// Every node is made through these, so no tree gets deeper than max_nesting:
+// later passes walk the tree recursively, and would overflow the C++ stack.
+template <class Nd, typename... Args>
+ExprPtr Parser::make_expr (Args&&... args) {
+    auto expr    = ::make_expr<Nd> (std::forward<Args> (args)...);
+    expr->height = 1 + std::visit (ChildHeight {}, expr->node);
+    if (expr->height > max_nesting)
+        fail ("nesting too deep");
+    return expr;
+}
+
+template <class Nd, typename... Args>
+StmtPtr Parser::make_stmt (Args&&... args) {
+    auto stmt    = ::make_stmt<Nd> (std::forward<Args> (args)...);
+    stmt->height = 1 + std::visit (ChildHeight {}, stmt->node);
+    if (stmt->height > max_nesting)
+        fail ("nesting too deep");
+    return stmt;
+}
+
+// Counts a level of the parser's own recursion, which can go deep before
+// any node is made, as in ((((1))))
+Parser::Nesting::Nesting (Parser& p)
+    : parser (p) {
+    if (parser._nesting == max_nesting || parser._stack_limit.reached())
+        parser.fail ("nesting too deep");
+    ++parser._nesting;
+}
+
+Parser::Nesting::~Nesting() { --parser._nesting; }
 
 namespace {
 // A literal with a '.' is a double, otherwise an int. A hex literal is an int's
@@ -116,6 +207,7 @@ Program Parser::parse (std::string_view code, StringTable& strings) {
 
 // Statements up to the end of the block: `end`, `else`, `elseif` or the end of the input
 Block Parser::block() {
+    const Nesting level { *this };
     Block statements;
     skip_semicolons();
     while (! at_block_end()) {
@@ -324,7 +416,7 @@ StmtPtr Parser::if_statement() {
     }
 
     expect (Token::kw_end, "'end' to close the 'if' on line " + std::to_string (if_line));
-    return std::make_unique<Stmt> (Stmt { std::move (node) });
+    return make_stmt<If> (std::move (node));
 }
 
 // `return [expression]`, which must be the last statement in its block
@@ -413,10 +505,11 @@ ExprPtr Parser::table_constructor() {
     }
 
     expect (Token::rbrace, "'}' to close the table");
-    return std::make_unique<Expr> (Expr { std::move (node) });
+    return make_expr<TableConstructor> (std::move (node));
 }
 
 ExprPtr Parser::expression() {
+    const Nesting level { *this };
     return logical_or();
 }
 
@@ -502,6 +595,7 @@ ExprPtr Parser::concat() {
     auto expr = additive();
     if (_current.type == Token::concat) {
         advance();
+        const Nesting level { *this };
         return make_expr<Binary> (std::move (expr), Token::concat, concat());
     }
     return expr;
@@ -532,6 +626,7 @@ ExprPtr Parser::unary() {
     if (_current.type == Token::subtract || _current.type == Token::bit_not || _current.type == Token::kw_not) {
         const auto op = _current.type;
         advance();
+        const Nesting level { *this };
         return make_expr<Unary> (op, unary());
     }
     return call();

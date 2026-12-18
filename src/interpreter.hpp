@@ -46,7 +46,6 @@ public:
         : _out (out) {
         for (const auto& f : s_funcs)
             _globals[f.name] = &f;
-        guard_thread_stack();
     }
 
     ~Interpreter() {
@@ -70,7 +69,7 @@ public:
         interpreter. Top-level variables stay defined after it returns. The
         program must have been resolved, as Parser::parse does. */
     Value run (const Program& program) {
-        guard_thread_stack(); // the thread may not be the one that made the interpreter
+        _stack_limit = StackLimit(); // the thread may not be the one that made the interpreter
 
         // The program's own frame, for locals in its blocks
         StackScope scope { *this };
@@ -394,26 +393,9 @@ private:
     Value* _frame { _stack };            // the running frame's slots
     const Closure* _closure { nullptr }; // the running function; null in the program itself
 
-    // Script calls nest on the C++ stack. A call that would go below this
-    // address throws instead, leaving room for the code between two calls,
-    // native functions, and throwing the error. 0 if it can't be known.
-    // Addresses are compared as integers: comparing pointers to unrelated
-    // objects isn't defined.
-    std::uintptr_t _stack_floor { 0 };
-
-    static std::uintptr_t address_of (const std::byte& b) noexcept {
-        return reinterpret_cast<std::uintptr_t> (&b);
-    }
-
-    void guard_thread_stack() noexcept {
-        static constexpr std::uintptr_t reserve = 128 * 1024;
-        const auto end                          = reinterpret_cast<std::uintptr_t> (thread_stack_end());
-        if (end == 0)
-            return;
-        // On a small stack, keep half of what's left
-        const std::byte here {};
-        _stack_floor = end + std::min (reserve, (address_of (here) - end) / 2);
-    }
+    // Script calls nest on the C++ stack: a call past this limit throws
+    // instead of crashing. Set for the thread that runs the script.
+    StackLimit _stack_limit;
 
     // Remembers the stack's top and the running frame, and puts them back when
     // it goes out of scope, even if the code throws
@@ -467,8 +449,7 @@ private:
     // A missing argument is nil, and extra arguments are ignored. The caller
     // restores the stack.
     Value call_script (const Closure& closure, Value* args, std::size_t count) {
-        const std::byte here {};
-        if (address_of (here) < _stack_floor)
+        if (_stack_limit.reached())
             throw std::runtime_error ("stack overflow");
 
         const Function& f = *closure.function;

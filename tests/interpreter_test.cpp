@@ -2,6 +2,8 @@
 #include <sstream>
 #include <string_view>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -1561,6 +1563,70 @@ TEST (Interpreter, RunawayRecursionOnASmallThreadStackIsAnError) {
 
     EXPECT_EQ (result.error, "stack overflow");
     EXPECT_EQ (result.printed, "20\n");
+}
+#endif
+
+namespace {
+    // The deepest code of each kind that the parser allows, and what it prints
+    std::vector<std::pair<std::string, std::string>> deepest_programs() {
+        const auto repeat = [] (std::string_view text, int times) {
+            std::string out;
+            for (int i = 0; i < times; ++i)
+                out += text;
+            return out;
+        };
+        return {
+            { "print (" + repeat ("- ", 197) + "1)", "-1\n" },
+            { "var a = 1 print (a" + repeat (" + a", 197) + ")", "198\n" },
+            { "var s = \"\" " + repeat ("if true then ", 198) + "s = \"deep\"" + repeat (" end", 198) + " print (s)", "deep\n" },
+            { "print " + repeat ("(", 198) + "2" + repeat (")", 198), "2\n" },
+            { "var t = " + repeat ("{ ", 196) + "3" + repeat (" }", 196) + " print (len (t))", "1\n" },
+        };
+    }
+}
+
+TEST (Interpreter, TheDeepestCodeTheParserAllowsRuns) {
+    // Parsing, resolving and running all walk the tree recursively
+    for (const auto& [code, printed] : deepest_programs())
+        EXPECT_EQ (run (code), printed);
+}
+
+#if defined(__APPLE__) || defined(__linux__)
+TEST (Interpreter, DeepCodeOnASmallThreadStackRunsOrIsAnError) {
+    // Each level of parentheses goes through every precedence level of the
+    // parser, so on a small stack deep code can be too deep before the limit.
+    // 512 KB is the default for a new thread on macOS. A release build is safe
+    // on 128 KB, but a debug build needs about 384 KB to walk and destroy a
+    // tree 200 levels deep, which isn't checked.
+    struct Job {
+        std::vector<std::pair<std::string, std::string>> programs;
+        std::vector<std::string> results;
+    } job { deepest_programs(), {} };
+
+    pthread_attr_t attr;
+    pthread_attr_init (&attr);
+    pthread_attr_setstacksize (&attr, 512 * 1024);
+    pthread_t thread;
+    const auto body = [] (void* j) -> void* {
+        auto& job = *static_cast<Job*> (j);
+        for (const auto& program : job.programs) {
+            try {
+                job.results.push_back (run (program.first));
+            } catch (const std::runtime_error& e) {
+                job.results.push_back (e.what());
+            }
+        }
+        return nullptr;
+    };
+    ASSERT_EQ (pthread_create (&thread, &attr, body, &job), 0);
+    pthread_join (thread, nullptr);
+    pthread_attr_destroy (&attr);
+
+    ASSERT_EQ (job.results.size(), job.programs.size());
+    for (std::size_t i = 0; i < job.results.size(); ++i) {
+        if (job.results[i] != job.programs[i].second)
+            EXPECT_TRUE (job.results[i].ends_with (" nesting too deep")) << job.results[i];
+    }
 }
 #endif
 

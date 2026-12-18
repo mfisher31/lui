@@ -893,3 +893,65 @@ TEST (Parser, LoopInsideAFunctionInsideALoop) {
 TEST (Parser, StatementsMayFollowBreak) {
     EXPECT_NO_THROW (Parser::parse ("while a do break print (1) end", strings));
 }
+
+// ---------------------------------------------------------------------------
+// Nesting limit
+
+namespace {
+    std::string repeat (std::string_view text, int times) {
+        std::string out;
+        for (int i = 0; i < times; ++i)
+            out += text;
+        return out;
+    }
+
+    bool too_deep (std::string_view code) {
+        return program_error (code).ends_with (" nesting too deep");
+    }
+}
+
+TEST (Parser, HeightCountsTheLongestPathDown) {
+    auto program = Parser::parse ("print (1 + 2 * 3)", strings);
+    // ExprStmt, Call, Binary +, Binary *, Literal 3
+    EXPECT_EQ (program[0]->height, 5u);
+    program = Parser::parse ("if a then while b do x = 1 end end", strings);
+    // If, While, Assign, Literal
+    EXPECT_EQ (program[0]->height, 4u);
+}
+
+TEST (Parser, NestingUpToTheLimitIsAllowed) {
+    // 200 nodes on the longest path: ExprStmt, Call, then the rest
+    EXPECT_FALSE (too_deep ("print (" + repeat ("- ", 197) + "1)"));
+    EXPECT_FALSE (too_deep ("print (a" + repeat (" + a", 197) + ")"));
+    // If, then Assign and Literal
+    EXPECT_FALSE (too_deep (repeat ("if a then ", 198) + "x = 1" + repeat (" end", 198)));
+    // Parentheses make no nodes, but each one is a level of the parser's
+    // recursion, as are the whole script and the argument list
+    EXPECT_FALSE (too_deep ("print " + repeat ("(", 198) + "1" + repeat (")", 198)));
+}
+
+TEST (Parser, NestingPastTheLimitIsAnError) {
+    EXPECT_TRUE (too_deep ("print (" + repeat ("- ", 198) + "1)"));
+    EXPECT_TRUE (too_deep ("print (a" + repeat (" + a", 198) + ")"));
+    EXPECT_TRUE (too_deep (repeat ("if a then ", 199) + "x = 1" + repeat (" end", 199)));
+    EXPECT_TRUE (too_deep ("print " + repeat ("(", 199) + "1" + repeat (")", 199)));
+    EXPECT_EQ (program_error ("print (" + repeat ("- ", 198) + "1)"), "error:1:404 nesting too deep");
+}
+
+TEST (Parser, EveryKindOfNestingIsLimited) {
+    // Each of these crashed the parser, or the passes after it, before the limit
+    constexpr int deep = 100000;
+    EXPECT_TRUE (too_deep ("print " + repeat ("(", deep) + "1" + repeat (")", deep)));
+    EXPECT_TRUE (too_deep ("print (" + repeat ("- ", deep) + "1)"));
+    EXPECT_TRUE (too_deep ("print (" + repeat ("not ", deep) + "1)"));
+    EXPECT_TRUE (too_deep ("print (a" + repeat (" + a", deep) + ")"));
+    EXPECT_TRUE (too_deep ("print (a" + repeat (" or a", deep) + ")"));
+    EXPECT_TRUE (too_deep ("print (a" + repeat (" .. a", deep) + ")"));
+    EXPECT_TRUE (too_deep ("print (t" + repeat (".a", deep) + ")"));
+    EXPECT_TRUE (too_deep ("print (f" + repeat (" ()", deep) + ")"));
+    EXPECT_TRUE (too_deep ("x = " + repeat ("{ ", deep) + repeat ("}", deep)));
+    EXPECT_TRUE (too_deep ("x = " + repeat ("function () return ", deep) + "1" + repeat (" end", deep)));
+    EXPECT_TRUE (too_deep (repeat ("while a do ", deep) + repeat ("end ", deep)));
+    // Chains in parentheses add up along the path down
+    EXPECT_TRUE (too_deep ("print ((a" + repeat (" + a", 120) + ")" + repeat (" + a", 120) + ")"));
+}

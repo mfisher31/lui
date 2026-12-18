@@ -113,6 +113,7 @@ using ExprNode = std::variant<Literal, Unary, Binary, Logical, Function, TableCo
 
 struct Expr {
     ExprNode node;
+    uint32_t height { 1 }; // the most nodes on a path down from this one, itself included (set by the parser)
 };
 
 template <class Nd, typename... Args>
@@ -185,6 +186,7 @@ using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, I
 
 struct Stmt {
     StmtNode node;
+    uint32_t height { 1 }; // as for Expr, through the expressions and blocks it holds
 };
 
 namespace node {
