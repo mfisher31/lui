@@ -1,0 +1,34 @@
+# Lui
+
+A small, dynamically typed scripting language for realtime audio and user interfaces, written in C++20. Unreleased: there are no old versions to stay compatible with.
+
+## Build and Test
+
+```sh
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build -j8
+python3 scripts/format.py    # clang-format src/; run before committing
+```
+
+`build/lui script.lui` runs a script; `build/lui` alone starts the console.
+
+## Layout
+
+- `src/`: scanner, parser, resolver, syntax tree, tree-walking interpreter
+- `tests/`: GoogleTest, one file per component
+- `docs/`: Sphinx with MyST Markdown, built with `docs/.venv/bin/sphinx-build -W -b html docs docs/_build/html`
+- `editors/vscode/`: syntax highlighting
+
+## Code
+
+- Comments describe the code as it is now, never earlier versions or what it replaced.
+- A language change updates the docs, the Pygments lexer in `docs/conf.py`, and the VSCode grammar along with the code.
+
+## Docs
+
+- The audience is learners. Define terms before using them, walk through small examples step by step, and say why something is needed, not only what it does.
+- Headings use Capital Casing: "Stack Safety", not "Stack safety".
+- The language is "Lui" when named as a thing: "Lui is a small scripting language". Code keeps lowercase: `build/lui`, `.lui`, `lui::State`.
+- State the language's rules directly, without comparing it to other languages.
+- Describe only the current design.
