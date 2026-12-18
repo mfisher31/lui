@@ -8,6 +8,7 @@ The language as designed. Parts of it aren't implemented yet.
 grammar
 statements
 types
+static-types
 memory
 concurrency
 open-questions

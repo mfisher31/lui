@@ -4,7 +4,11 @@
 - **String literals:** more escape sequences, such as `\0`, `\r` and `\x41`; and whether single quotes are also allowed
 - **Short string length:** the cut-off for interning
 - **Coroutine syntax:** library functions (`coroutine.create`, `coroutine.resume`, `coroutine.yield`) or keywords built into the language (such as `yield`); and whether promises get an `await` keyword
-- **Native compilation:** ahead of time, before the program runs, or just in time, while it runs; and the code generator, such as LLVM
+- **Native compilation:** how scripts are compiled to machine code, once they have [static types](static-types.md):
+  - a code generator such as LLVM, which turns typed code into optimized machine code, and can process several array elements at once by itself. It's a large dependency, so it would be a build option, with the interpreter always available
+  - **just in time:** compiling inside the host when a script loads, on a thread other than the audio thread, while the interpreter runs the script until the compiled code is ready. Some platforms don't allow it: iOS never does, and on macOS the host app needs permission, which a plugin gets only if the app it runs in has it
+  - **ahead of time:** compiling scripts to a library when the host is built, so the host doesn't contain the code generator. It works everywhere, but scripts can't be changed while the host runs
+  - whether a bytecode virtual machine is still needed alongside the interpreter and compiled code
 - **Variable arguments:** a `...` parameter that collects extra arguments, expands into a call's argument list to forward them, and is read with count and index functions, without allocating; a named rest parameter (`...rest`) holding the extra arguments as a table, which allocates on every call; or both. Also whether `...` and multiple return values (`return a, b`) come together
 - **Methods and `self`:** how a function called through a table, as in `c.add (5)`, gets that table:
   - closures only: a function captures the table as a variable. Each object has its own closure for every method
@@ -28,3 +32,12 @@
   - loops that call a function for each step until it returns `nil`, so scripts can write their own iterators. Each step is a script call, and the function usually needs a closure to remember its position
 
   Also what happens when a loop changes the table it's walking: changing values of existing keys is safe, and adding or removing keys needs a rule
+- **Memory management with static types:** how memory is freed once every type is known ahead of time:
+  - keep the tracing garbage collector. It pauses the script while it runs, and compiled code needs to tell it where pointers are kept
+  - **reference counting:** each object counts the references to it, and is freed the moment the count reaches 0. There are no pauses, and the type checker can leave out most of the counting. Objects that refer to each other in a loop never reach 0, so they need weak references, which don't count, or a small collector just for loops
+  - **value semantics:** tables and records behave like numbers: assigning one makes an independent copy, made lazily, only when one of them changes. Nothing is ever shared, so reference counting always works. Sharing on purpose needs an explicit reference type
+  - **ownership:** every value has exactly one owner, and is freed when its owner goes out of scope. Other code borrows it, and the type checker proves no borrow outlives the owner. There are no pauses and no counting, but the rules are the hardest to learn and to implement
+
+  Also whether a `scoped` keyword frees or closes a value at the end of its block, whichever way memory is managed
+- **An `any` type:** a type that can hold a value of any type, for values from the host or from data read while running. Using one needs a check while running, such as `x is double`. Without it, every value's type is always known
+- **Generic functions:** functions that work on any element type, such as one `reverse` for `[int]` and `[string]`, written with a type parameter: `function reverse<T> (a: [T]): [T]`. Without them, only built-in functions such as `len` work on any array
