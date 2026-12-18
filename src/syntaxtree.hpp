@@ -92,7 +92,7 @@ struct Function {
     uint32_t frame_size { 0 };            // slots a call needs: parameters first, then locals
     std::vector<uint32_t> cell_params {}; // the parameters that live in a Cell
     std::vector<Capture> captures {};     // what it captures from the code around it
-    Closure shared {};                    // the function's value when it captures nothing
+    Closure shared { nullptr, 0, true };  // the function's value when it captures nothing: fixed, never collected
 };
 
 // `{ a, b, name = c, [key] = d }`: makes a new table. Entries are stored

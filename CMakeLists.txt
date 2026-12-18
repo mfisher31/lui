@@ -22,8 +22,16 @@ add_library(luicore STATIC
     src/parser.cpp
     src/resolver.cpp
     src/threadstack.cpp
+    src/heap.cpp
 )
 target_include_directories(luicore PUBLIC src)
+
+# Collects at every safe point, so a value the collector can't reach from a
+# root is freed right away, and tests that use it fail
+option(LUI_GC_STRESS "Collect garbage at every safe point" OFF)
+if(LUI_GC_STRESS)
+    target_compile_definitions(luicore PUBLIC LUI_GC_STRESS)
+endif()
 target_link_libraries(luicore PRIVATE lui_warnings)
 
 add_executable(lui src/main.cpp)

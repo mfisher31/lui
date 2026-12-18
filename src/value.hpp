@@ -28,6 +28,17 @@ struct NativeFunction;
 // capture, and never reaches a script
 using Variant = std::variant<std::monostate, int64_t, double, bool, const String*, const NativeFunction*, const Closure*, Table*, Cell*>;
 
+// The position of T in Variant
+template <class T, std::size_t I = 0>
+constexpr std::size_t variant_index_of() noexcept {
+    if constexpr (std::is_same_v<std::variant_alternative_t<I, Variant>, T>)
+        return I;
+    else
+        return variant_index_of<T, I + 1>();
+}
+template <class T>
+inline constexpr std::size_t variant_index = variant_index_of<T>();
+
 class Value {
 public:
     Value() = default;
@@ -89,6 +100,19 @@ public:
     constexpr bool is_script_function() const noexcept { return std::holds_alternative<const Closure*> (_value); }
 
     constexpr bool is_table() const noexcept { return std::holds_alternative<Table*> (_value); }
+    constexpr bool is_cell() const noexcept { return std::holds_alternative<Cell*> (_value); }
+
+    /** True for a value that refers to memory the garbage collector manages:
+        a string, a script function, a table or a cell. */
+    constexpr bool is_object() const noexcept {
+        // One read of the variant's index: it's checked on every binary operator
+        constexpr auto string = variant_index<const String*>, closure = variant_index<const Closure*>;
+        static_assert (variant_index<Table*> == closure + 1 && variant_index<Cell*> == closure + 2
+                           && closure + 3 == std::variant_size_v<Variant>,
+                       "the object types after Closure* must be last in the Variant");
+        const auto i = _value.index();
+        return i == string || i >= closure;
+    }
 
     /** The type's name as scripts see it, for error messages. */
     const char* type_name() const noexcept {

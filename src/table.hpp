@@ -8,8 +8,10 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
+#include "heap.hpp"
 #include "value.hpp"
 
 /** A table: maps any key to any value. Tables are mutable and shared, not
@@ -28,11 +30,30 @@
     the hash part the key stays in its slot holding nil, so removing keys while
     iterating is safe, and the slot is reclaimed when the hash part is rebuilt.
 
-    For now, the interpreter that made a table owns it until the interpreter
-    is destroyed. */
-class Table {
+    A table is a GcObject: the garbage collector frees it once nothing can
+    reach it. Its array and hash part are allocated from its heap. */
+class Table : public GcObject {
 public:
-    Table() = default;
+    explicit Table (Heap& heap) noexcept
+        : GcObject (GcObject::table), _heap (heap), _array (HeapAllocator<Value> (heap)) {}
+
+    ~Table() { free_nodes(); }
+
+    Table (const Table&)            = delete;
+    Table& operator= (const Table&) = delete;
+
+    /** Calls `visit` with every value the table holds: the array part's
+        values, and the hash part's keys and values, including keys that were
+        removed but still hold their slot. */
+    template <class Visit>
+    void for_each_value (Visit&& visit) const {
+        for (const Value& v : _array)
+            visit (v);
+        for (std::size_t i = 0; i < _capacity; ++i) {
+            visit (_nodes[i].key);
+            visit (_nodes[i].value);
+        }
+    }
 
     /** The value for `key`, or nil if there isn't one. */
     Value get (const Value& key) const {
@@ -130,8 +151,9 @@ private:
         Value value; // nil: the key was removed
     };
 
-    std::vector<Value> _array;
-    std::unique_ptr<Node[]> _nodes;
+    Heap& _heap;
+    std::vector<Value, HeapAllocator<Value>> _array;
+    Node* _nodes { nullptr };    // _capacity of them
     std::size_t _capacity { 0 }; // 0 or a power of two
     std::size_t _count { 0 };    // slots holding a key, removed keys included
 
@@ -194,10 +216,11 @@ private:
 
     // Rebuilds the hash part with `capacity` slots, dropping removed keys
     void rehash (std::size_t capacity) {
-        auto old                = std::move (_nodes);
+        Node* const old         = _nodes;
         const auto old_capacity = _capacity;
 
-        _nodes    = std::make_unique<Node[]> (capacity);
+        _nodes = static_cast<Node*> (_heap.allocate (capacity * sizeof (Node)));
+        std::uninitialized_default_construct_n (_nodes, capacity);
         _capacity = capacity;
         _count    = 0;
 
@@ -208,6 +231,15 @@ private:
             node       = old[i];
             ++_count;
         }
+        if (old != nullptr)
+            _heap.free (old, old_capacity * sizeof (Node)); // Values have no destructor to run
+    }
+
+    void free_nodes() noexcept {
+        if (_nodes != nullptr)
+            _heap.free (std::exchange (_nodes, nullptr), _capacity * sizeof (Node));
+        _capacity = 0;
+        _count    = 0;
     }
 
     // After the array part grows by one, moves the keys that now continue it

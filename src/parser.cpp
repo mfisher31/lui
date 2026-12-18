@@ -490,7 +490,7 @@ ExprPtr Parser::table_constructor() {
             expect (Token::rbracket, "']' after the key");
             expect (Token::assign, "'=' after the key");
         } else if (_current.type == Token::identifier && peek().type == Token::assign) {
-            entry.key = make_expr<Literal> (Value { _strings.intern (_current.lexeme) });
+            entry.key = make_expr<Literal> (Value { _strings.intern_fixed (_current.lexeme) });
             advance(); // the name
             advance(); // '='
         } else {
@@ -625,7 +625,7 @@ ExprPtr Parser::call() {
         } else if (_current.type == Token::dot) {
             advance();
             const Token name = expect (Token::identifier, "a field name after '.'");
-            auto key         = make_expr<Literal> (Value { _strings.intern (name.lexeme) });
+            auto key         = make_expr<Literal> (Value { _strings.intern_fixed (name.lexeme) });
             expr             = make_expr<Index> (std::move (expr), std::move (key));
         } else {
             return expr;
@@ -643,7 +643,7 @@ ExprPtr Parser::primary() {
     }
 
     if (_current.type == Token::string) {
-        const Value value { _strings.intern (string_value (_current)) };
+        const Value value { _strings.intern_fixed (string_value (_current)) };
         advance();
         return make_expr<Literal> (value);
     }

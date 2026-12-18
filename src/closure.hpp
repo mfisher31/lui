@@ -1,18 +1,22 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <new>
 
+#include "heap.hpp"
 #include "value.hpp"
 
 /** A variable that a function captured and that is reassigned after it was
     captured. It lives here instead of in a frame, so the code that declared it
     and every function that captured it share one variable, and it outlives the
     call that declared it. */
-struct Cell {
+struct Cell : GcObject {
+    explicit Cell (const Value& v) noexcept
+        : GcObject (GcObject::cell), value (v) {}
+
     Value value;
-    Cell* next { nullptr }; // the interpreter's list of every cell
 };
 
 /** A script function at run time: the code, plus what it captured.
@@ -22,26 +26,32 @@ struct Cell {
     the closure was made, or a Cell. The resolver decides which: a copy is
     enough when the variable can't change after it was captured.
 
-    How many there are is function->captures.size(). A function that captures
-    nothing has no Closure made for it: every evaluation uses the one in its
-    syntax tree node, Function::shared. */
-struct Closure {
+    A function that captures nothing has no Closure made for it: every
+    evaluation uses the one in its syntax tree node, Function::shared, which
+    is fixed, so the collector leaves it alone. */
+struct Closure : GcObject {
+    explicit Closure (const Function* f = nullptr, uint32_t captures = 0, bool is_fixed = false) noexcept
+        : GcObject (GcObject::closure, is_fixed), function (f), count (captures) {}
+
     const Function* function { nullptr };
-    Closure* next { nullptr }; // the interpreter's list of every closure it made
+    uint32_t count { 0 }; // how many captures follow: kept here, since the function's syntax tree may be freed first
 
     const Value* captures() const noexcept { return reinterpret_cast<const Value*> (this + 1); }
     Value* captures() noexcept { return reinterpret_cast<Value*> (this + 1); }
 
-    /** Makes a closure with room for `count` captures, all nil. Free it with destroy(). */
-    static Closure* create (const Function* function, std::size_t count) {
-        void* memory     = ::operator new (sizeof (Closure) + count * sizeof (Value));
-        Closure* closure = new (memory) Closure { function };
-        std::uninitialized_default_construct_n (closure->captures(), count);
-        return closure;
+    /** The bytes a closure with `count` captures takes. */
+    static constexpr std::size_t size_for (std::size_t count) noexcept {
+        return sizeof (Closure) + count * sizeof (Value);
     }
 
-    // Values and Closures have no destructor to run
-    static void destroy (Closure* closure) noexcept { ::operator delete (closure); }
+    /** Makes a closure in `heap` with room for `count` captures, all nil. */
+    static Closure* create (Heap& heap, const Function* function, std::size_t count) {
+        void* memory     = heap.allocate (size_for (count));
+        Closure* closure = new (memory) Closure (function, static_cast<uint32_t> (count));
+        std::uninitialized_default_construct_n (closure->captures(), count);
+        heap.add (closure);
+        return closure;
+    }
 };
 
 static_assert (alignof (Value) <= alignof (Closure) && sizeof (Closure) % alignof (Value) == 0);

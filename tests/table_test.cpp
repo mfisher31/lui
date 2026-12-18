@@ -17,7 +17,8 @@ namespace {
 
 TEST (Table, MissingKeysAreNil) {
     StringTable strings;
-    Table t;
+    Heap heap;
+    Table t { heap };
     EXPECT_TRUE (t.get (int64_t { 0 }).is_nil());
     EXPECT_TRUE (t.get (Value (-1)).is_nil());
     EXPECT_TRUE (t.get (key (strings, "x")).is_nil());
@@ -26,7 +27,8 @@ TEST (Table, MissingKeysAreNil) {
 }
 
 TEST (Table, KeysCountingFromZeroGoInTheArrayPart) {
-    Table t;
+    Heap heap;
+    Table t { heap };
     for (int64_t i = 0; i < 100; ++i)
         t.set (i, Value (i * 10));
     EXPECT_EQ (t.array_size(), 100u);
@@ -36,7 +38,8 @@ TEST (Table, KeysCountingFromZeroGoInTheArrayPart) {
 }
 
 TEST (Table, OtherIntKeysGoInTheHashPart) {
-    Table t;
+    Heap heap;
+    Table t { heap };
     t.set (int64_t { 5 }, Value (1));
     t.set (int64_t { -1 }, Value (2));
     EXPECT_EQ (t.array_size(), 0u);
@@ -46,7 +49,8 @@ TEST (Table, OtherIntKeysGoInTheHashPart) {
 }
 
 TEST (Table, HashKeysMoveToTheArrayPartWhenItReachesThem) {
-    Table t;
+    Heap heap;
+    Table t { heap };
     t.set (int64_t { 2 }, Value (30));
     t.set (int64_t { 1 }, Value (20));
     EXPECT_EQ (t.array_size(), 0u);
@@ -58,7 +62,8 @@ TEST (Table, HashKeysMoveToTheArrayPartWhenItReachesThem) {
 }
 
 TEST (Table, WholeNumberDoublesAreIntKeys) {
-    Table t;
+    Heap heap;
+    Table t { heap };
     t.set (Value (1.0), Value (true));
     t.set (Value (0.0), Value (false));
     EXPECT_EQ (t.array_size(), 2u);   // keys 0 and 1, in the array part
@@ -71,7 +76,8 @@ TEST (Table, WholeNumberDoublesAreIntKeys) {
 
 TEST (Table, StringKeys) {
     StringTable strings;
-    Table t;
+    Heap heap;
+    Table t { heap };
     t.set (key (strings, "freq"), Value (440));
     t.set (key (strings, "gain"), Value (0.5));
     EXPECT_EQ (t.get (key (strings, "freq")), Value (440));
@@ -81,7 +87,8 @@ TEST (Table, StringKeys) {
 
 TEST (Table, StringAndNumberKeysAreDifferent) {
     StringTable strings;
-    Table t;
+    Heap heap;
+    Table t { heap };
     t.set (key (strings, "1"), Value (1));
     t.set (Value (1), Value (2));
     EXPECT_EQ (t.get (key (strings, "1")), Value (1));
@@ -89,7 +96,8 @@ TEST (Table, StringAndNumberKeysAreDifferent) {
 }
 
 TEST (Table, BoolAndObjectKeys) {
-    Table t, other;
+    Heap heap;
+    Table t { heap }, other { heap };
     t.set (Value (true), Value (1));
     t.set (Value (false), Value (2));
     t.set (Value (&other), Value (3));
@@ -101,7 +109,8 @@ TEST (Table, BoolAndObjectKeys) {
 
 TEST (Table, ReplacingAValue) {
     StringTable strings;
-    Table t;
+    Heap heap;
+    Table t { heap };
     t.set (key (strings, "x"), Value (1));
     t.set (key (strings, "x"), Value (2));
     EXPECT_EQ (t.get (key (strings, "x")), Value (2));
@@ -109,7 +118,8 @@ TEST (Table, ReplacingAValue) {
 }
 
 TEST (Table, NilAndNanKeysAreErrors) {
-    Table t;
+    Heap heap;
+    Table t { heap };
     EXPECT_THROW (t.set (Value(), Value (1)), std::runtime_error);
     EXPECT_THROW (t.set (Value (std::numeric_limits<double>::quiet_NaN()), Value (1)), std::runtime_error);
     EXPECT_TRUE (t.get (Value()).is_nil());   // reading them is fine: there's nothing there
@@ -117,7 +127,8 @@ TEST (Table, NilAndNanKeysAreErrors) {
 
 TEST (Table, StoringNilRemovesAKey) {
     StringTable strings;
-    Table t;
+    Heap heap;
+    Table t { heap };
     t.set (key (strings, "x"), Value (1));
     t.set (key (strings, "x"), Value());
     EXPECT_TRUE (t.get (key (strings, "x")).is_nil());
@@ -126,7 +137,8 @@ TEST (Table, StoringNilRemovesAKey) {
 }
 
 TEST (Table, StoringNilAtTheEndShrinksTheArrayPart) {
-    Table t;
+    Heap heap;
+    Table t { heap };
     for (int64_t i = 0; i < 4; ++i)
         t.set (i, Value (i));
     t.set (int64_t { 1 }, Value());   // a hole in the middle stays
@@ -139,7 +151,8 @@ TEST (Table, StoringNilAtTheEndShrinksTheArrayPart) {
 
 TEST (Table, ManyKeysSurviveGrowing) {
     StringTable strings;
-    Table t;
+    Heap heap;
+    Table t { heap };
     for (int i = 0; i < 10000; ++i)
         t.set (key (strings, "k" + std::to_string (i)), Value (i));
     for (int i = 0; i < 10000; ++i)
@@ -150,7 +163,8 @@ TEST (Table, ManyKeysSurviveGrowing) {
 TEST (Table, RemovedKeysAreReclaimed) {
     // Adding and removing different keys over and over doesn't grow the table forever
     StringTable strings;
-    Table t;
+    Heap heap;
+    Table t { heap };
     for (int round = 0; round < 100; ++round) {
         for (int i = 0; i < 50; ++i)
             t.set (key (strings, "r" + std::to_string (round) + "_" + std::to_string (i)), Value (i));
@@ -162,7 +176,8 @@ TEST (Table, RemovedKeysAreReclaimed) {
 
 TEST (Table, ReserveAvoidsRehashing) {
     StringTable strings;
-    Table t;
+    Heap heap;
+    Table t { heap };
     t.reserve (10, 100);
     const auto capacity = t.hash_capacity();
     for (int i = 0; i < 100; ++i)
@@ -171,7 +186,8 @@ TEST (Table, ReserveAvoidsRehashing) {
 }
 
 TEST (Table, SetPositionalKeepsNil) {
-    Table t;
+    Heap heap;
+    Table t { heap };
     t.set_positional (0, Value (1));
     t.set_positional (1, Value());
     t.set_positional (2, Value (3));

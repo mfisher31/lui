@@ -1,3 +1,50 @@
 # Memory Management
 
-Memory is managed by a **tracing garbage collector**. An object is never freed while it can still be reached. Collection work only happens when something is allocated, so code that doesn't allocate never triggers the collector. The host program controls when collection runs, for example between audio blocks.
+Memory is managed by a **tracing garbage collector**. A script never frees anything itself. Strings, tables and functions are freed by the collector once nothing can reach them any more, and an object that can still be reached is never freed.
+
+## What Can Be Reached
+
+A value can be reached if the script could still use it:
+
+- It's in a global variable.
+- It's in a local variable, or a parameter, of a function that hasn't returned yet.
+- A function that can be reached captured it.
+- It's a key or a value in a table that can be reached.
+- It's part of an expression that is still being evaluated.
+
+Everything else is garbage. Two tables that refer to each other, but that nothing else refers to, are garbage too, and are freed together.
+
+```lui
+var keep = { "kept" }
+
+function make ()
+    var temp = { "made", "then dropped" }
+    return len (temp)
+end
+
+make ()
+```
+
+After `make` returns, its table can't be reached: `temp` was a local, and its function has returned. The table in `keep` can be reached through the global, so it stays.
+
+Strings written in a program's text, like `"kept"` above, are never collected: they live as long as the interpreter that parsed them.
+
+## When Collection Runs
+
+Collection only runs at a **safe point**: when a script function is called, and at the start of each pass of a `while` loop. It runs there only when enough memory has been allocated since the last collection. The amount is twice the memory still in use after that collection, and at least 256 KB.
+
+So code that doesn't allocate never collects. A loop that only does arithmetic on numbers runs without the collector ever starting, however long it runs.
+
+## Control from the Host
+
+The host program, the C++ program running the interpreter, controls collection with three functions on the interpreter:
+
+| Function | What it does |
+| --- | --- |
+| `collect ()` | Collects now, whatever has been allocated |
+| `set_automatic_collection (on)` | Turns collection at safe points on or off. It's on by default. |
+| `memory_in_use ()` | The bytes in use for strings, tables, functions and their contents |
+
+A collection pauses the script until it finishes, and the pause grows with the amount of memory still in use. A host with a realtime thread, such as an audio thread, can turn automatic collection off on that thread and call `collect ()` itself at times it chooses, for example between audio blocks. With automatic collection off, memory only shrinks when `collect ()` is called.
+
+Every block of memory comes from an allocator the host can supply when it creates the interpreter. Each block is aligned to 16 bytes.

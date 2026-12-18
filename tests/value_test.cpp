@@ -729,7 +729,8 @@ TEST (Value, PrintScriptFunction) {
 // Tables
 
 TEST (Value, Table) {
-    Table t;
+    Heap heap;
+    Table t { heap };
     Value v { &t };
     EXPECT_TRUE (v.is_table());
     EXPECT_FALSE (v.is_function());
@@ -739,7 +740,8 @@ TEST (Value, Table) {
 }
 
 TEST (Value, TablesAreEqualOnlyToThemselves) {
-    Table a, b;
+    Heap heap;
+    Table a { heap }, b { heap };
     EXPECT_TRUE (Value { &a } == Value { &a });
     EXPECT_FALSE (Value { &a } == Value { &b });
     EXPECT_FALSE (Value { &a } == Value());
@@ -747,7 +749,8 @@ TEST (Value, TablesAreEqualOnlyToThemselves) {
 }
 
 TEST (Value, PrintTable) {
-    Table t;
+    Heap heap;
+    Table t { heap };
     std::ostringstream out;
     out << Value { &t };
     EXPECT_EQ (out.str().rfind ("table: 0x", 0), 0u) << out.str();
