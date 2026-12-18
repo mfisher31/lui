@@ -1593,8 +1593,8 @@ TEST (Interpreter, TheDeepestCodeTheParserAllowsRuns) {
 
 #if defined(__APPLE__) || defined(__linux__)
 TEST (Interpreter, DeepCodeOnASmallThreadStackRunsOrIsAnError) {
-    // Each level of parentheses goes through every precedence level of the
-    // parser, so on a small stack deep code can be too deep before the limit.
+    // Each level of parentheses is several functions deep in the parser, so
+    // on a small stack deep code can be too deep before the limit.
     // 512 KB is the default for a new thread on macOS. A release build is safe
     // on 128 KB, but a debug build needs about 384 KB to walk and destroy a
     // tree 200 levels deep, which isn't checked.

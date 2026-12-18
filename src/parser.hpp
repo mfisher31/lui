@@ -71,17 +71,7 @@ private:
     ExprPtr table_constructor();
 
     ExprPtr expression();
-    ExprPtr logical_or();
-    ExprPtr logical_and();
-    ExprPtr bit_or();
-    ExprPtr bit_xor();
-    ExprPtr bit_and();
-    ExprPtr equality();
-    ExprPtr comparison();
-    ExprPtr shift();
-    ExprPtr concat();
-    ExprPtr additive();
-    ExprPtr multiplicative();
+    ExprPtr binary (int min_precedence);
     ExprPtr unary();
     ExprPtr call();
     ExprPtr primary();

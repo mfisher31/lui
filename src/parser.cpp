@@ -510,115 +510,79 @@ ExprPtr Parser::table_constructor() {
 
 ExprPtr Parser::expression() {
     const Nesting level { *this };
-    return logical_or();
+    return binary (1);
 }
 
-ExprPtr Parser::logical_or() {
-    auto expr = logical_and();
-    while (_current.type == Token::kw_or) {
-        advance();
-        expr = make_expr<Logical> (std::move (expr), Token::kw_or, logical_and());
+namespace {
+// How tightly each binary operator binds, from `or` (1) to `*` (11), or 0 for
+// a token that isn't one. Unary operators bind tighter than all of them.
+// `&`, `^` and `|` bind more loosely than `==`: x & mask == 0 is x & (mask == 0).
+int precedence (Token::Type type) {
+    switch (type) {
+        case Token::kw_or:
+            return 1;
+        case Token::kw_and:
+            return 2;
+        case Token::bit_or:
+            return 3;
+        case Token::bit_xor:
+            return 4;
+        case Token::bit_and:
+            return 5;
+        case Token::equal:
+        case Token::not_equal:
+            return 6;
+        case Token::less:
+        case Token::less_equal:
+        case Token::greater:
+        case Token::greater_equal:
+            return 7;
+        case Token::shift_left:
+        case Token::shift_right:
+            return 8;
+        case Token::concat:
+            return 9;
+        case Token::add:
+        case Token::subtract:
+            return 10;
+        case Token::multiply:
+        case Token::divide:
+        case Token::modulo:
+            return 11;
+        default:
+            return 0;
     }
-    return expr;
 }
+} // namespace
 
-ExprPtr Parser::logical_and() {
-    auto expr = bit_or();
-    while (_current.type == Token::kw_and) {
-        advance();
-        expr = make_expr<Logical> (std::move (expr), Token::kw_and, bit_or());
-    }
-    return expr;
-}
-
-// `&`, `^` and `|` bind more loosely than `==`: x & mask == 0 is x & (mask == 0)
-ExprPtr Parser::bit_or() {
-    auto expr = bit_xor();
-    while (_current.type == Token::bit_or) {
-        advance();
-        expr = make_expr<Binary> (std::move (expr), Token::bit_or, bit_xor());
-    }
-    return expr;
-}
-
-ExprPtr Parser::bit_xor() {
-    auto expr = bit_and();
-    while (_current.type == Token::bit_xor) {
-        advance();
-        expr = make_expr<Binary> (std::move (expr), Token::bit_xor, bit_and());
-    }
-    return expr;
-}
-
-ExprPtr Parser::bit_and() {
-    auto expr = equality();
-    while (_current.type == Token::bit_and) {
-        advance();
-        expr = make_expr<Binary> (std::move (expr), Token::bit_and, equality());
-    }
-    return expr;
-}
-
-ExprPtr Parser::equality() {
-    auto expr = comparison();
-    while (_current.type == Token::equal || _current.type == Token::not_equal) {
-        const auto op = _current.type;
-        advance();
-        expr = make_expr<Binary> (std::move (expr), op, comparison());
-    }
-    return expr;
-}
-
-ExprPtr Parser::comparison() {
-    auto expr = shift();
-    while (_current.type == Token::less || _current.type == Token::less_equal
-           || _current.type == Token::greater || _current.type == Token::greater_equal) {
-        const auto op = _current.type;
-        advance();
-        expr = make_expr<Binary> (std::move (expr), op, shift());
-    }
-    return expr;
-}
-
-ExprPtr Parser::shift() {
-    auto expr = concat();
-    while (_current.type == Token::shift_left || _current.type == Token::shift_right) {
-        const auto op = _current.type;
-        advance();
-        expr = make_expr<Binary> (std::move (expr), op, concat());
-    }
-    return expr;
-}
-
-// Right-associative: a .. b .. c is a .. (b .. c)
-ExprPtr Parser::concat() {
-    auto expr = additive();
-    if (_current.type == Token::concat) {
-        advance();
-        const Nesting level { *this };
-        return make_expr<Binary> (std::move (expr), Token::concat, concat());
-    }
-    return expr;
-}
-
-ExprPtr Parser::additive() {
-    auto expr = multiplicative();
-    while (_current.type == Token::add || _current.type == Token::subtract) {
-        const auto op = _current.type;
-        advance();
-        expr = make_expr<Binary> (std::move (expr), op, multiplicative());
-    }
-    return expr;
-}
-
-ExprPtr Parser::multiplicative() {
+// Operators that bind at least as tightly as `min_precedence`, and their
+// operands, by precedence climbing: the right operand takes only operators
+// that bind tighter, so a - b - c is (a - b) - c and a + b * c is a + (b * c).
+// `..` is right-associative, so its right operand also takes more `..`:
+// a .. b .. c is a .. (b .. c).
+ExprPtr Parser::binary (int min_precedence) {
     auto expr = unary();
-    while (_current.type == Token::multiply || _current.type == Token::divide || _current.type == Token::modulo) {
-        const auto op = _current.type;
+    while (true) {
+        const auto op   = _current.type;
+        const int level = precedence (op);
+        if (level == 0 || level < min_precedence)
+            return expr;
         advance();
-        expr = make_expr<Binary> (std::move (expr), op, unary());
+
+        ExprPtr rhs;
+        if (op == Token::concat) {
+            // The only recursion here that a long chain makes deeper
+            const Nesting nested { *this };
+            rhs = binary (level);
+        } else {
+            rhs = binary (level + 1);
+        }
+
+        if (op == Token::kw_and || op == Token::kw_or)
+            expr = make_expr<Logical> (std::move (expr), op, std::move (rhs));
+        else
+            expr = make_expr<Binary> (std::move (expr), op, std::move (rhs));
     }
-    return expr;
 }
 
 // Right-associative: the operand is itself a unary, so `- - x` and `not not x` nest

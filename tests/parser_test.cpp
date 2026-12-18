@@ -939,7 +939,7 @@ TEST (Parser, NestingPastTheLimitIsAnError) {
 }
 
 TEST (Parser, EveryKindOfNestingIsLimited) {
-    // Each of these crashed the parser, or the passes after it, before the limit
+    // Far past the limit, for each kind of nesting
     constexpr int deep = 100000;
     EXPECT_TRUE (too_deep ("print " + repeat ("(", deep) + "1" + repeat (")", deep)));
     EXPECT_TRUE (too_deep ("print (" + repeat ("- ", deep) + "1)"));
