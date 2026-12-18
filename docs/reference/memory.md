@@ -27,7 +27,7 @@ make ()
 
 After `make` returns, its table can't be reached: `temp` was a local, and its function has returned. The table in `keep` can be reached through the global, so it stays.
 
-Strings written in a program's text, like `"kept"` above, are never collected: they live as long as the interpreter that parsed them.
+Strings written in a program's text, like `"kept"` above, are never collected: they live as long as the state that ran them.
 
 ## When Collection Runs
 
@@ -37,7 +37,7 @@ So code that doesn't allocate never collects. A loop that only does arithmetic o
 
 ## Control from the Host
 
-The host program, the C++ program running the interpreter, controls collection with three functions on the interpreter:
+The host program, the C++ program running Lui, controls collection with three functions on its `lui::State`:
 
 | Function | What it does |
 | --- | --- |
@@ -47,4 +47,4 @@ The host program, the C++ program running the interpreter, controls collection w
 
 A collection pauses the script until it finishes, and the pause grows with the amount of memory still in use. A host with a realtime thread, such as an audio thread, can turn automatic collection off on that thread and call `collect ()` itself at times it chooses, for example between audio blocks. With automatic collection off, memory only shrinks when `collect ()` is called.
 
-Every block of memory comes from an allocator the host can supply when it creates the interpreter. Each block is aligned to 16 bytes.
+Every block of memory comes from an allocator the host can supply when it creates the state. Each block is aligned to 16 bytes.

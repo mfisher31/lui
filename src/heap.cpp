@@ -3,6 +3,8 @@
 #include "closure.hpp"
 #include "table.hpp"
 
+namespace lui {
+
 Heap::~Heap() {
     while (_objects != nullptr)
         destroy (std::exchange (_objects, _objects->next));
@@ -41,3 +43,5 @@ void Heap::destroy (GcObject* object) noexcept {
             break;
     }
 }
+
+} // namespace lui

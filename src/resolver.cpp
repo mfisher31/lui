@@ -9,6 +9,8 @@
 
 #include "resolver.hpp"
 
+namespace lui {
+
 namespace resolver {
 namespace {
 
@@ -323,3 +325,5 @@ void resolve (Expr& expr) {
 }
 
 } // namespace resolver
+
+} // namespace lui

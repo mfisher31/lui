@@ -3,6 +3,8 @@
 
 #include "scanner.hpp"
 
+namespace lui {
+
 namespace {
 constexpr std::array<std::pair<std::string_view, Token::Type>, 18> keywords { { { "var", Token::kw_var },
                                                                                 { "true", Token::kw_true },
@@ -238,3 +240,5 @@ Token Scanner::identifier() {
     }
     return make (Token::identifier);
 }
+
+} // namespace lui

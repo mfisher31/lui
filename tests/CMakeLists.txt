@@ -17,7 +17,14 @@ add_executable(lui_tests
     value_test.cpp
     gc_test.cpp
 )
+# The tests check internals too
+target_include_directories(lui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lui_tests PRIVATE luicore lui_warnings GTest::gtest_main)
 
 include(GoogleTest)
 gtest_discover_tests(lui_tests)
+
+# Uses only the public API, with only include/ on its include path, as a host would
+add_executable(lui_host_tests state_test.cpp)
+target_link_libraries(lui_host_tests PRIVATE luicore lui_warnings GTest::gtest_main)
+gtest_discover_tests(lui_host_tests)

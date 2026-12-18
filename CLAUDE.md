@@ -15,7 +15,8 @@ python3 scripts/format.py    # clang-format src/; run before committing
 
 ## Layout
 
-- `src/`: scanner, parser, resolver, syntax tree, tree-walking interpreter
+- `include/lui/`: the public API for hosts, such as `lui::State`
+- `src/`: the implementation: scanner, parser, resolver, syntax tree, state, garbage collector, tree-walking interpreter
 - `tests/`: GoogleTest, one file per component
 - `docs/`: Sphinx with MyST Markdown, built with `docs/.venv/bin/sphinx-build -W -b html docs docs/_build/html`
 - `editors/vscode/`: syntax highlighting
@@ -23,6 +24,8 @@ python3 scripts/format.py    # clang-format src/; run before committing
 ## Code
 
 - Comments describe the code as it is now, never earlier versions or what it replaced.
+- Public headers in `include/lui/` expose only what a host needs. Never make something public because an internal type uses it: keep it behind `State::Impl`, a d-pointer or a friend. Don't assume what hosts will need.
+- Everything is in `namespace lui`.
 - A language change updates the docs, the Pygments lexer in `docs/conf.py`, and the VSCode grammar along with the code.
 
 ## Docs

@@ -20,96 +20,44 @@
 #include <variant>
 #include <vector>
 
+#include "callstack.hpp"
 #include "closure.hpp"
 #include "heap.hpp"
+#include "stateimpl.hpp"
 #include "stringtable.hpp"
 #include "syntaxtree.hpp"
 #include "table.hpp"
 #include "threadstack.hpp"
 #include "value.hpp"
 
-class Interpreter;
+namespace lui {
 
-namespace {
-// print (a, b, ...): writes each argument as `print` shows it, separated
-// by tabs, then a newline. Returns nil.
-Value native_print (Interpreter& i, std::span<const Value> args);
-Value native_len (Interpreter&, std::span<const Value>);
-} // namespace
-
-constexpr std::array<NativeFunction, 2> s_funcs { {
-    { "print", &native_print },
-    { "len", &native_len },
-} };
-
+/** The tree-walking engine: runs a syntax tree directly, on a state's call
+    stack. It holds nothing of its own, so one can be made for each run. */
 class Interpreter {
 public:
-    /** An interpreter writing `print` output to `out`, taking its memory
-        from `allocator`, which must outlive it. */
-    explicit Interpreter (std::ostream& out = std::cout, Allocator& allocator = default_allocator())
-        : _out (out), _heap (allocator) {
-        for (const auto& f : s_funcs)
-            _global_values[define_global (f.name)] = &f;
-    }
+    explicit Interpreter (State::Impl& state) noexcept
+        : _state (state), _stack (state.stack), _top (_stack.top), _limit_slot (_stack.limit_slot) {}
+
+    ~Interpreter() { _stack.top = _top; }
 
     Interpreter (const Interpreter&)            = delete;
     Interpreter& operator= (const Interpreter&) = delete;
 
-    std::ostream& out() noexcept { return _out; }
-
-    /** The table string values are interned in. Parse with it, so the
-        program's string literals are fixed there, and live as long as this
-        interpreter. */
-    StringTable& strings() noexcept { return _strings; }
-
     /** Runs a program and returns its result: the value of its `return`, or
         nil if it doesn't return one. Top-level variables stay defined after
-        it returns. The result is kept from the garbage collector until the
-        next run. The program must have been resolved, as Parser::parse does,
-        with this interpreter's strings(). */
+        it returns. The program must have been resolved, as Parser::parse
+        does, with the state's strings(). */
     Value run (const Program& program) {
-        _stack_limit = StackLimit(); // the thread may not be the one that made the interpreter
-        _result      = Value();
-
         // The program's own frame, for locals in its blocks
-        StackScope scope { *this };
+        Scope scope { *this };
         enter (scope.base, 0, program.frame_size, nullptr);
         for (const auto& stmt : program) {
             if (auto outcome = execute (*stmt))
-                return _result = outcome.value;
+                return outcome.value;
         }
         return Value();
     }
-
-    /** Frees every object and string that can't be reached any more. The
-        roots it starts from are the value stack, which holds every frame and
-        every value an expression is still using, the globals, and the last
-        result of run(). */
-    [[gnu::noinline]] void collect() {
-        for (const Value* v = _stack; v < _top; ++v)
-            mark (*v);
-        for (const Value& v : _global_values)
-            mark (v);
-        mark (_result);
-
-        while (! _gray.empty()) {
-            const GcObject* object = _gray.back();
-            _gray.pop_back();
-            trace (*object);
-        }
-
-        _heap.sweep();
-        _strings.sweep();
-        _heap.reset_threshold();
-    }
-
-    /** Whether collections start on their own, at a safe point once enough
-        memory is in use. On by default. A host can turn it off, for example
-        on an audio thread, and call collect() at times it chooses. */
-    void set_automatic_collection (bool on) noexcept { _automatic = on; }
-
-    /** Bytes of memory in use for objects, strings and their storage. */
-    std::size_t memory_in_use() const noexcept { return _heap.in_use(); }
 
     /** What running a statement leads to: carrying on with the next one, or
         jumping out of the blocks around it. A `return` stops every block up to
@@ -186,19 +134,19 @@ public:
             case Binding::local_cell:
                 if (va.is_function) {
                     // The function can capture its own name, so the cell comes first
-                    Cell* cell              = new_cell (Value());
+                    Cell* cell              = _state.new_cell (Value());
                     _frame[va.binding.slot] = cell;
                     cell->value             = evaluate (*va.init);
                 } else {
-                    _frame[va.binding.slot] = new_cell (evaluate (*va.init));
+                    _frame[va.binding.slot] = _state.new_cell (evaluate (*va.init));
                 }
                 break;
             default: {
                 // Evaluated first: if it throws, the global isn't defined
                 Value value = evaluate (*va.init);
                 if (va.binding.slot == Binding::unbound)
-                    va.binding.slot = define_global (va.name);
-                _global_values[va.binding.slot] = value;
+                    va.binding.slot = _state.define_global (va.name);
+                _state.global_values[va.binding.slot] = value;
                 break;
             }
         }
@@ -220,8 +168,8 @@ public:
                 break;
             default: // never a plain capture: assigning a captured variable gives it a cell
                 if (a.binding.slot == Binding::unbound)
-                    a.binding.slot = find_global (a.name, "cannot assign undefined variable '");
-                _global_values[a.binding.slot] = value;
+                    a.binding.slot = _state.find_global (a.name, "cannot assign undefined variable '");
+                _state.global_values[a.binding.slot] = value;
                 break;
         }
         return {};
@@ -278,8 +226,8 @@ public:
                 break;
         }
         if (var.binding.slot == Binding::unbound)
-            var.binding.slot = find_global (var.name, "undefined variable '");
-        return _global_values[var.binding.slot];
+            var.binding.slot = _state.find_global (var.name, "undefined variable '");
+        return _state.global_values[var.binding.slot];
     }
 
     Value operator() (const Literal& l) {
@@ -358,7 +306,7 @@ public:
         if (f.captures.empty())
             return Value (&f.shared);
 
-        Closure* closure = Closure::create (_heap, &f, f.captures.size());
+        Closure* closure = Closure::create (_state.heap, &f, f.captures.size());
 
         // A captured cell is copied like any other value: it's the slot's content
         Value* to = closure->captures();
@@ -383,7 +331,7 @@ public:
     // The table stays on the stack while its entries are evaluated, and so
     // does each key while its value is.
     Value operator() (const TableConstructor& node) {
-        Table* table     = new_table();
+        Table* table     = _state.new_table();
         Value* const top = _top;
         root (table);
         table->reserve (node.positional, node.entries.size() - node.positional);
@@ -429,127 +377,80 @@ public:
         // collected. The arguments are evaluated straight onto the stack after
         // it: for a script function they're already in place as the first
         // slots of its frame.
-        StackScope scope { *this };
+        Scope scope { *this };
         push (f);
         Value* const args = _top;
         for (const auto& arg : c.args)
             push (evaluate (*arg));
 
-        if (f.is_native_function())
-            return f.as_native_function()->fn (*this, { args, c.args.size() });
+        if (f.is_native_function()) {
+            _stack.top = _top; // a native function can collect
+            return f.as_native_function()->fn (_state, { args, c.args.size() });
+        }
         return call_script (*f.as_script_function(), args, c.args.size());
     }
 
 private:
-    std::ostream& _out;
+    State::Impl& _state;
+    CallStack& _stack;
 
-    // Every object, string and container below is allocated from the heap, so
-    // it's declared first and destroyed last
-    Heap _heap;
-    StringTable _strings { _heap };
+    // The call stack's top, the running frame and function, kept here while
+    // running, where they're one step away instead of two. The call stack's
+    // own top is brought up to date wherever the collector can run: at a
+    // safe point, a native call, and when the engine is done.
+    Value* _top;                         // one past the last slot in use
+    Value* _frame { _stack.bottom };     // the running frame's slots
+    const Closure* _closure { nullptr }; // the running function; null in a program itself
+    Value* const _limit_slot;
 
-    // Globals are numbered in the order they're defined. A node that uses one
-    // finds its number by name the first time it runs, and keeps it in its
-    // binding, so after that it's read like a local, by index. Numbers are
-    // never reused, since nothing undefines a global. This is why a program
-    // must only be run by the interpreter it was parsed for.
-    // Names are fixed strings, so they're never collected.
-    using GlobalSlots = std::unordered_map<const String*, uint32_t, std::hash<const String*>, std::equal_to<>,
-                                           HeapAllocator<std::pair<const String* const, uint32_t>>>;
-    GlobalSlots _global_slots { 0, std::hash<const String*> {}, std::equal_to<> {}, GlobalSlots::allocator_type (_heap) };
-    std::vector<Value, HeapAllocator<Value>> _global_values { HeapAllocator<Value> (_heap) };
-
-    // The global's slot, a new one holding nil if it isn't defined yet
-    uint32_t define_global (std::string_view name) {
-        const String* key      = _strings.intern_fixed (name);
-        const auto [it, added] = _global_slots.try_emplace (key, static_cast<uint32_t> (_global_values.size()));
-        if (added)
-            _global_values.emplace_back();
-        return it->second;
-    }
-
-    // The slot of a global that has to be defined already. `error` begins the
-    // message for one that isn't, and the name and a closing quote follow.
-    uint32_t find_global (const std::string& name, std::string_view error) const {
-        const String* key = _strings.find (name);
-        const auto it     = key == nullptr ? _global_slots.end() : _global_slots.find (key);
-        if (it == _global_slots.end())
-            throw std::runtime_error (std::string (error) + name + "'");
-        return it->second;
-    }
-
-    // The last result of run(), kept from the collector until the next run
-    Value _result;
-
-    // Objects marked but not yet traced while collecting. It keeps its
-    // capacity between collections, so it rarely allocates.
-    std::vector<const GcObject*> _gray;
-
-    bool _automatic { true }; // whether safe points collect on their own
-
-    // Every frame's slots, one frame after another, with the arguments of the
-    // calls being prepared in between. The size is fixed, so calls never
-    // allocate and pointers into it stay good. It's left uninitialized: only
-    // the slots below _top hold values, and the memory above it isn't touched.
-    static constexpr std::size_t stack_size = std::size_t { 1 } << 18; // in values: 4 MB
-    std::unique_ptr<std::byte[]> _stack_memory { std::make_unique_for_overwrite<std::byte[]> (stack_size * sizeof (Value)) };
-    Value* const _stack { reinterpret_cast<Value*> (_stack_memory.get()) };
-    Value* _top { _stack };              // one past the last slot in use
-    Value* _frame { _stack };            // the running frame's slots
-    const Closure* _closure { nullptr }; // the running function; null in the program itself
-
-    // Script calls nest on the C++ stack: a call past this limit throws
-    // instead of crashing. Set for the thread that runs the script.
-    StackLimit _stack_limit;
-
-    // Remembers the stack's top and the running frame, and puts them back when
-    // it goes out of scope, even if the code throws
-    struct StackScope {
-        Interpreter& interp;
+    // Remembers the top and the running frame, and puts them back when it
+    // goes out of scope, even if the code throws
+    struct Scope {
+        Interpreter& in;
         Value* const base; // the top on entry: where the new values start
         Value* const frame;
         const Closure* const closure;
 
-        explicit StackScope (Interpreter& in) noexcept
-            : interp (in), base (in._top), frame (in._frame), closure (in._closure) {}
-        ~StackScope() {
-            interp._top     = base;
-            interp._frame   = frame;
-            interp._closure = closure;
+        explicit Scope (Interpreter& i) noexcept
+            : in (i), base (i._top), frame (i._frame), closure (i._closure) {}
+        ~Scope() {
+            in._top     = base;
+            in._frame   = frame;
+            in._closure = closure;
         }
-        StackScope (const StackScope&)            = delete;
-        StackScope& operator= (const StackScope&) = delete;
+        Scope (const Scope&)            = delete;
+        Scope& operator= (const Scope&) = delete;
     };
 
-    // Checked pushes and frames stop this far short of the stack's end, so
-    // there's always room to root values without checking. Expressions nest
-    // at most 200 levels, and each level roots at most 3 values, so one
-    // function body roots fewer than 600 between two checked pushes.
-    static constexpr std::size_t root_headroom = 1024;
-    Value* const _stack_limit_slot { _stack + stack_size - root_headroom };
-
     void push (const Value& value) {
-        if (_top >= _stack_limit_slot)
+        if (_top >= _limit_slot)
             throw std::runtime_error ("stack overflow");
         std::construct_at (_top++, value);
     }
 
     // Puts a value on the stack so the collector can reach it while more code
-    // is evaluated. Doesn't check for room: root_headroom guarantees it.
+    // is evaluated. Doesn't check for room: CallStack::root_headroom
+    // guarantees it.
     void root (const Value& value) noexcept {
         std::construct_at (_top++, value);
     }
 
-    // Makes the `size` slots at `base` the running frame. The first `filled`
+    // Makes the `count` slots at `base` the running frame. The first `filled`
     // already hold values, and the rest become nil.
-    void enter (Value* base, std::size_t filled, std::size_t size, const Closure* closure) {
-        if (base > _stack_limit_slot || size > static_cast<std::size_t> (_stack_limit_slot - base))
+    void enter (Value* base, std::size_t filled, std::size_t count, const Closure* running) {
+        if (base > _limit_slot || count > static_cast<std::size_t> (_limit_slot - base))
             throw std::runtime_error ("stack overflow");
-        for (std::size_t i = filled; i < size; ++i)
+        for (std::size_t i = filled; i < count; ++i)
             std::construct_at (base + i);
-        _top     = base + size;
+        _top     = base + count;
         _frame   = base;
-        _closure = closure;
+        _closure = running;
+    }
+
+    // See State::Impl::safe_point
+    void safe_point() {
+        _stack.top = _top;
+        _state.safe_point();
     }
 
     // Runs the statements of a block. Its locals already have their slots in
@@ -567,13 +468,13 @@ private:
     // A missing argument is nil, and extra arguments are ignored. The caller
     // restores the stack.
     Value call_script (const Closure& closure, Value* args, std::size_t count) {
-        if (_stack_limit.reached())
+        if (_stack.limit.reached())
             throw std::runtime_error ("stack overflow");
 
         const Function& f = *closure.function;
         enter (args, std::min (count, f.args.size()), f.frame_size, &closure);
         for (const uint32_t slot : f.cell_params)
-            _frame[slot] = new_cell (_frame[slot]);
+            _frame[slot] = _state.new_cell (_frame[slot]);
         safe_point();
 
         for (const auto& stmt : f.body) {
@@ -581,72 +482,6 @@ private:
                 return outcome.value;
         }
         return Value();
-    }
-
-    Cell* new_cell (const Value& value) {
-        return _heap.make<Cell> (value);
-    }
-
-    // A new, empty table, in this interpreter's heap
-    Table* new_table() {
-        return _heap.make<Table> (_heap);
-    }
-
-    // A place where the garbage collector may run: entering a script
-    // function, and each pass of a loop. Everything still in use is reachable
-    // from the roots there: a value held in a C++ variable while more code is
-    // evaluated is pushed on the stack first. Collects only once enough
-    // memory is in use, so code that doesn't allocate never collects.
-    // Kept small so it can sit inside the hottest loops: the collection itself
-    // is a call out of line, taken rarely
-    void safe_point() {
-#ifdef LUI_GC_STRESS
-        if (_automatic) // collect at every safe point, to find values that aren't reachable from a root
-            collect();
-#else
-        if (_automatic && _heap.collection_due()) [[unlikely]]
-            collect();
-#endif
-    }
-
-    // Marks a value's string or object as reachable. An object is traced
-    // later, from _gray, so deep structures don't recurse on the C++ stack.
-    void mark (const Value& v) {
-        const GcObject* object;
-        if (v.is_string()) {
-            v.as_string()->mark();
-            return;
-        } else if (v.is_table()) {
-            object = v.as_table();
-        } else if (v.is_script_function()) {
-            object = v.as_script_function();
-        } else if (v.is_cell()) {
-            object = v.as_cell();
-        } else {
-            return;
-        }
-        if (! object->marked && ! object->fixed) {
-            object->marked = true;
-            _gray.push_back (object);
-        }
-    }
-
-    // Marks everything an object holds
-    void trace (const GcObject& object) {
-        switch (object.kind) {
-            case GcObject::table:
-                static_cast<const Table&> (object).for_each_value ([this] (const Value& v) { mark (v); });
-                break;
-            case GcObject::closure: {
-                const auto& closure = static_cast<const Closure&> (object);
-                for (uint32_t i = 0; i < closure.count; ++i)
-                    mark (closure.captures()[i]);
-                break;
-            }
-            case GcObject::cell:
-                mark (static_cast<const Cell&> (object).value);
-                break;
-        }
     }
 
     // The operand of a bitwise operator, which has to be an int
@@ -736,7 +571,7 @@ private:
         if (a.size() + b.size() > std::numeric_limits<uint32_t>::max())
             throw std::runtime_error ("string too long");
 
-        return _strings.intern (a, b);
+        return _state.strings().intern (a, b);
     }
 
     // int op int, wrapping on overflow. Done on uint64_t because unsigned
@@ -771,29 +606,4 @@ private:
     }
 };
 
-namespace {
-// print (a, b, ...): writes each argument as `print` shows it, separated
-// by tabs, then a newline. Returns nil.
-Value native_print (Interpreter& i, std::span<const Value> args) {
-    auto& out = i.out();
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        if (i > 0)
-            out << '\t';
-        out << args[i];
-    }
-    out << std::endl;
-    return Value();
-}
-
-Value native_len (Interpreter&, std::span<const Value> args) {
-    if (args.empty())
-        throw std::runtime_error ("len expects 1 argument");
-    const Value& v = args.front();
-    if (v.is_table())
-        return static_cast<int64_t> (v.as_table()->array_size());
-    if (v.is_string())
-        return static_cast<int64_t> (v.as_string()->length());
-    throw std::runtime_error (std::format ("attempt to get length of a {} value", v.type_name()));
-}
-
-} // namespace
+} // namespace lui

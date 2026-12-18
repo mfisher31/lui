@@ -7,6 +7,8 @@
 #    include <pthread.h>
 #endif
 
+namespace lui {
+
 const std::byte* thread_stack_end() noexcept {
 #if defined(_WIN32)
     ULONG_PTR low = 0, high = 0;
@@ -29,3 +31,5 @@ const std::byte* thread_stack_end() noexcept {
     return nullptr;
 #endif
 }
+
+} // namespace lui

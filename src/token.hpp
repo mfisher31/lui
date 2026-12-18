@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string_view>
 
+namespace lui {
+
 struct Token {
     enum Type {
         add,
@@ -83,3 +85,5 @@ struct Token {
     std::string_view lexeme;
     uint32_t position;
 };
+
+} // namespace lui

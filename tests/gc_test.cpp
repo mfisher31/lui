@@ -11,8 +11,10 @@
 #include <gtest/gtest.h>
 
 #include "heap.hpp"
-#include "interpreter.hpp"
+#include "stateimpl.hpp"
 #include "parser.hpp"
+
+using namespace lui;
 
 // Counts calls to the global operator new while `counting` is on, to check
 // that running a script takes all its memory from the interpreter's heap
@@ -56,22 +58,23 @@ namespace {
         }
     };
 
-    // An interpreter that keeps the programs it runs, since functions point
-    // into them, and returns what each run printed
+    // A state that returns what each run printed
     class Session {
     public:
         explicit Session (Allocator& allocator = default_allocator())
-            : interpreter (out, allocator) {}
+            : state (allocator), interpreter (impl (state)) {
+            state.set_output (out);
+        }
 
         std::string run (std::string_view code) {
             out.str ("");
-            interpreter.run (programs.emplace_back (Parser::parse (code, interpreter.strings())));
+            interpreter.run (code);
             return out.str();
         }
 
         std::ostringstream out;
-        Interpreter interpreter;
-        std::vector<Program> programs;
+        State state;
+        State::Impl& interpreter;
     };
 }
 
@@ -171,7 +174,8 @@ TEST (Gc, TemporariesInExpressionsSurvive) {
 }
 
 TEST (Gc, TheLastResultSurvivesUntilTheNextRun) {
-    Interpreter interpreter;
+    State state;
+    auto& interpreter = impl (state);
     const auto program = Parser::parse ("return { \"made\" .. 1 }", interpreter.strings());
     const Value result = interpreter.run (program);
     interpreter.collect();

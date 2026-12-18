@@ -8,6 +8,8 @@
 #include "heap.hpp"
 #include "value.hpp"
 
+namespace lui {
+
 /** A variable that a function captured and that is reassigned after it was
     captured. It lives here instead of in a frame, so the code that declared it
     and every function that captured it share one variable, and it outlives the
@@ -56,3 +58,5 @@ struct Closure : GcObject {
 
 static_assert (alignof (Value) <= alignof (Closure) && sizeof (Closure) % alignof (Value) == 0);
 static_assert (std::is_trivially_destructible_v<Closure> && std::is_trivially_destructible_v<Value>);
+
+} // namespace lui

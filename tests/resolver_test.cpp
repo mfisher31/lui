@@ -5,6 +5,8 @@
 
 #include "parser.hpp"
 
+using namespace lui;
+
 // Parser::parse runs the resolver, so these tests parse code and check the
 // bindings it left on the syntax tree.
 

@@ -6,7 +6,7 @@ This page explains how Lui's collector works: how it finds garbage, when it runs
 
 ## Heap Objects
 
-Memory that a running script allocates is in the **heap**. Each interpreter has its own. The heap holds three kinds of **object**:
+Memory that a running script allocates is in the **heap**. Each state has its own. The heap holds three kinds of **object**:
 
 - **tables**
 - **closures**, the values of functions that capture variables
@@ -29,7 +29,7 @@ The collector is a **mark and sweep** collector. It works in two phases.
 
 **Mark.** It starts from the **roots**, the values the interpreter can use directly:
 
-- the value stack, which holds every local variable of every call in progress, and every value an expression is still using
+- the call stack, which holds every local variable of every call in progress, and every value an expression is still using
 - the global variables
 - the last result returned to the host
 
@@ -91,9 +91,9 @@ The interpreter evaluates the left side first, and gets the string `"left "`. Th
 
 So the interpreter follows one rule:
 
-> A value held in a C++ variable while more code is evaluated must be pushed on the value stack first.
+> A value held in a C++ variable while more code is evaluated must be pushed on the call stack first.
 
-The value stack is a root, so anything on it survives a collection. These places follow the rule:
+The call stack is a root, so anything on it survives a collection. These places follow the rule:
 
 | Expression or statement | What's pushed |
 | --- | --- |
@@ -118,11 +118,11 @@ The same goes for the names of global variables. Strings made while the script r
 
 Every block of memory the heap uses comes from an **allocator**, an object with two functions: one that hands out a block of a given size, and one that takes it back. That includes objects, strings, the storage inside tables, and the string table itself. Every block is aligned to 16 bytes, so any value can be stored in it.
 
-The host can give the interpreter its own allocator, for example one that hands out memory from a pool reserved in advance. That matters for realtime threads, where asking the operating system for memory can take an unpredictable amount of time.
+The host can give the state its own allocator, for example one that hands out memory from a pool reserved in advance. That matters for realtime threads, where asking the operating system for memory can take an unpredictable amount of time.
 
 Only a few things don't come from the allocator, and none of them allocate while a script runs:
 
-- the value stack, allocated once when the interpreter is created
+- the call stack, allocated once when the state is created
 - the gray list, which keeps its size between collections
 - the parser and the syntax tree
 

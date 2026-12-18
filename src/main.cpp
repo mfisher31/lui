@@ -1,29 +1,23 @@
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <sstream>
 #include <string>
-#include <vector>
 
-#include "interpreter.hpp"
+#include <lui/state.hpp>
+
 #include "parser.hpp"
+#include "stateimpl.hpp"
 
 namespace fs = std::filesystem;
 
 namespace {
 int run_file (const fs::path& path) {
-    std::ifstream input { path };
-    if (! fs::is_regular_file (path) || ! input) {
+    if (! fs::is_regular_file (path)) {
         std::cerr << "lui: cannot open " << path.string() << std::endl;
         return 1;
     }
-    std::ostringstream code;
-    code << input.rdbuf();
-
     try {
-        Interpreter interp;
-        auto program = Parser::parse (code.str(), interp.strings());
-        interp.run (program);
+        lui::State state;
+        state.run_file (path);
     } catch (const std::exception& e) {
         std::cerr << path.string() << ": " << e.what() << std::endl;
         return 1;
@@ -34,11 +28,8 @@ int run_file (const fs::path& path) {
 // Reads one line at a time and runs it. Variables carry over between lines.
 // A line that is a single expression has its value printed.
 int repl() {
-    Interpreter interp;
-    // Every line's syntax tree is kept until the REPL exits: a function defined
-    // on one line points into that line's tree and may be called on any later line.
-    std::vector<Program> programs;
-    std::vector<ExprPtr> expressions;
+    lui::State state;
+    auto& contents = impl (state);
     std::string line;
     while (true) {
         std::cout << "> " << std::flush;
@@ -50,20 +41,18 @@ int repl() {
 
         // Only a parse failure falls through to statements; an error while
         // evaluating is reported like any other.
-        ExprPtr expr;
+        lui::ExprPtr expr;
         try {
-            expr = Parser::parse_expression (line, interp.strings());
+            expr = lui::Parser::parse_expression (line, contents.strings());
         } catch (const std::exception&) {
         }
 
         try {
             if (expr) {
-                const auto& kept = expressions.emplace_back (std::move (expr));
-                std::cout << interp.evaluate (*kept) << std::endl;
+                std::cout << contents.evaluate (std::move (expr)) << std::endl;
                 continue;
             }
-            const auto& program = programs.emplace_back (Parser::parse (line, interp.strings()));
-            interp.run (program);
+            state.run (line);
         } catch (const std::exception& e) {
             std::cerr << e.what() << std::endl;
         }

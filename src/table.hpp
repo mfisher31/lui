@@ -14,6 +14,8 @@
 #include "heap.hpp"
 #include "value.hpp"
 
+namespace lui {
+
 /** A table: maps any key to any value. Tables are mutable and shared, not
     copied: every Value holding a table points to the same object.
 
@@ -256,3 +258,5 @@ private:
         }
     }
 };
+
+} // namespace lui

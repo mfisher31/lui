@@ -4,18 +4,27 @@ The same C++ API is used to embed the language in a host program and to write mo
 
 ## No Global State
 
-The interpreter and the C++ API use no global or static mutable data. All state, including registered modules, bound types and interned strings, belongs to a `lui::State`. Any number of states can exist in one process, each used by one thread at a time, and they share nothing. This allows the language to be embedded in audio plugins, where a host loads several instances of the same plugin into one process.
+Lui and its C++ API use no global or static mutable data. All state, including registered modules, bound types and interned strings, belongs to a `lui::State`. Any number of states can exist in one process, each used by one thread at a time, and they share nothing. This allows the language to be embedded in audio plugins, where a host loads several instances of the same plugin into one process.
 
 Module code follows the same rule: a module stores its state in the `lui::State` it is registered with, never in global or static variables.
 
 ## Embedding
 
-The host creates an interpreter, runs code, and reads and writes the script's variables and functions directly:
+The host program includes `<lui/state.hpp>`, creates a state, and runs code in it:
 
 ```cpp
-lui::State state;
-lui::Value result = state.run_file ("patch.lui");   // the script's returned value
+#include <lui/state.hpp>
 
+lui::State state;
+state.run_file ("patch.lui");
+state.run ("print (gain)");   // the script's globals stay defined between runs
+```
+
+`print` writes to `std::cout` until the host gives the state another stream with `set_output`.
+
+**Planned:** reading and writing the script's variables, and calling its functions, from C++:
+
+```cpp
 state["gain"] = 0.5;
 double gain = state["gain"];
 

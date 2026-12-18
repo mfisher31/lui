@@ -6,6 +6,8 @@
 #include "parser.hpp"
 #include "source.hpp"
 
+using namespace lui;
+
 TEST (Source, StartOfInput) {
     auto loc = line_col ("print 1", 0);
     EXPECT_EQ (loc.line, 1u);

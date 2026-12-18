@@ -12,6 +12,8 @@
 
 #include "heap.hpp"
 
+namespace lui {
+
 /** An immutable string: one heap block holding a header (length, hash and
     flags for the garbage collector) followed directly by the bytes. Only a
     StringTable creates and frees them. */
@@ -189,3 +191,5 @@ private:
     Heap& _heap;
     std::unordered_set<const String*, Hash, Equal, HeapAllocator<const String*>> _strings;
 };
+
+} // namespace lui

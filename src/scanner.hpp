@@ -5,6 +5,8 @@
 
 #include "token.hpp"
 
+namespace lui {
+
 class Scanner {
 public:
     explicit Scanner (std::string_view code);
@@ -26,3 +28,5 @@ private:
     Token string_literal();
     Token identifier();
 };
+
+} // namespace lui

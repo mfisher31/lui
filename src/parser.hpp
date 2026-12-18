@@ -8,6 +8,8 @@
 #include "threadstack.hpp"
 #include "token.hpp"
 
+namespace lui {
+
 class Parser final {
 public:
     ~Parser();
@@ -76,3 +78,5 @@ private:
     ExprPtr call();
     ExprPtr primary();
 };
+
+} // namespace lui

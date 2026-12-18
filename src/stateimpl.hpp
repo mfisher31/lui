@@ -1,0 +1,147 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <ostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include <lui/state.hpp>
+
+#include "callstack.hpp"
+#include "closure.hpp"
+#include "heap.hpp"
+#include "stringtable.hpp"
+#include "syntaxtree.hpp"
+#include "table.hpp"
+#include "value.hpp"
+
+namespace lui {
+
+/** A state's contents. The engines that run code, such as Interpreter, work
+    on it directly, and so do the console and the tests. Hosts use State. */
+struct State::Impl {
+    explicit Impl (Allocator& allocator);
+
+    Impl (const Impl&)            = delete;
+    Impl& operator= (const Impl&) = delete;
+
+    /** Parses and runs code, and returns its result: the value of its
+        `return`, or nil. The program is kept as long as the state, since
+        functions it defines point into it. */
+    Value run (std::string_view code);
+
+    /** Runs a program the caller keeps, which must outlive every function
+        value it makes. It must have been parsed with strings(). */
+    Value run (const Program& program);
+
+    /** Parses and evaluates one expression, which is kept as long as the
+        state. */
+    Value evaluate (std::string_view expression);
+
+    /** Evaluates an expression, and keeps it as long as the state. */
+    Value evaluate (ExprPtr expression);
+
+    /** Frees every object and string that can't be reached any more. The
+        roots it starts from are the call stack, which holds every frame and
+        every value an expression is still using, the globals, and the last
+        result. */
+    void collect();
+
+    void set_automatic_collection (bool on) noexcept { automatic = on; }
+    std::size_t memory_in_use() const noexcept { return heap.in_use(); }
+
+    /** The table string values are interned in. Parse with it. */
+    StringTable& strings() noexcept { return string_table; }
+
+    /** Where `print` writes. */
+    std::ostream& out() const noexcept { return output.get(); }
+
+    // A place where the garbage collector may run: entering a script
+    // function, and each pass of a loop. Everything still in use is reachable
+    // from the roots there: a value held in a C++ variable while more code is
+    // evaluated is pushed on the stack first. Collects only once enough
+    // memory is in use, so code that doesn't allocate never collects.
+    // Kept small so it can sit inside the hottest loops: the collection itself
+    // is a call out of line, taken rarely.
+    void safe_point() {
+#ifdef LUI_GC_STRESS
+        if (automatic) // collect at every safe point, to find values that aren't reachable from a root
+            collect();
+#else
+        if (automatic && heap.collection_due()) [[unlikely]]
+            collect();
+#endif
+    }
+
+    Cell* new_cell (const Value& value) { return heap.make<Cell> (value); }
+    Table* new_table() { return heap.make<Table> (heap); }
+
+    // The global's slot, a new one holding nil if it isn't defined yet
+    uint32_t define_global (std::string_view name) {
+        const String* key      = string_table.intern_fixed (name);
+        const auto [it, added] = global_slots.try_emplace (key, static_cast<uint32_t> (global_values.size()));
+        if (added)
+            global_values.emplace_back();
+        return it->second;
+    }
+
+    // The slot of a global that has to be defined already. `error` begins the
+    // message for one that isn't, and the name and a closing quote follow.
+    uint32_t find_global (const std::string& name, std::string_view error) const {
+        const String* key = string_table.find (name);
+        const auto it     = key == nullptr ? global_slots.end() : global_slots.find (key);
+        if (it == global_slots.end())
+            throw std::runtime_error (std::string (error) + name + "'");
+        return it->second;
+    }
+
+    // Every object, string and container below is allocated from the heap, so
+    // it's declared first and destroyed last
+    Heap heap;
+    StringTable string_table { heap };
+
+    // Globals are numbered in the order they're defined. A node that uses one
+    // finds its number by name the first time it runs, and keeps it in its
+    // binding, so after that it's read like a local, by index. Numbers are
+    // never reused, since nothing undefines a global. This is why a program
+    // must only be run by the state it was parsed for.
+    // Names are fixed strings, so they're never collected.
+    using GlobalSlots = std::unordered_map<const String*, uint32_t, std::hash<const String*>, std::equal_to<>,
+                                           HeapAllocator<std::pair<const String* const, uint32_t>>>;
+    GlobalSlots global_slots { 0, std::hash<const String*> {}, std::equal_to<> {}, GlobalSlots::allocator_type (heap) };
+    std::vector<Value, HeapAllocator<Value>> global_values { HeapAllocator<Value> (heap) };
+
+    CallStack stack;
+
+    // Every program and expression run from code, kept because function
+    // values point into their syntax trees. Each is allocated on its own, so
+    // its address never changes.
+    std::vector<std::unique_ptr<Program>> programs;
+    std::vector<ExprPtr> expressions;
+
+    // The last result of a run, kept from the collector until the next one
+    Value result;
+
+    // Objects marked but not yet traced while collecting. It keeps its
+    // capacity between collections, so it rarely allocates.
+    std::vector<const GcObject*> gray;
+
+    bool automatic { true }; // whether safe points collect on their own
+
+    std::reference_wrapper<std::ostream> output;
+
+private:
+    void mark (const Value& v);
+    void trace (const GcObject& object);
+};
+
+/** The contents of a state. */
+inline State::Impl& impl (State& state) noexcept { return *state._impl; }
+
+} // namespace lui

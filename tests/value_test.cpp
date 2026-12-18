@@ -13,6 +13,8 @@
 #include "table.hpp"
 #include "value.hpp"
 
+using namespace lui;
+
 // Value has no accessors yet, so these tests check what a Value holds through
 // its is_* predicates and by comparing it with values of known contents.
 // Comparisons are written out with EXPECT_TRUE / EXPECT_FALSE so each test
@@ -667,7 +669,7 @@ TEST (Value, PrintString) {
 // Functions
 
 namespace {
-    Value return_one (Interpreter&, std::span<const Value>) { return 1; }
+    Value return_one (State::Impl&, std::span<const Value>) { return 1; }
     const NativeFunction native_one { "one", &return_one };
     const NativeFunction native_other { "other", &return_one };
 }
@@ -759,7 +761,7 @@ TEST (Value, PrintTable) {
 // A pointer of any other type would otherwise convert to bool without a word
 static_assert (! std::is_constructible_v<Value, const char*>);
 static_assert (! std::is_constructible_v<Value, int*>);
-static_assert (! std::is_constructible_v<Value, Value (*) (Interpreter&, std::span<const Value>)>);
+static_assert (! std::is_constructible_v<Value, Value (*) (State::Impl&, std::span<const Value>)>);
 static_assert (! std::is_constructible_v<Value, const Function*>); // only a Closure is a value
 static_assert (std::is_constructible_v<Value, Table*>);
 static_assert (std::is_constructible_v<Value, const Closure*>);

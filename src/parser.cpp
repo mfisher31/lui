@@ -12,6 +12,8 @@
 #include "syntaxtree.hpp"
 #include "token.hpp"
 
+namespace lui {
+
 namespace {
 uint32_t height (const ExprPtr& expr) { return expr ? expr->height : 0; }
 uint32_t height (const StmtPtr& stmt) { return stmt->height; }
@@ -75,7 +77,7 @@ struct ChildHeight {
 // later passes walk the tree recursively, and would overflow the C++ stack.
 template <class Nd, typename... Args>
 ExprPtr Parser::make_expr (Args&&... args) {
-    auto expr    = ::make_expr<Nd> (std::forward<Args> (args)...);
+    auto expr    = lui::make_expr<Nd> (std::forward<Args> (args)...);
     expr->height = 1 + std::visit (ChildHeight {}, expr->node);
     if (expr->height > max_nesting)
         fail ("nesting too deep");
@@ -84,7 +86,7 @@ ExprPtr Parser::make_expr (Args&&... args) {
 
 template <class Nd, typename... Args>
 StmtPtr Parser::make_stmt (Args&&... args) {
-    auto stmt    = ::make_stmt<Nd> (std::forward<Args> (args)...);
+    auto stmt    = lui::make_stmt<Nd> (std::forward<Args> (args)...);
     stmt->height = 1 + std::visit (ChildHeight {}, stmt->node);
     if (stmt->height > max_nesting)
         fail ("nesting too deep");
@@ -686,3 +688,5 @@ ExprPtr Parser::primary() {
 
     error ("an expression");
 }
+
+} // namespace lui

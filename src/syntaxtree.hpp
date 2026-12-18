@@ -11,6 +11,8 @@
 #include "token.hpp"
 #include "value.hpp"
 
+namespace lui {
+
 struct Expr;
 using ExprPtr = std::unique_ptr<Expr>;
 
@@ -216,3 +218,5 @@ StmtPtr make_stmt (Args&&... args) {
 struct Program : Block {
     uint32_t frame_size { 0 }; // slots for the locals in its blocks (set by the resolver)
 };
+
+} // namespace lui

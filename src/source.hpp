@@ -4,6 +4,8 @@
 #include <ostream>
 #include <string_view>
 
+namespace lui {
+
 struct SourceLocation {
     uint32_t line { 1 };
     uint32_t col { 1 };
@@ -26,3 +28,5 @@ inline SourceLocation line_col (std::string_view code, uint32_t pos) {
     }
     return loc;
 }
+
+} // namespace lui

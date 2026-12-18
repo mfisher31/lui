@@ -9,6 +9,8 @@
 #include "stringtable.hpp"
 #include "table.hpp"
 
+using namespace lui;
+
 namespace {
     Value key (StringTable& strings, const std::string& text) {
         return Value { strings.intern (text) };

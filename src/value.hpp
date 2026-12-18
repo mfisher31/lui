@@ -15,9 +15,12 @@
 #include <type_traits>
 #include <variant>
 
+#include <lui/state.hpp>
+
 #include "stringtable.hpp"
 
-class Interpreter;
+namespace lui {
+
 class Table;
 struct Cell;
 struct Closure;
@@ -305,11 +308,11 @@ private:
     Variant _value;
 };
 
-/** A function written in C++. Built-ins are static objects, so a Value can
-    point to one without owning it. */
+/** A function written in C++. Built-ins are constant objects, so a Value
+    can point to one without owning it. It's given the state calling it. */
 struct NativeFunction {
     const char* name; // for printing and error messages
-    Value (*fn) (Interpreter&, std::span<const Value> args);
+    Value (*fn) (State::Impl&, std::span<const Value> args);
 };
 
 inline std::ostream& operator<< (std::ostream& out, const Value& v) {
@@ -327,3 +330,5 @@ inline std::ostream& operator<< (std::ostream& out, const Value& v) {
     const auto text = v.is_string() ? v.as_string()->view() : v.number_text (buf);
     return out.write (text.data(), static_cast<std::streamsize> (text.size()));
 }
+
+} // namespace lui

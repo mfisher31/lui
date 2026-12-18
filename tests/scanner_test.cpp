@@ -5,6 +5,8 @@
 
 #include "scanner.hpp"
 
+using namespace lui;
+
 namespace {
     // Scans all of `code`, returning every token before Token::end
     std::vector<Token> scan (std::string_view code) {

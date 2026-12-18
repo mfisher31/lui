@@ -23,8 +23,10 @@ add_library(luicore STATIC
     src/resolver.cpp
     src/threadstack.cpp
     src/heap.cpp
+    src/state.cpp
 )
-target_include_directories(luicore PUBLIC src)
+# Hosts see only include/: src/ is the implementation
+target_include_directories(luicore PUBLIC include PRIVATE src)
 
 # Collects at every safe point, so a value the collector can't reach from a
 # root is freed right away, and tests that use it fail
@@ -35,6 +37,7 @@ endif()
 target_link_libraries(luicore PRIVATE lui_warnings)
 
 add_executable(lui src/main.cpp)
+target_include_directories(lui PRIVATE src) # the console prints values, which are internal
 target_link_libraries(lui PRIVATE luicore lui_warnings)
 
 if(LUI_BUILD_TESTS)

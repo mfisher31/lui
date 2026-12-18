@@ -2,6 +2,8 @@
 
 #include "syntaxtree.hpp"
 
+namespace lui {
+
 /** Works out where every variable lives, after parsing and before running.
 
     Each function, and the program itself, gets a frame: an array of slots
@@ -50,3 +52,5 @@ void resolve (Program& program);
 void resolve (Expr& expr);
 
 } // namespace resolver
+
+} // namespace lui

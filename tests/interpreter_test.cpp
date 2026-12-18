@@ -11,21 +11,26 @@
     #include <pthread.h>
 #endif
 
-#include "interpreter.hpp"
+#include "stateimpl.hpp"
 #include "parser.hpp"
+
+using namespace lui;
 
 namespace {
     // Evaluates a single expression. The interpreter, and so its string table,
     // is gone when this returns: don't use it for expressions giving a string.
     Value evaluate (std::string_view code) {
-        Interpreter interpreter;
-        return interpreter.evaluate (*Parser::parse_expression (code, interpreter.strings()));
+        State state;
+        auto& interpreter = impl (state);
+        return interpreter.evaluate (code);
     }
 
     // Runs a whole program and returns everything it printed
     std::string run (std::string_view code) {
         std::ostringstream out;
-        Interpreter interpreter { out };
+        State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
         interpreter.run (Parser::parse (code, interpreter.strings()));
         return out.str();
     }
@@ -334,16 +339,18 @@ TEST (Interpreter, ConcatNumbers) {
 }
 
 TEST (Interpreter, ConcatGivesString) {
-    Interpreter interpreter;
-    Value v = interpreter.evaluate (*Parser::parse_expression ("1 .. 2", interpreter.strings()));
+    State state;
+    auto& interpreter = impl (state);
+    Value v = interpreter.evaluate ("1 .. 2");
     ASSERT_TRUE (v.is_string());
     EXPECT_EQ (v.as_string()->view(), "12");
 }
 
 TEST (Interpreter, ConcatResultIsInterned) {
     // The joined string is the same String as an equal literal
-    Interpreter interpreter;
-    Value joined = interpreter.evaluate (*Parser::parse_expression ("\"fr\" .. \"eq\"", interpreter.strings()));
+    State state;
+    auto& interpreter = impl (state);
+    Value joined = interpreter.evaluate ("\"fr\" .. \"eq\"");
     EXPECT_EQ (joined.as_string(), interpreter.strings().intern ("freq"));
 }
 
@@ -495,33 +502,38 @@ TEST (Interpreter, AndOrPrecedence) {
 // return
 
 TEST (Interpreter, ProgramReturnsValue) {
-    Interpreter interpreter;
+    State state;
+    auto& interpreter = impl (state);
     Value result = interpreter.run (Parser::parse ("var x = 20 return x * 2 + 2", interpreter.strings()));
     ASSERT_TRUE (result.is_int());
     EXPECT_EQ (result.as_int(), 42);
 }
 
 TEST (Interpreter, ProgramWithoutReturnGivesNil) {
-    Interpreter interpreter;
+    State state;
+    auto& interpreter = impl (state);
     EXPECT_TRUE (interpreter.run (Parser::parse ("var x = 1", interpreter.strings())).is_nil());
     EXPECT_TRUE (interpreter.run (Parser::parse ("", interpreter.strings())).is_nil());
 }
 
 TEST (Interpreter, BareReturnGivesNil) {
-    Interpreter interpreter;
+    State state;
+    auto& interpreter = impl (state);
     EXPECT_TRUE (interpreter.run (Parser::parse ("return", interpreter.strings())).is_nil());
 }
 
 TEST (Interpreter, ReturnString) {
     // A returned string lives as long as the interpreter
-    Interpreter interpreter;
+    State state;
+    auto& interpreter = impl (state);
     Value result = interpreter.run (Parser::parse ("return \"osc\" .. 1", interpreter.strings()));
     ASSERT_TRUE (result.is_string());
     EXPECT_EQ (result.as_string()->view(), "osc1");
 }
 
 TEST (Interpreter, ReturnAnyType) {
-    Interpreter interpreter;
+    State state;
+    auto& interpreter = impl (state);
     EXPECT_TRUE (interpreter.run (Parser::parse ("return 1 < 2", interpreter.strings())).as_bool());
     EXPECT_EQ (interpreter.run (Parser::parse ("return 7 / 2", interpreter.strings())).as_double(), 3.5);
     EXPECT_TRUE (interpreter.run (Parser::parse ("return nil", interpreter.strings())).is_nil());
@@ -529,7 +541,9 @@ TEST (Interpreter, ReturnAnyType) {
 
 TEST (Interpreter, StatementsBeforeReturnRun) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     Value result = interpreter.run (Parser::parse ("print (\"before\") return 5", interpreter.strings()));
     EXPECT_EQ (out.str(), "before\n");
     EXPECT_EQ (result.as_int(), 5);
@@ -548,7 +562,8 @@ TEST (Interpreter, SemicolonSeparatedStatements) {
 }
 
 TEST (Interpreter, ReturnWithSemicolon) {
-    Interpreter interpreter;
+    State state;
+    auto& interpreter = impl (state);
     EXPECT_EQ (interpreter.run (Parser::parse ("var x = 4; return x * 2;", interpreter.strings())).as_int(), 8);
 }
 
@@ -558,7 +573,8 @@ TEST (Interpreter, ReturnWithSemicolon) {
 namespace {
     // Runs a program and returns its result. Don't use for programs returning a string.
     Value result (std::string_view code) {
-        Interpreter interpreter;
+        State state;
+        auto& interpreter = impl (state);
         return interpreter.run (Parser::parse (code, interpreter.strings()));
     }
 }
@@ -637,7 +653,9 @@ TEST (Interpreter, EachBranchHasItsOwnScope) {
 TEST (Interpreter, ScopeEndsWhenBlockThrows) {
     // After an error inside a block, the interpreter's scopes are back to the top level
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     EXPECT_THROW (interpreter.run (Parser::parse ("if true then var inner = 1 print (nil + 1) end", interpreter.strings())),
                   std::runtime_error);
     EXPECT_THROW (interpreter.run (Parser::parse ("print (inner)", interpreter.strings())), std::runtime_error);
@@ -645,7 +663,9 @@ TEST (Interpreter, ScopeEndsWhenBlockThrows) {
 
 TEST (Interpreter, TopLevelVariablesPersistBetweenRuns) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     interpreter.run (Parser::parse ("var x = 5", interpreter.strings()));
     interpreter.run (Parser::parse ("print (x)", interpreter.strings()));
     EXPECT_EQ (out.str(), "5\n");
@@ -668,7 +688,9 @@ TEST (Interpreter, ReturnFromElseAndElseif) {
 
 TEST (Interpreter, ReturnStopsTheRestOfTheProgram) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     Value v = interpreter.run (Parser::parse ("print (1) if true then print (2) return 3 end print (4)", interpreter.strings()));
     EXPECT_EQ (out.str(), "1\n2\n");
     EXPECT_EQ (v.as_int(), 3);
@@ -839,7 +861,9 @@ TEST (Interpreter, EachCallHasItsOwnLocals) {
 
 TEST (Interpreter, ErrorInAFunctionRestoresTheCallersScopes) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     // Kept alive: `bad` points into this program's syntax tree
     const auto defs = Parser::parse ("var x = 1 function bad () var y = 2 return nil + 1 end", interpreter.strings());
     interpreter.run (defs);
@@ -853,7 +877,9 @@ TEST (Interpreter, ErrorInAFunctionRestoresTheCallersScopes) {
 
 TEST (Interpreter, GlobalChangedInAFailedCallIsKept) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     const auto defs = Parser::parse ("var x = 1 function bad () x = 2 return nil + 1 end", interpreter.strings());
     interpreter.run (defs);
     EXPECT_THROW (interpreter.run (Parser::parse ("bad ()", interpreter.strings())), std::runtime_error);
@@ -869,7 +895,9 @@ namespace {
     // returns what they printed, with each error's message on its own line
     std::string run_each (std::vector<std::string_view> codes) {
         std::ostringstream out;
-        Interpreter interpreter { out };
+        State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
         std::vector<Program> programs; // kept: functions point into them
         for (const auto code : codes) {
             try {
@@ -929,7 +957,8 @@ TEST (Interpreter, ManyGlobals) {
 }
 
 TEST (Interpreter, ReturningAFunctionFromTheProgram) {
-    Interpreter interpreter;
+    State state;
+    auto& interpreter = impl (state);
     auto program = Parser::parse ("return function () end", interpreter.strings());
     Value v = interpreter.run (program);
     EXPECT_TRUE (v.is_script_function());
@@ -1045,7 +1074,8 @@ TEST (Interpreter, TableTypeErrors) {
 }
 
 TEST (Interpreter, ReturnATable) {
-    Interpreter interpreter;
+    State state;
+    auto& interpreter = impl (state);
     auto program = Parser::parse ("return {}", interpreter.strings());
     EXPECT_TRUE (interpreter.run (program).is_table());
 }
@@ -1055,7 +1085,8 @@ namespace {
     // interpreter lives until `check` returns, since it owns the table.
     template <class Check>
     void with_table (std::string_view code, Check check) {
-        Interpreter interpreter;
+        State state;
+        auto& interpreter = impl (state);
         auto program = Parser::parse (code, interpreter.strings());
         Value v      = interpreter.run (program);
         ASSERT_TRUE (v.is_table()) << code;
@@ -1244,7 +1275,9 @@ TEST (Interpreter, TableAsAStruct) {
 
 TEST (Interpreter, TopLevelVariablesCarryOverBetweenPrograms) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     const auto first  = Parser::parse ("var x = 1 function f () return x * 10 end", interpreter.strings());
     const auto second = Parser::parse ("x = x + 1 print (f ())", interpreter.strings());
     interpreter.run (first);
@@ -1254,7 +1287,9 @@ TEST (Interpreter, TopLevelVariablesCarryOverBetweenPrograms) {
 
 TEST (Interpreter, BlockLocalsDontCarryOverBetweenPrograms) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     interpreter.run (Parser::parse ("if true then var inner = 1 end", interpreter.strings()));
     EXPECT_THROW (interpreter.run (Parser::parse ("print (inner)", interpreter.strings())), std::runtime_error);
 }
@@ -1272,7 +1307,9 @@ TEST (Interpreter, DeepRecursionGetsAFrameEachCall) {
 
 TEST (Interpreter, FramesArePoppedAfterAnError) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     const auto defs = Parser::parse ("function bad (a, b, c) var d = 1 return nil + 1 end "
                                      "function sum (a, b) return a + b end",
                                      interpreter.strings());
@@ -1294,9 +1331,10 @@ TEST (Interpreter, LocalFunctionInsideAFunction) {
 }
 
 TEST (Interpreter, ExpressionFunctionsGetFrames) {
-    Interpreter interpreter;
+    State state;
+    auto& interpreter = impl (state);
     auto expr = Parser::parse_expression ("(function (a, b) var c = a + b return c * 2 end) (3, 4)", interpreter.strings());
-    EXPECT_EQ (interpreter.evaluate (*expr), Value (14));
+    EXPECT_EQ (interpreter.evaluate (std::move (expr)), Value (14));
 }
 
 // ---------------------------------------------------------------------------
@@ -1551,7 +1589,9 @@ TEST (Interpreter, TopLevelBlockLocalsAreCaptured) {
 
 TEST (Interpreter, ClosuresWorkAcrossPrograms) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     const auto a = Parser::parse ("function make () var n = 0 return function () n = n + 1 return n end end var f = make () f ()", interpreter.strings());
     const auto b = Parser::parse ("print (f ())", interpreter.strings());
     interpreter.run (a);
@@ -1569,7 +1609,9 @@ TEST (Interpreter, FunctionWithoutCapturesIsOneValue) {
 
 TEST (Interpreter, CallerIsRestoredAfterAnErrorInAClosure) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     const auto defs = Parser::parse ("function make (x) return function (bad) if bad then return nil + 1 end return x end end var f = make (5)", interpreter.strings());
     interpreter.run (defs);
     EXPECT_THROW (interpreter.run (Parser::parse ("print (1, 2, f (true))", interpreter.strings())), std::runtime_error);
@@ -1590,7 +1632,9 @@ TEST (Interpreter, RunawayRecursionIsAnError) {
 // in these tests stay well under what an 8 MB stack holds there
 TEST (Interpreter, RecursionWorksAfterAStackOverflow) {
     std::ostringstream out;
-    Interpreter interpreter { out };
+    State state;
+    state.set_output (out);
+    auto& interpreter = impl (state);
     const auto defs = Parser::parse ("function forever (n) return forever (n + 1) end "
                                      "function depth (n) if n == 0 then return 0 end return depth (n - 1) + 1 end",
                                      interpreter.strings());

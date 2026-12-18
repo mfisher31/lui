@@ -5,6 +5,8 @@
 
 #include "stringtable.hpp"
 
+using namespace lui;
+
 using namespace std::string_view_literals;
 
 TEST (StringTable, StartsEmpty) {

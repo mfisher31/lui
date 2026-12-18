@@ -6,6 +6,8 @@
 
 #include "parser.hpp"
 
+using namespace lui;
+
 namespace {
     // Shared by every test here. Values returned by literal() point into it,
     // so it must outlive them.
