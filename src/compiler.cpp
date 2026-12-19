@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <cstdlib>
@@ -5,9 +6,12 @@
 #include <fstream>
 #include <map>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "compiler.hpp"
@@ -27,8 +31,10 @@ constexpr const char* runtime_source = R"runtime(
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 extern "C" {
 
@@ -75,13 +81,78 @@ void lui_print_nil() { std::fputs ("nil", stdout); }
 void lui_print_tab() { std::fputc ('\t', stdout); }
 void lui_print_newline() { std::fputc ('\n', stdout); }
 
-// Memory for closures, the variables they share, strings and tables. Compiled code doesn't
-// free memory yet.
-void* lui_alloc (int64_t size) {
-    void* block = std::malloc (size > 0 ? static_cast<size_t> (size) : 1);
-    if (block == nullptr)
+// The garbage collector
+//
+// Every object the program makes, such as a string, a closure or a table,
+// starts with a header, which links it into a list of all objects and says
+// where in the object there are pointers to other objects. Compiled code
+// points just past the header.
+//
+// Collection runs only at safe points: where a function starts, and at each
+// pass of a loop. Every pointer a function holds there is in its frame: an
+// array of slots on its stack that's linked into a chain, which the
+// collector walks to find what's in use. Making an object never collects,
+// so code between two safe points doesn't need its pointers in the frame.
+struct Header {
+    Header* next;
+    const int64_t* layout; // where the object's pointers are, or null if it has none
+    int64_t flags;
+    int64_t size; // the bytes after the header
+};
+
+constexpr int64_t marked    = 1;
+constexpr int64_t permanent = 2; // a constant in the binary, which is never collected or written to
+
+// A layout is an array of int64_t. The first says what kind of object it is.
+constexpr int64_t fixed_layout = 0; // then a count, then the offset of each pointer
+constexpr int64_t array_layout = 1; // then the element size, then whether elements are pointers
+constexpr int64_t map_layout   = 2; // then whether keys are strings, then whether values are pointers
+
+struct Frame {
+    Frame* prev;
+    int64_t count;
+    void* slots[];
+};
+
+Frame* lui_gc_frames = nullptr; // the frame of the function running now
+char lui_gc_wanted   = 0;       // set when a safe point should collect
+
+static Header* objects = nullptr;
+static size_t allocated = 0;              // bytes made since the last collection
+static size_t threshold = 4 * 1024 * 1024; // collect after making this many
+static bool stress      = false;          // collect at every safe point, for testing
+static void* const* globals = nullptr;    // the addresses of globals that hold pointers
+static int64_t global_count = 0;
+
+static Header* header_of (const void* object) { return reinterpret_cast<Header*> (const_cast<char*> (static_cast<const char*> (object)) - sizeof (Header)); }
+
+static void owe (size_t bytes) {
+    allocated += bytes;
+    if (allocated >= threshold)
+        lui_gc_wanted = 1;
+}
+
+// Memory for an object, filled with zeros, so its pointers are null until
+// they're set
+void* lui_alloc (int64_t size, const int64_t* layout) {
+    auto* header = static_cast<Header*> (std::calloc (1, sizeof (Header) + static_cast<size_t> (size)));
+    if (header == nullptr)
         lui_error ("out of memory");
-    return block;
+    header->next   = objects;
+    header->layout = layout;
+    header->size   = size;
+    objects        = header;
+    owe (sizeof (Header) + static_cast<size_t> (size));
+    return header + 1;
+}
+
+// Called once by main, before anything else
+void lui_gc_start (void* const* addresses, int64_t count) {
+    globals      = addresses;
+    global_count = count;
+    stress       = std::getenv ("LUI_GC_STRESS") != nullptr;
+    if (stress)
+        lui_gc_wanted = 1;
 }
 
 // A string is a block holding its length in bytes as an int64_t, followed
@@ -93,7 +164,7 @@ static int64_t string_length (const void* s) { return *static_cast<const int64_t
 static void* new_string (const char* a, size_t a_size, const char* b, size_t b_size) {
     if (a_size + b_size > UINT32_MAX)
         lui_error ("string too long");
-    void* s                       = lui_alloc (static_cast<int64_t> (8 + a_size + b_size));
+    void* s                       = lui_alloc (static_cast<int64_t> (8 + a_size + b_size), nullptr);
     *static_cast<int64_t*> (s)    = static_cast<int64_t> (a_size + b_size);
     std::memcpy (string_bytes (s), a, a_size);
     std::memcpy (string_bytes (s) + a_size, b, b_size);
@@ -153,11 +224,16 @@ struct Array {
     char* data;
 };
 
-void* lui_array_new (int64_t length, int64_t size) {
-    auto* array     = static_cast<Array*> (lui_alloc (sizeof (Array)));
+// The elements are in memory of their own, which grows, and is freed along
+// with the array
+void* lui_array_new (int64_t length, int64_t size, const int64_t* layout) {
+    auto* array     = static_cast<Array*> (lui_alloc (sizeof (Array), layout));
     array->length   = length;
     array->capacity = length;
-    array->data     = static_cast<char*> (lui_alloc (length * size));
+    array->data     = static_cast<char*> (std::calloc (length > 0 ? static_cast<size_t> (length * size) : 1, 1));
+    if (array->data == nullptr)
+        lui_error ("out of memory");
+    owe (static_cast<size_t> (length * size));
     return array;
 }
 
@@ -177,10 +253,12 @@ void* lui_array_store (void* a, int64_t index, int64_t size) {
     if (index != array->length)
         lui_index_error (index, array->length);
     if (array->length == array->capacity) {
+        const auto old  = array->capacity;
         array->capacity = array->capacity < 4 ? 4 : array->capacity * 2;
         array->data     = static_cast<char*> (std::realloc (array->data, static_cast<size_t> (array->capacity * size)));
         if (array->data == nullptr)
             lui_error ("out of memory");
+        owe (static_cast<size_t> ((array->capacity - old) * size));
     }
     return array->data + array->length++ * size;
 }
@@ -211,7 +289,11 @@ struct KeyEqual {
 
 using Map = std::unordered_map<int64_t, Slot, KeyHash, KeyEqual>;
 
-void* lui_map_new (int64_t strings) { return new Map (8, KeyHash { strings != 0 }, KeyEqual { strings != 0 }); }
+// The map is made inside an object, and destroyed when the object is collected
+void* lui_map_new (const int64_t* layout) {
+    const bool strings = layout[1] != 0;
+    return new (lui_alloc (sizeof (Map), layout)) Map (8, KeyHash { strings }, KeyEqual { strings });
+}
 
 // The slot for key, or null when there isn't one
 void* lui_map_find (void* map, int64_t key) {
@@ -222,7 +304,100 @@ void* lui_map_find (void* map, int64_t key) {
 
 // The slot for key, made if there isn't one
 void* lui_map_store (void* map, int64_t key) {
-    return static_cast<Map*> (map)->try_emplace (key).first->second.bytes;
+    const auto [it, added] = static_cast<Map*> (map)->try_emplace (key);
+    if (added)
+        owe (64); // about what a map entry takes
+    return it->second.bytes;
+}
+
+static std::vector<Header*> gray; // objects marked, whose pointers haven't been followed yet
+
+static void mark (const void* object) {
+    if (object == nullptr)
+        return;
+    Header* header = header_of (object);
+    if ((header->flags & (marked | permanent)) != 0)
+        return;
+    header->flags |= marked;
+    if (header->layout != nullptr)
+        gray.push_back (header);
+}
+
+static void mark_at (const char* address) { mark (*reinterpret_cast<void* const*> (address)); }
+
+// Marks what an object points to
+static void trace (Header* header) {
+    const int64_t* layout = header->layout;
+    const char* object    = reinterpret_cast<const char*> (header + 1);
+    switch (layout[0]) {
+        case fixed_layout:
+            for (int64_t i = 0; i < layout[1]; ++i)
+                mark_at (object + layout[2 + i]);
+            break;
+        case array_layout: {
+            const auto* array = reinterpret_cast<const Array*> (object);
+            if (layout[2] != 0) {
+                for (int64_t i = 0; i < array->length; ++i)
+                    mark_at (array->data + i * layout[1]);
+            }
+            break;
+        }
+        default: { // a map
+            for (const auto& [key, slot] : *reinterpret_cast<const Map*> (object)) {
+                if (layout[1] != 0)
+                    mark (reinterpret_cast<const void*> (key));
+                if (layout[2] != 0)
+                    mark_at (slot.bytes);
+            }
+            break;
+        }
+    }
+}
+
+static void destroy (Header* header) {
+    if (header->layout != nullptr) {
+        if (header->layout[0] == array_layout)
+            std::free (reinterpret_cast<Array*> (header + 1)->data);
+        else if (header->layout[0] == map_layout)
+            reinterpret_cast<Map*> (header + 1)->~Map();
+    }
+    std::free (header);
+}
+
+// Marks everything the frames and the globals point to, and whatever that
+// points to, then frees every object that wasn't marked
+void lui_gc_collect() {
+    for (const Frame* frame = lui_gc_frames; frame != nullptr; frame = frame->prev) {
+        for (int64_t i = 0; i < frame->count; ++i)
+            mark (frame->slots[i]);
+    }
+    for (int64_t i = 0; i < global_count; ++i)
+        mark (*static_cast<void* const*> (globals[i]));
+    while (! gray.empty()) {
+        Header* header = gray.back();
+        gray.pop_back();
+        trace (header);
+    }
+
+    size_t live   = 0;
+    Header** link = &objects;
+    while (Header* header = *link) {
+        if ((header->flags & marked) != 0) {
+            header->flags &= ~marked;
+            live += sizeof (Header) + static_cast<size_t> (header->size);
+            if (header->layout != nullptr && header->layout[0] == array_layout)
+                live += static_cast<size_t> (reinterpret_cast<Array*> (header + 1)->capacity * header->layout[1]);
+            link = &header->next;
+        } else {
+            *link = header->next;
+            destroy (header);
+        }
+    }
+
+    // Collect again once as much again has been made as is in use now
+    allocated     = 0;
+    threshold     = live * 2 > 4 * 1024 * 1024 ? live * 2 : 4 * 1024 * 1024;
+    lui_gc_wanted = stress ? 1 : 0;
 }
 
 // a % b with the sign of a. The smallest int % -1 is 0.
@@ -275,7 +450,12 @@ declare i64 @lui_remainder(i64, i64)
 declare i64 @lui_shift_left(i64, i64)
 declare i64 @lui_shift_right(i64, i64)
 declare i32 @lui_compare_int_double(i64, double)
-declare ptr @lui_alloc(i64)
+declare ptr @lui_alloc(i64, ptr)
+declare void @lui_gc_start(ptr, i64)
+declare void @lui_gc_collect()
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+@lui_gc_frames = external global ptr
+@lui_gc_wanted = external global i8
 declare void @lui_print_string(ptr)
 declare ptr @lui_concat(ptr, ptr)
 declare void @lui_int_string(ptr, i64)
@@ -283,18 +463,206 @@ declare void @lui_double_string(ptr, double)
 declare i32 @lui_string_compare(ptr, ptr)
 declare void @lui_error_string(ptr)
 declare void @lui_print_table(ptr)
-declare ptr @lui_array_new(i64, i64)
+declare ptr @lui_array_new(i64, i64, ptr)
 declare void @lui_index_error(i64, i64)
 declare ptr @lui_array_store(ptr, i64, i64)
-declare ptr @lui_map_new(i64)
+declare ptr @lui_map_new(ptr)
 declare ptr @lui_map_find(ptr, i64)
 declare ptr @lui_map_store(ptr, i64)
 
-@lui.string.empty = private unnamed_addr constant { i64, [0 x i8] } zeroinitializer, align 8
+@lui.string.empty.object = private constant { { ptr, ptr, i64, i64 }, { i64, [0 x i8] } } { { ptr, ptr, i64, i64 } { ptr null, ptr null, i64 2, i64 0 }, { i64, [0 x i8] } zeroinitializer }, align 8
+@lui.string.empty = private alias { i64, [0 x i8] }, getelementptr inbounds ({ { ptr, ptr, i64, i64 }, { i64, [0 x i8] } }, ptr @lui.string.empty.object, i32 0, i32 1)
+@lui.layout.cell = private constant [3 x i64] [i64 0, i64 1, i64 0]
 )";
+
+// The header in front of a constant object, such as a string literal: one
+// the garbage collector leaves alone
+constexpr const char* permanent_header = "{ ptr, ptr, i64, i64 } { ptr null, ptr null, i64 2, i64 0 }";
 
 [[noreturn]] void unsupported (const SourceLocation& where, const std::string& what) {
     throw std::runtime_error (std::format ("error:{}:{} the compiler can't compile {} yet", where.line, where.col, what));
+}
+
+// Whether code makes objects itself: strings, tables, closures or cells.
+// Storing into a table doesn't: an array's elements, and a map's entries,
+// are in memory of the table's own. Only code that makes objects needs a
+// safe point. Code that makes none adds nothing
+// for the collector to find, and a function it calls that makes some has a
+// safe point of its own. That keeps safe points out of loops that only work
+// on numbers, such as one that processes samples.
+bool makes_objects (const Expr& expr);
+bool makes_objects (const Block& block);
+
+bool makes_objects (const ExprPtr& expr) { return expr != nullptr && makes_objects (*expr); }
+
+bool makes_objects (const Expr& expr) {
+    return std::visit (
+        [] (const auto& node) -> bool {
+            using Node = std::decay_t<decltype (node)>;
+            if constexpr (std::is_same_v<Node, Binary>)
+                return node.op == Token::concat || makes_objects (node.lhs) || makes_objects (node.rhs);
+            else if constexpr (std::is_same_v<Node, Logical>)
+                return makes_objects (node.lhs) || makes_objects (node.rhs);
+            else if constexpr (std::is_same_v<Node, Unary>)
+                return makes_objects (node.operand);
+            else if constexpr (std::is_same_v<Node, Function>)
+                return ! node.captures.empty(); // a function that captures nothing is a constant
+            else if constexpr (std::is_same_v<Node, TableConstructor>)
+                return true;
+            else if constexpr (std::is_same_v<Node, Call>)
+                return makes_objects (node.callee) || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return makes_objects (arg); });
+            else if constexpr (std::is_same_v<Node, Index>)
+                return makes_objects (node.object) || makes_objects (node.key);
+            else
+                return false; // a literal, or a variable
+        },
+        expr.node);
+}
+
+bool makes_objects (const Block& block) {
+    return std::ranges::any_of (block, [] (const StmtPtr& stmt) {
+        return std::visit (
+            [] (const auto& node) -> bool {
+                using Node = std::decay_t<decltype (node)>;
+                if constexpr (std::is_same_v<Node, VarAssign>)
+                    return node.binding.kind == Binding::local_cell || makes_objects (node.init);
+                else if constexpr (std::is_same_v<Node, Assign> || std::is_same_v<Node, ExprStmt>)
+                    return makes_objects (node.expr);
+                else if constexpr (std::is_same_v<Node, IndexAssign>)
+                    return makes_objects (node.object) || makes_objects (node.key) || makes_objects (node.value);
+                else if constexpr (std::is_same_v<Node, IndexUpdate>)
+                    return node.op == Token::concat || makes_objects (node.object) || makes_objects (node.key) || makes_objects (node.value);
+                else if constexpr (std::is_same_v<Node, Return>)
+                    return makes_objects (node.value);
+                else if constexpr (std::is_same_v<Node, While>)
+                    return makes_objects (node.condition) || makes_objects (node.body);
+                else if constexpr (std::is_same_v<Node, If>)
+                    return makes_objects (node.otherwise) || std::ranges::any_of (node.branches, [] (const If::Branch& branch) { return makes_objects (branch.condition) || makes_objects (branch.body); });
+                else
+                    return false;
+            },
+            stmt->node);
+    });
+}
+
+// Whether working out an expression calls a script function. A call is
+// where a collection can happen, since a function can start with a safe
+// point, so a pointer held while an expression like this is worked out has
+// to be in the frame. The built-in functions never collect.
+bool calls (const ExprPtr& expr);
+
+bool calls (const Expr& expr) {
+    return std::visit (
+        [] (const auto& node) -> bool {
+            using Node = std::decay_t<decltype (node)>;
+            if constexpr (std::is_same_v<Node, Call>)
+                return node.callee->type->kind != Type::builtin || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return calls (arg); });
+            else if constexpr (std::is_same_v<Node, Binary> || std::is_same_v<Node, Logical>)
+                return calls (node.lhs) || calls (node.rhs);
+            else if constexpr (std::is_same_v<Node, Unary>)
+                return calls (node.operand);
+            else if constexpr (std::is_same_v<Node, Index>)
+                return calls (node.object) || calls (node.key);
+            else if constexpr (std::is_same_v<Node, TableConstructor>)
+                return std::ranges::any_of (node.entries, [] (const TableConstructor::Entry& entry) { return calls (entry.key) || calls (entry.value); });
+            else
+                return false; // a literal, a variable, or a function, whose body doesn't run yet
+        },
+        expr.node);
+}
+
+bool calls (const ExprPtr& expr) { return expr != nullptr && calls (*expr); }
+
+bool calls (const Block& block) {
+    return std::ranges::any_of (block, [] (const StmtPtr& stmt) {
+        return std::visit (
+            [] (const auto& node) -> bool {
+                using Node = std::decay_t<decltype (node)>;
+                if constexpr (std::is_same_v<Node, VarAssign>)
+                    return calls (node.init);
+                else if constexpr (std::is_same_v<Node, Assign> || std::is_same_v<Node, ExprStmt>)
+                    return calls (node.expr);
+                else if constexpr (std::is_same_v<Node, IndexAssign> || std::is_same_v<Node, IndexUpdate>)
+                    return calls (node.object) || calls (node.key) || calls (node.value);
+                else if constexpr (std::is_same_v<Node, Return>)
+                    return calls (node.value);
+                else if constexpr (std::is_same_v<Node, While>)
+                    return calls (node.condition) || calls (node.body);
+                else if constexpr (std::is_same_v<Node, If>)
+                    return calls (node.otherwise) || std::ranges::any_of (node.branches, [] (const If::Branch& branch) { return calls (branch.condition) || calls (branch.body); });
+                else
+                    return false;
+            },
+            stmt->node);
+    });
+}
+
+// The names of the globals that are assigned anywhere in a program, inside
+// functions too
+void assigned_globals (const Block& block, std::set<std::string>& names);
+
+void assigned_globals (const ExprPtr& expr, std::set<std::string>& names) {
+    if (expr == nullptr)
+        return;
+    std::visit (
+        [&] (const auto& node) {
+            using Node = std::decay_t<decltype (node)>;
+            if constexpr (std::is_same_v<Node, Function>) {
+                assigned_globals (node.body, names);
+            } else if constexpr (std::is_same_v<Node, Call>) {
+                assigned_globals (node.callee, names);
+                for (const auto& arg : node.args)
+                    assigned_globals (arg, names);
+            } else if constexpr (std::is_same_v<Node, Binary> || std::is_same_v<Node, Logical>) {
+                assigned_globals (node.lhs, names);
+                assigned_globals (node.rhs, names);
+            } else if constexpr (std::is_same_v<Node, Unary>) {
+                assigned_globals (node.operand, names);
+            } else if constexpr (std::is_same_v<Node, Index>) {
+                assigned_globals (node.object, names);
+                assigned_globals (node.key, names);
+            } else if constexpr (std::is_same_v<Node, TableConstructor>) {
+                for (const auto& entry : node.entries) {
+                    assigned_globals (entry.key, names);
+                    assigned_globals (entry.value, names);
+                }
+            }
+        },
+        expr->node);
+}
+
+void assigned_globals (const Block& block, std::set<std::string>& names) {
+    for (const auto& stmt : block) {
+        std::visit (
+            [&] (const auto& node) {
+                using Node = std::decay_t<decltype (node)>;
+                if constexpr (std::is_same_v<Node, Assign>) {
+                    if (node.binding.kind == Binding::global)
+                        names.insert (node.name);
+                    assigned_globals (node.expr, names);
+                } else if constexpr (std::is_same_v<Node, VarAssign>) {
+                    assigned_globals (node.init, names);
+                } else if constexpr (std::is_same_v<Node, ExprStmt>) {
+                    assigned_globals (node.expr, names);
+                } else if constexpr (std::is_same_v<Node, Return>) {
+                    assigned_globals (node.value, names);
+                } else if constexpr (std::is_same_v<Node, IndexAssign> || std::is_same_v<Node, IndexUpdate>) {
+                    assigned_globals (node.object, names);
+                    assigned_globals (node.key, names);
+                    assigned_globals (node.value, names);
+                } else if constexpr (std::is_same_v<Node, While>) {
+                    assigned_globals (node.condition, names);
+                    assigned_globals (node.body, names);
+                } else if constexpr (std::is_same_v<Node, If>) {
+                    for (const auto& branch : node.branches) {
+                        assigned_globals (branch.condition, names);
+                        assigned_globals (branch.body, names);
+                    }
+                    assigned_globals (node.otherwise, names);
+                }
+            },
+            stmt->node);
+    }
 }
 
 // A value in the generated code: an instruction's result such as %t3, or a
@@ -320,10 +688,26 @@ public:
         // A top-level function's global starts out holding it, so a function
         // can call one declared after it. A global that's never assigned is
         // a constant to LLVM, which then calls the function directly.
+        //
+        // One declared once and never assigned is a constant: reading it
+        // gives its closure itself, so calling it calls the function
+        // directly. Its code's name is chosen before any function is
+        // compiled, so a function can call one declared after it that way.
+        std::set<std::string> assigned;
+        assigned_globals (program, assigned);
+        std::map<const VarAssign*, std::string> codes;
+        for (const auto& stmt : program) {
+            if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->is_function) {
+                const auto code = std::format ("lui.f.{}.{}", _next_function++, node->name);
+                codes.emplace (node, code);
+                if (declarations[node->name] == 1 && ! assigned.contains (node->name))
+                    _constant_globals.emplace (node->name, closure_constant (code));
+            }
+        }
         std::map<std::string, std::string> initial;
         for (const auto& stmt : program) {
             if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->is_function) {
-                const auto closure = function_value (std::get<Function> (node->init->node), *node->init, node->name);
+                const auto closure = function_value (std::get<Function> (node->init->node), *node->init, node->name, codes.at (node));
                 _top_level.emplace (node, closure.text);
                 initial.emplace (node->name, closure.text);
             }
@@ -334,30 +718,76 @@ public:
         }
         _module += "\n";
 
-        // The top-level code is main
+        // The top-level code is main. It first tells the garbage collector
+        // which globals hold pointers.
         _fn      = {};
         _fn.main = true;
+        std::string addresses;
+        std::size_t count = 0;
+        for (const auto& [name, type] : _globals) {
+            if (is_reference (type) && ! _constant_globals.contains (name)) {
+                addresses += std::format ("{}ptr @{}", count > 0 ? ", " : "", global_name (name));
+                ++count;
+            }
+        }
+        _module += std::format ("@lui.gc.globals = private constant [{} x ptr] [{}]\n\n", count, addresses);
+        emit (std::format ("call void @lui_gc_start(ptr @lui.gc.globals, i64 {})", count));
+        safe_point();
         for (const auto& stmt : program) {
             const auto* node = std::get_if<VarAssign> (&stmt->node);
             if (node && node->is_function) {
                 // Declared more than once: each declaration replaces the one before
                 if (declarations[node->name] > 1)
-                    emit (std::format ("store ptr {}, ptr @{}", _top_level.at (node), global_name (node->name)));
+                    emit (std::format ("store ptr {}, ptr @{}{}", _top_level.at (node), global_name (node->name), tbaa ("ptr")));
                 continue;
             }
             statement (*stmt);
         }
         end_function ("define i32 @main() {\n");
 
-        return std::string (runtime_declarations) + _constants + "\n" + _module;
+        return std::string (runtime_declarations) + _constants + "\n" + _module + type_metadata;
+    }
+
+    // Type-based alias information. Memory that's only ever used as one
+    // type is marked with it: global and local variables, and an array's
+    // elements. LLVM then knows that storing a double, say, can't change a
+    // pointer, so it can keep the pointer in a register instead of loading
+    // it again. Without this it couldn't, since a global or local that's a
+    // pointer has its address handed to the garbage collector.
+    static constexpr const char* type_metadata = R"(
+!0 = !{!"lui"}
+!1 = !{!"int", !0, i64 0}
+!2 = !{!"double", !0, i64 0}
+!3 = !{!"bool", !0, i64 0}
+!4 = !{!"pointer", !0, i64 0}
+!5 = !{!1, !1, i64 0}
+!6 = !{!2, !2, i64 0}
+!7 = !{!3, !3, i64 0}
+!8 = !{!4, !4, i64 0}
+)";
+
+    // The type marking for a load or store of IR type `ir`, or nothing for
+    // a type made of parts, such as an optional
+    static std::string tbaa (const std::string& ir) {
+        if (ir == "i64")
+            return ", !tbaa !5";
+        if (ir == "double")
+            return ", !tbaa !6";
+        if (ir == "i1")
+            return ", !tbaa !7";
+        if (ir == "ptr")
+            return ", !tbaa !8";
+        return {};
     }
 
 private:
-    std::string _module;                                // everything made so far
-    std::string _constants;                             // the string literals
-    std::map<std::string, std::string> _strings;        // each string literal's constant
-    std::map<std::string, TypeRef> _globals;            // each global variable's type
-    std::map<const VarAssign*, std::string> _top_level; // each top-level function statement's closure
+    std::string _module;                                  // everything made so far
+    std::string _constants;                               // the string literals
+    std::map<std::string, std::string> _strings;          // each string literal's constant
+    std::map<std::string, TypeRef> _globals;              // each global variable's type
+    std::map<const VarAssign*, std::string> _top_level;   // each top-level function statement's closure
+    std::map<std::string, std::string> _layouts;          // each object layout's constant, by its contents
+    std::map<std::string, std::string> _constant_globals; // top-level functions never assigned: each one's closure
     std::size_t _next_label { 0 };
     std::size_t _next_function { 0 };
 
@@ -386,7 +816,9 @@ private:
         std::size_t next_tmp { 0 };
         std::vector<std::vector<Local>> scopes; // innermost last
         std::vector<Loop> loops;
-        std::vector<TypeRef> captures; // the type of each variable it captured
+        std::vector<TypeRef> captures;   // the type of each variable it captured
+        std::vector<bool> capture_cells; // whether each capture holds a cell
+        std::size_t roots { 0 };         // slots in its frame, for the pointers it holds
     };
     FunctionState _fn;
 
@@ -425,6 +857,23 @@ private:
                 unsupported (where, "a built-in function used as a value");
             default:
                 unsupported (where, "a value of type " + TypeTable::describe (type));
+        }
+    }
+
+    // Whether a value of this type is a pointer to an object the garbage
+    // collector looks after
+    static bool is_reference (TypeRef type) {
+        switch (type->kind) {
+            case Type::function:
+            case Type::string:
+            case Type::array:
+            case Type::map:
+            case Type::record:
+                return true;
+            case Type::optional:
+                return ! flagged (type);
+            default:
+                return false;
         }
     }
 
@@ -497,48 +946,143 @@ private:
         return emit_value (std::format ("getelementptr i8, ptr {}, i64 {}", closure, 8 + value_size * index));
     }
 
+    // The closure of a function that captures nothing: a constant
+    static std::string closure_constant (const std::string& code) {
+        return std::format ("getelementptr inbounds ({{ {{ ptr, ptr, i64, i64 }}, {{ ptr }} }}, ptr @{}.closure, i32 0, i32 1)", code);
+    }
+
+    // The garbage collector
+
+    // A new slot in the function's frame, for a pointer the collector has to
+    // know about: the address of the slot
+    std::string root_slot() {
+        const auto slot = std::format ("%gc.slot.{}", _fn.roots);
+        _fn.allocas += std::format ("  {} = getelementptr ptr, ptr %gc.slots, i64 {}\n", slot, _fn.roots++);
+        return slot;
+    }
+
+    // Keeps a pointer in the frame, so it's still there after a safe point.
+    // Constants never need to be.
+    const Operand& root (const Operand& value) {
+        if (value.type != nullptr && is_reference (value.type) && value.text.starts_with ("%"))
+            emit (std::format ("store ptr {}, ptr {}{}", value.text, root_slot(), tbaa ("ptr")));
+        return value;
+    }
+
+    // Collects, if enough has been made since the last collection
+    void safe_point() {
+        const auto collect = new_label ("gc.collect");
+        const auto go_on   = new_label ("gc.go");
+        const auto wanted  = emit_value ("load i8, ptr @lui_gc_wanted");
+        end_block (std::format ("br i1 {}, label %{}, label %{}", emit_value ("icmp ne i8 " + wanted + ", 0"), collect, go_on));
+        label (collect);
+        emit ("call void @lui_gc_collect()");
+        label (go_on);
+    }
+
+    // An object's layout, for the collector: a constant made once for each
+    // different layout. Each value is an i64 constant.
+    std::string layout (const std::vector<std::string>& values) {
+        std::string text;
+        for (const auto& value : values)
+            text += (text.empty() ? "i64 " : ", i64 ") + value;
+        auto [it, added] = _layouts.try_emplace (text);
+        if (added) {
+            it->second = "@lui.layout." + std::to_string (_layouts.size() - 1);
+            _constants += std::format ("{} = private constant [{} x i64] [{}]\n", it->second, values.size(), text);
+        }
+        return it->second;
+    }
+
+    // The size of an IR type, as a constant
+    static std::string size_constant (const std::string& ir) {
+        return std::format ("ptrtoint (ptr getelementptr ({}, ptr null, i64 1) to i64)", ir);
+    }
+
+    // Returns from the function, first taking its frame off the chain
+    void emit_return (const std::string& instruction) {
+        _fn.body += "  ;gc.leave\n";
+        end_block (instruction);
+    }
+
     // Functions
 
     void end_function (const std::string& header) {
         if (! _fn.ended) {
             if (_fn.main)
-                emit ("ret i32 0");
+                emit_return ("ret i32 0");
             else if (_fn.result->kind == Type::none)
-                emit ("ret void");
+                emit_return ("ret void");
             else
                 emit ("unreachable"); // the type checker has made sure every path returns
         }
-        _module += header + "entry:\n" + _fn.allocas + _fn.body + "}\n\n";
+
+        // A function that holds pointers has a frame: the frame before it,
+        // how many slots it has, and the slots, which start out null
+        std::string prologue;
+        std::string leave;
+        if (_fn.roots > 0) {
+            prologue = std::format ("  %gc.frame = alloca {{ ptr, i64, [{} x ptr] }}, align 8\n"
+                                    "  %gc.slots = getelementptr i8, ptr %gc.frame, i64 16\n"
+                                    "  %gc.prev = load ptr, ptr @lui_gc_frames\n"
+                                    "  store ptr %gc.prev, ptr %gc.frame\n"
+                                    "  %gc.count = getelementptr i8, ptr %gc.frame, i64 8\n"
+                                    "  store i64 {}, ptr %gc.count\n"
+                                    "  call void @llvm.memset.p0.i64(ptr %gc.slots, i8 0, i64 {}, i1 false)\n"
+                                    "  store ptr %gc.frame, ptr @lui_gc_frames\n",
+                                    _fn.roots,
+                                    _fn.roots,
+                                    8 * _fn.roots);
+            leave    = "  store ptr %gc.prev, ptr @lui_gc_frames\n";
+        }
+        std::string body;
+        for (std::size_t at = 0, next; at < _fn.body.size(); at = next) {
+            next = _fn.body.find ("  ;gc.leave\n", at);
+            if (next == std::string::npos) {
+                body += _fn.body.substr (at);
+                break;
+            }
+            body += _fn.body.substr (at, next - at) + leave;
+            next += std::string_view ("  ;gc.leave\n").size();
+        }
+        _module += header + "entry:\n" + prologue + _fn.allocas + body + "}\n\n";
     }
 
     // Compiles a function, and gives its value: a pointer to its closure.
     // A closure holds the function's code, then what it captured, 16 bytes
     // each. The code takes the closure as a first, hidden parameter, which
     // is how it finds its captures.
-    Operand function_value (const Function& node, const Expr& expr, const std::string& name) {
+    Operand function_value (const Function& node, const Expr& expr, const std::string& name, std::string code = {}) {
         const TypeRef type = expr.type;
-        const auto code    = std::format ("lui.f.{}{}", _next_function++, name.empty() ? "" : "." + name);
+        if (code.empty())
+            code = std::format ("lui.f.{}{}", _next_function++, name.empty() ? "" : "." + name);
 
         // The type of each captured variable, as it was declared: reading one
-        // narrowed from an optional still finds the optional in the closure
+        // narrowed from an optional still finds the optional in the closure.
+        // And whether it's captured as its cell.
         std::vector<TypeRef> captures;
+        std::vector<bool> cells;
         for (const Capture& capture : node.captures) {
             switch (capture.from) {
                 case Capture::local:
                     captures.push_back (find_slot (capture.slot)->type);
+                    cells.push_back (find_slot (capture.slot)->in_cell);
                     break;
                 case Capture::capture:
                     captures.push_back (_fn.captures.at (capture.slot));
+                    cells.push_back (_fn.capture_cells.at (capture.slot));
                     break;
                 case Capture::itself:
                     captures.push_back (type);
+                    cells.push_back (false);
                     break;
             }
         }
 
-        auto outer   = std::exchange (_fn, FunctionState {});
-        _fn.result   = type->result;
-        _fn.captures = captures;
+        auto outer        = std::exchange (_fn, FunctionState {});
+        _fn.result        = type->result;
+        _fn.captures      = captures;
+        _fn.capture_cells = cells;
         _fn.scopes.emplace_back();
         std::string params = "ptr %closure";
         for (std::size_t i = 0; i < node.args.size(); ++i) {
@@ -548,17 +1092,37 @@ private:
             params += std::format (", {} %p{}", ir, i);
             write_local (param, { "%p" + std::to_string (i), type->items[i] });
         }
+        // The caller may hold this closure nowhere else, so while the body
+        // can collect it keeps the closure, and so its captures, itself
+        if (! node.captures.empty() && (! node.cell_params.empty() || makes_objects (node.body) || calls (node.body)))
+            root ({ "%closure", expr.type });
+        if (! node.cell_params.empty() || makes_objects (node.body))
+            safe_point();
         block_statements (node.body);
         end_function (std::format ("define internal {} @{}({}) {{\n", ir_type (type->result, expr.where), code, params));
         _fn = std::move (outer);
 
         // A function that captures nothing is one fixed value
         if (node.captures.empty()) {
-            _module += std::format ("@{}.closure = internal constant {{ ptr }} {{ ptr @{} }}\n\n", code, code);
-            return { "@" + code + ".closure", type };
+            // Written as the address inside the constant, not an alias of
+            // it, so LLVM sees through it and calls the function directly
+            _module += std::format ("@{0}.closure = internal constant {{ {{ ptr, ptr, i64, i64 }}, {{ ptr }} }} {{ {1}, {{ ptr }} {{ ptr @{0} }} }}, align 8\n\n", code, permanent_header);
+            return { closure_constant (code), type };
         }
 
-        const auto closure = emit_value (std::format ("call ptr @lui_alloc(i64 {})", 8 + value_size * node.captures.size()));
+        // The collector follows the captures that are pointers: cells, and
+        // values that are pointers
+        std::vector<std::string> offsets;
+        for (std::size_t i = 0; i < captures.size(); ++i) {
+            if (cells[i] || is_reference (captures[i]))
+                offsets.push_back (std::to_string (8 + value_size * i));
+        }
+        std::string closure_layout = "null";
+        if (! offsets.empty()) {
+            offsets.insert (offsets.begin(), { "0", std::to_string (offsets.size()) });
+            closure_layout = layout (offsets);
+        }
+        const auto closure = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", 8 + value_size * node.captures.size(), closure_layout));
         emit (std::format ("store ptr @{}, ptr {}", code, closure));
         for (std::size_t i = 0; i < node.captures.size(); ++i) {
             const Capture& capture = node.captures[i];
@@ -592,10 +1156,19 @@ private:
     // Makes storage for a local variable, and declares it in the innermost
     // scope. One in a cell gets its cell too.
     const Local& declare_local (const std::string& name, TypeRef type, uint32_t slot, bool in_cell, const SourceLocation& where) {
-        const auto storage = "%v" + std::to_string (_fn.next_tmp++) + "." + name;
-        _fn.allocas += std::format ("  {} = alloca {}\n", storage, in_cell ? "ptr" : ir_type (type, where));
-        if (in_cell)
-            emit (std::format ("store ptr {}, ptr {}", emit_value (std::format ("call ptr @lui_alloc(i64 {})", value_size)), storage));
+        // A pointer, or a cell, is kept in the frame, where the collector
+        // finds it
+        std::string storage;
+        if (in_cell || is_reference (type)) {
+            storage = root_slot();
+        } else {
+            storage = "%v" + std::to_string (_fn.next_tmp++) + "." + name;
+            _fn.allocas += std::format ("  {} = alloca {}\n", storage, ir_type (type, where));
+        }
+        if (in_cell) {
+            const auto cell_layout = is_reference (type) ? "@lui.layout.cell" : "null";
+            emit (std::format ("store ptr {}, ptr {}", emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", value_size, cell_layout)), storage));
+        }
         return _fn.scopes.back().emplace_back (Local { name, storage, type, slot, in_cell });
     }
 
@@ -604,14 +1177,17 @@ private:
         return local.in_cell ? emit_value ("load ptr, ptr " + local.storage) : local.storage;
     }
 
+    // A cell is a heap object, and only variables and array elements are
+    // marked with their type: see tbaa()
     Operand read_local (const Local& local) {
         const auto ir = ir_type (local.type, {});
-        return { emit_value (std::format ("load {}, ptr {}", ir, value_address (local))), local.type };
+        return { emit_value (std::format ("load {}, ptr {}{}", ir, value_address (local), local.in_cell ? "" : tbaa (ir))), local.type };
     }
 
     void write_local (const Local& local, const Operand& value) {
         const auto converted = convert (value, local.type);
-        emit (std::format ("store {} {}, ptr {}", ir_type (local.type, {}), converted.text, value_address (local)));
+        const auto ir        = ir_type (local.type, {});
+        emit (std::format ("store {} {}, ptr {}{}", ir, converted.text, value_address (local), local.in_cell ? "" : tbaa (ir)));
     }
 
     const Local* find_local (const std::string& name) const {
@@ -656,7 +1232,8 @@ private:
         const bool in_cell = node.binding.kind == Binding::local_cell;
         if (_fn.scopes.empty()) {
             const auto value = convert (expression (*node.init), node.var_type);
-            emit (std::format ("store {} {}, ptr @{}", ir_type (node.var_type, stmt.where), value.text, global_name (node.name)));
+            const auto ir    = ir_type (node.var_type, stmt.where);
+            emit (std::format ("store {} {}, ptr @{}{}", ir, value.text, global_name (node.name), tbaa (ir)));
             return;
         }
         if (node.is_function) {
@@ -689,7 +1266,8 @@ private:
             case Binding::global: {
                 const TypeRef type = _globals.at (node.name);
                 const auto target  = convert (value, type);
-                emit (std::format ("store {} {}, ptr @{}", ir_type (type, stmt.where), target.text, global_name (node.name)));
+                const auto ir      = ir_type (type, stmt.where);
+                emit (std::format ("store {} {}, ptr @{}{}", ir, target.text, global_name (node.name), tbaa (ir)));
                 return;
             }
             default:
@@ -703,15 +1281,15 @@ private:
         if (_fn.main) {
             if (node.value)
                 expression (*node.value); // a script's result has nowhere to go in a binary
-            end_block ("ret i32 0");
+            emit_return ("ret i32 0");
             return;
         }
         if (! node.value) {
-            end_block ("ret void");
+            emit_return ("ret void");
             return;
         }
         const auto value = convert (expression (*node.value), _fn.result);
-        end_block (std::format ("ret {} {}", ir_type (_fn.result, stmt.where), value.text));
+        emit_return (std::format ("ret {} {}", ir_type (_fn.result, stmt.where), value.text));
     }
 
     void operator() (const If& node, const Stmt&) {
@@ -736,6 +1314,8 @@ private:
         const auto body  = new_label ("while.body");
         const auto after = new_label ("while.end");
         label (test);
+        if (makes_objects (node.condition) || makes_objects (node.body))
+            safe_point();
         const auto condition = expression (*node.condition);
         end_block (std::format ("br i1 {}, label %{}, label %{}", condition.text, body, after));
         label (body);
@@ -753,16 +1333,25 @@ private:
     void operator() (const For&, const Stmt& stmt) { unsupported (stmt.where, "a for loop"); }
     void operator() (const IndexAssign& node, const Stmt&) {
         const auto table = expression (*node.object);
-        const auto key   = expression (*node.key);
+        if (calls (node.key) || calls (node.value))
+            root (table);
+        const auto key = expression (*node.key);
+        if (calls (node.value))
+            root (key);
         const auto value = expression (*node.value);
         const auto type  = element_type (table.type, *node.key);
-        emit (std::format ("store {} {}, ptr {}", ir_type (type, node.value->where), convert (value, type).text, element_address (table, key, *node.key, true)));
+        const auto ir    = ir_type (type, node.value->where);
+        emit (std::format ("store {} {}, ptr {}{}", ir, convert (value, type).text, element_address (table, key, *node.key, true), table.type->kind == Type::array ? tbaa (ir) : ""));
     }
 
     // `t[k] op= v`: the table and key are worked out once
     void operator() (const IndexUpdate& node, const Stmt& stmt) {
-        const auto table   = expression (*node.object);
-        const auto key     = expression (*node.key);
+        const auto table = expression (*node.object);
+        if (calls (node.key) || calls (node.value))
+            root (table);
+        const auto key = expression (*node.key);
+        if (calls (node.value))
+            root (key);
         const TypeRef type = element_type (table.type, *node.key);
         std::string address;
         if (table.type->kind == Type::map) {
@@ -778,10 +1367,16 @@ private:
         } else {
             address = element_address (table, key, *node.key, false);
         }
-        const Operand old { emit_value (std::format ("load {}, ptr {}", ir_type (type, stmt.where), address)), type };
+        // A call working out the new value can replace the old one in the
+        // table, so the old one is kept in the frame
+        const auto ir    = ir_type (type, stmt.where);
+        const auto typed = table.type->kind == Type::array ? tbaa (ir) : "";
+        const Operand old { emit_value (std::format ("load {}, ptr {}{}", ir, address, typed)), type };
+        if (calls (node.value))
+            root (old);
         const auto value  = expression (*node.value);
         const auto result = convert (arithmetic (node.op, old, value, node.result, stmt.where), type);
-        emit (std::format ("store {} {}, ptr {}", ir_type (type, stmt.where), result.text, address));
+        emit (std::format ("store {} {}, ptr {}{}", ir, result.text, address, typed));
     }
 
     // The runtime error for an operator given nil
@@ -802,6 +1397,8 @@ private:
 
     // Expressions
 
+    // A pointer an expression gives is kept in the frame when a call comes
+    // before it's used: see calls()
     Operand expression (const Expr& expr) {
         return std::visit ([&] (const auto& node) { return (*this) (node, expr); }, expr.node);
     }
@@ -887,10 +1484,14 @@ private:
             else
                 bytes += std::format ("\\{:02X}", c);
         }
-        _constants += std::format ("{} = private unnamed_addr constant {{ i64, [{} x i8] }} {{ i64 {}, [{} x i8] c\"{}\" }}, align 8\n",
+        const auto string_type = std::format ("{{ i64, [{} x i8] }}", text.size());
+        const auto object_type = std::format ("{{ {{ ptr, ptr, i64, i64 }}, {} }}", string_type);
+        _constants += std::format ("{0}.object = private constant {1} {{ {2}, {3} {{ i64 {4}, [{4} x i8] c\"{5}\" }} }}, align 8\n"
+                                   "{0} = private alias {3}, getelementptr inbounds ({1}, ptr {0}.object, i32 0, i32 1)\n",
                                    it->second,
-                                   text.size(),
-                                   text.size(),
+                                   object_type,
+                                   permanent_header,
+                                   string_type,
                                    text.size(),
                                    bytes);
         return it->second;
@@ -917,10 +1518,13 @@ private:
         // A variable is read as the type it's stored as, then made into the
         // type the checker gave this read, which is narrower when it has
         // worked out that an optional isn't nil here
+        if (const auto constant = _constant_globals.find (node.name); constant != _constant_globals.end())
+            return { constant->second, expr.type };
         const auto it = _globals.find (node.name);
         if (it == _globals.end())
             unsupported (expr.where, "a built-in function used as a value");
-        const auto value = emit_value (std::format ("load {}, ptr @{}", ir_type (it->second, expr.where), global_name (node.name)));
+        const auto ir    = ir_type (it->second, expr.where);
+        const auto value = emit_value (std::format ("load {}, ptr @{}{}", ir, global_name (node.name), tbaa (ir)));
         return convert ({ value, it->second }, expr.type);
     }
 
@@ -957,6 +1561,8 @@ private:
 
     Operand operator() (const Binary& node, const Expr& expr) {
         auto lhs = expression (*node.lhs);
+        if (calls (node.rhs))
+            root (lhs);
         auto rhs = expression (*node.rhs);
 
         switch (node.op) {
@@ -1131,12 +1737,21 @@ private:
 
         // The function's code is the first thing in its closure, and takes
         // the closure first
+        // The closure, and each argument, is kept in the frame while a later
+        // argument calls a function
+        const auto later_calls = [&] (std::size_t first) {
+            return std::any_of (node.args.begin() + static_cast<std::ptrdiff_t> (first), node.args.end(), [] (const ExprPtr& arg) { return calls (arg); });
+        };
         const TypeRef type = node.callee->type;
         const auto closure = expression (*node.callee);
-        const auto code    = emit_value ("load ptr, ptr " + closure.text);
-        std::string args   = "ptr " + closure.text;
+        if (later_calls (0))
+            root (closure);
+        const auto code  = emit_value ("load ptr, ptr " + closure.text);
+        std::string args = "ptr " + closure.text;
         for (std::size_t i = 0; i < node.args.size(); ++i) {
             const auto arg = convert (expression (*node.args[i]), type->items[i]);
+            if (later_calls (i + 1))
+                root (arg);
             args += std::format (", {} {}", ir_type (type->items[i], node.args[i]->where), arg.text);
         }
         const auto call = std::format ("call {} {}({})", ir_type (type->result, expr.where), code, args);
@@ -1292,20 +1907,29 @@ private:
             case Type::array: {
                 const TypeRef element = type->items[0];
                 const auto ir         = ir_type (element, expr.where);
-                const auto array      = emit_value (std::format ("call ptr @lui_array_new(i64 {}, i64 {})", node.entries.size(), size_of (ir)));
+                const auto layout_of  = layout ({ "1", size_constant (ir), is_reference (element) ? "1" : "0" });
+                const auto array      = emit_value (std::format ("call ptr @lui_array_new(i64 {}, i64 {}, ptr {})", node.entries.size(), size_of (ir), layout_of));
+                // Kept in the frame if working out its elements calls a function
+                if (calls (expr))
+                    root ({ array, type });
                 if (node.entries.empty())
                     return { array, type };
                 const auto data = emit_value ("load ptr, ptr " + emit_value ("getelementptr i8, ptr " + array + ", i64 16"));
                 for (std::size_t i = 0; i < node.entries.size(); ++i) {
                     const auto value = convert (expression (*node.entries[i].value), element);
-                    emit (std::format ("store {} {}, ptr {}", ir, value.text, emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, data, i))));
+                    emit (std::format ("store {} {}, ptr {}{}", ir, value.text, emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, data, i)), tbaa (ir)));
                 }
                 return { array, type };
             }
             case Type::map: {
-                const auto map = emit_value (std::format ("call ptr @lui_map_new(i64 {})", type->items[0]->kind == Type::string ? 1 : 0));
+                const auto layout_of = layout ({ "2", type->items[0]->kind == Type::string ? "1" : "0", is_reference (type->items[1]) ? "1" : "0" });
+                const auto map       = emit_value (std::format ("call ptr @lui_map_new(ptr {})", layout_of));
+                if (calls (expr))
+                    root ({ map, type });
                 for (const auto& entry : node.entries) {
-                    const auto key   = expression (*entry.key);
+                    const auto key = expression (*entry.key);
+                    if (calls (entry.value))
+                        root (key);
                     const auto value = convert (expression (*entry.value), type->items[1]);
                     const auto slot  = emit_value (std::format ("call ptr @lui_map_store(ptr {}, i64 {})", map, map_key (key)));
                     emit (std::format ("store {} {}, ptr {}", ir_type (type->items[1], expr.where), value.text, slot));
@@ -1313,8 +1937,20 @@ private:
                 return { map, type };
             }
             default: { // a record, whose fields are worked out in the order they're written
-                const auto ir     = record_ir (type, expr.where);
-                const auto record = emit_value (std::format ("call ptr @lui_alloc(i64 {})", size_of (ir)));
+                const auto ir = record_ir (type, expr.where);
+                std::vector<std::string> offsets;
+                for (std::size_t i = 0; i < type->items.size(); ++i) {
+                    if (is_reference (type->items[i]))
+                        offsets.push_back (std::format ("ptrtoint (ptr getelementptr ({}, ptr null, i32 0, i32 {}) to i64)", ir, i));
+                }
+                std::string layout_of = "null";
+                if (! offsets.empty()) {
+                    offsets.insert (offsets.begin(), { "0", std::to_string (offsets.size()) });
+                    layout_of = layout (offsets);
+                }
+                const auto record = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", size_of (ir), layout_of));
+                if (calls (expr))
+                    root ({ record, type });
                 for (const auto& entry : node.entries) {
                     const auto index = field_index (type, *entry.key);
                     const auto value = convert (expression (*entry.value), type->items[index]);
@@ -1328,10 +1964,14 @@ private:
 
     Operand operator() (const Index& node, const Expr& expr) {
         const auto table = expression (*node.object);
-        const auto key   = expression (*node.key);
+        if (calls (node.key))
+            root (table);
+        const auto key = expression (*node.key);
         if (table.type->kind != Type::map) {
             const TypeRef type = element_type (table.type, *node.key);
-            return { emit_value (std::format ("load {}, ptr {}", ir_type (type, expr.where), element_address (table, key, *node.key, false))), type };
+            const auto ir      = ir_type (type, expr.where);
+            const auto address = element_address (table, key, *node.key, false);
+            return { emit_value (std::format ("load {}, ptr {}{}", ir, address, table.type->kind == Type::array ? tbaa (ir) : "")), type };
         }
 
         // A map gives nil for a missing key, and otherwise its value as an optional

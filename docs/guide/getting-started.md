@@ -97,4 +97,4 @@ build/lui --compile fib.lui -o fib
 ./fib
 ```
 
-`--emit-llvm` prints the LLVM IR the program is built from instead, which shows what the script turned into. For now, a compiled program doesn't free the strings, tables and closures it creates until it ends.
+`--emit-llvm` prints the LLVM IR the program is built from instead, which shows what the script turned into.

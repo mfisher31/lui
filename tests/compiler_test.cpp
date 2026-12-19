@@ -36,21 +36,30 @@ namespace {
         return out.str();
     }
 
-    // What a binary compiled from `code` prints, errors included
-    std::string compiled (std::string_view code) {
-        State state;
-        const std::string ir = compiler::llvm_ir (impl (state).load (code));
-        const auto binary    = fs::temp_directory_path() / std::format ("lui-test-{:x}", std::random_device {}());
-        compiler::build_binary (ir, binary);
-
+    // What running a program prints, errors included
+    std::string output_of (const std::string& command) {
         std::string printed;
-        if (FILE* pipe = popen (("'" + binary.string() + "' 2>&1").c_str(), "r")) {
+        if (FILE* pipe = popen ((command + " 2>&1").c_str(), "r")) {
             char chunk[256];
             while (const auto n = std::fread (chunk, 1, sizeof chunk, pipe))
                 printed.append (chunk, n);
             pclose (pipe);
         }
+        return printed;
+    }
+
+    // What a binary compiled from `code` prints. It's run twice: normally,
+    // and collecting garbage at every safe point, which frees anything the
+    // compiled code didn't keep in its frame. Both have to print the same.
+    std::string compiled (std::string_view code) {
+        State state;
+        const std::string ir = compiler::llvm_ir (impl (state).load (code));
+        const auto binary    = fs::temp_directory_path() / std::format ("lui-test-{:x}", std::random_device {}());
+        compiler::build_binary (ir, binary);
+        const auto printed  = output_of ("'" + binary.string() + "'");
+        const auto stressed = output_of ("LUI_GC_STRESS=1 '" + binary.string() + "'");
         fs::remove (binary);
+        EXPECT_EQ (stressed, printed) << "collecting at every safe point changed what it printed";
         return printed;
     }
 
@@ -589,6 +598,87 @@ TEST (Compiler, TablesCompareAsTheSameObject) {
         print (m == nil)
         m = { ["k"] = 1 }
         if m != nil then print (m["k"]) end
+    )");
+}
+
+// Each of these would read freed memory if a pointer the compiled code still
+// needs weren't in its frame when a call collects
+TEST (Compiler, PointersSurviveCalls) {
+    EXPECT_SAME (R"(
+        function make (s: string): string return s .. "!" end
+        print ("left " .. make ("right"))
+        print (make ("a") .. make ("b") .. make ("c"))
+        var t = { make ("x"), make ("y") }
+        var m = { [make ("k")] = make ("v") }
+        var r = { a = make ("1"), b = make ("2") }
+        print (t[0], t[1], m["k!"], r.a, r.b)
+    )");
+}
+
+TEST (Compiler, AnElementReplacedWhileItsUpdated) {
+    EXPECT_SAME (R"(
+        var names = { "old" }
+        function replace (): string
+            names[0] = "new"
+            return "!"
+        end
+        names[0] ..= replace ()
+        print (names[0])
+    )");
+}
+
+TEST (Compiler, GarbageIsCollectedAndCyclesAreFreed) {
+    EXPECT_SAME (R"(
+        function rows (n: int): [[int]]
+            var all: [[int]] = {}
+            var shared = { 0 }
+            var i = 0
+            while i < n do
+                all[len (all)] = { i, i * i }
+                all[len (all)] = shared
+                i++
+            end
+            shared[0] = n
+            return all
+        end
+        var total = 0
+        var pass = 0
+        while pass < 50 do
+            var r = rows (20)
+            total += r[39][0] + r[38][1]
+            pass++
+        end
+        print (total)
+
+        function looping (): () -> int
+            var count = 0
+            function again (): int
+                count++
+                if count < 5 then return again () end
+                return count
+            end
+            return again
+        end
+        var f = looping ()
+        print (f ())
+    )");
+}
+
+TEST (Compiler, CapturedPointersAndCellsSurvive) {
+    EXPECT_SAME (R"(
+        function make (): (string) -> string
+            var log = ""
+            var tags = { "a" }
+            return function (s: string): string
+                log = log .. s .. tags[0]
+                tags[len (tags)] = s
+                return log
+            end
+        end
+        var add = make ()
+        var i = 0
+        while i < 20 do add ("x" .. i) i++ end
+        print (add ("end"))
     )");
 }
 

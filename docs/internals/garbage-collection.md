@@ -2,7 +2,7 @@
 
 A script makes strings, tables and functions as it runs, and never says when it's done with them. The **garbage collector** finds the ones that can't be used any more, the **garbage**, and frees them. Without it, a script that runs for a long time would use more and more memory until it ran out.
 
-This page explains how Lui's collector works: how it finds garbage, when it runs, and the one rule the interpreter has to follow so that it never frees something still in use.
+This page explains how Lui's collector works: how it finds garbage, when it runs, and the one rule the interpreter has to follow so that it never frees something still in use. A compiled program has a collector of its own, which works the same way: [](#in-compiled-programs) explains what's different about it.
 
 ## Heap Objects
 
@@ -126,6 +126,30 @@ Only a few things don't come from the allocator, and none of them allocate while
 - the gray list, which keeps its size between collections
 - the parser and the syntax tree
 
+## In Compiled Programs
+
+A program built with `lui --compile` has no interpreter and no state, so it carries its own collector, in the runtime library that's built into every binary. It marks and sweeps the same way, and collects at the same kind of safe points: where a function starts, and at the start of each pass of a `while` loop. Only a function or loop whose own code makes objects gets one, though. A loop that only does arithmetic on samples never stops to check, so it runs as fast as it would with no collector at all. Three more things are different.
+
+### Every Object Says Where Its Pointers Are
+
+In the interpreter, every value carries its type, so the collector can look at a value and tell whether it points to an object. Compiled code stores values without their types: an `int` is just 8 bytes, and so is a pointer to a string. The collector can't tell them apart by looking.
+
+So every object starts with a **header**, and the header points to a **layout**: a small table, made by the compiler, that lists where in the object the pointers are. A closure's layout lists the captures that are pointers. A record's lists its fields that are strings, tables or functions. An array's says whether its elements are pointers, and a map's says whether its keys and its values are. A string has no layout, since it holds no pointers.
+
+### Functions Keep Their Pointers in a Frame
+
+Compiled code keeps most values in the processor's registers, where the collector can't see them. So a function that holds pointers also has a **frame**: an array of slots on its stack, linked into a chain with the frame of the function that called it. The collector walks the chain from the running function back to `main`, and marks what every slot points to. The frames and the globals that hold pointers are the roots.
+
+A local variable that's a string or a table lives in its slot. A pointer that an expression is still working with, before it lands in a variable, only needs a slot if a call to a script function comes before it's used, since a call is where a collection can happen. Take the case from [](#the-root-rule), `"left " .. make_right()`. The left string is put in a slot before `make_right` is called, because `make_right` might collect. In `"left " .. name`, nothing can collect between reading the two strings, so neither goes in a slot. Making an object never collects, and neither do the built-in functions such as `print` and `len`.
+
+A running function also needs its own closure, since that's where its captured variables are. The caller might not keep it anywhere: in `add (1) (2)`, the closure `add (1)` returns is called straight away. So a function that captures variables, and can collect while it runs, puts its own closure in a slot first.
+
+Keeping a pointer in a slot is a single store. Values that aren't pointers, such as the numbers in a loop that processes samples, never use slots at all. A function that holds no pointers has no frame, so it costs nothing extra.
+
+### Constants Are Never Collected
+
+A string written in the program, or a function that captures nothing, is a constant built into the binary. It has a header like any other object, so the collector can read it, but the header says the object is **permanent**: the collector never marks it or frees it. That also keeps the collector from writing to it, which would crash, since constants are in memory the program can only read.
+
 ## Finding Mistakes
 
 A missing push is a hard mistake to find. The script only goes wrong if a collection happens at exactly the wrong moment, and then it reads freed memory, which may still hold the right bytes and seem to work.
@@ -133,3 +157,12 @@ A missing push is a hard mistake to find. The script only goes wrong if a collec
 To make such mistakes show up, Lui can be built with `-DLUI_GC_STRESS=ON`. Then every safe point collects, whatever has been allocated. Running the tests in that build means every value that should have been pushed, and wasn't, is freed the first time the mistake is reached.
 
 Running the same build under a memory checker, such as Guard Malloc on macOS, makes reading freed memory crash immediately, instead of seeming to work.
+
+A compiled program collects at every safe point when the `LUI_GC_STRESS` environment variable is set while it runs:
+
+```sh
+build/lui --compile script.lui -o script
+LUI_GC_STRESS=1 ./script
+```
+
+The compiler's tests run their programs that way too, to check that every pointer is in a slot.
