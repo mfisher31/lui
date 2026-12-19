@@ -68,6 +68,15 @@ void lui_print_nil() { std::fputs ("nil", stdout); }
 void lui_print_tab() { std::fputc ('\t', stdout); }
 void lui_print_newline() { std::fputc ('\n', stdout); }
 
+// Memory for closures and the variables they share. Compiled code doesn't
+// free memory yet.
+void* lui_alloc (int64_t size) {
+    void* block = std::malloc (static_cast<size_t> (size));
+    if (block == nullptr)
+        lui_error ("out of memory");
+    return block;
+}
+
 // a % b with the sign of a. The smallest int % -1 is 0.
 int64_t lui_remainder (int64_t a, int64_t b) {
     if (b == 0)
@@ -118,6 +127,7 @@ declare i64 @lui_remainder(i64, i64)
 declare i64 @lui_shift_left(i64, i64)
 declare i64 @lui_shift_right(i64, i64)
 declare i32 @lui_compare_int_double(i64, double)
+declare ptr @lui_alloc(i64)
 )";
 
 [[noreturn]] void unsupported (const SourceLocation& where, const std::string& what) {
@@ -134,27 +144,44 @@ struct Operand {
 class Compiler {
 public:
     std::string program (const Program& program) {
-        // Globals and top-level functions are known before anything is
-        // compiled, since a function can use ones declared after it
+        // Every global's type is known before anything is compiled, since a
+        // function can use globals declared after it
+        std::map<std::string, int> declarations;
         for (const auto& stmt : program) {
             if (const auto* node = std::get_if<VarAssign> (&stmt->node)) {
-                if (node->is_function)
-                    _functions.emplace (node->name, node);
-                else if (_globals.emplace (node->name, node->var_type).second)
-                    _module += std::format ("@{} = internal global {} {}\n", global_name (node->name), ir_type (node->var_type, stmt->where), zero (node->var_type));
+                ++declarations[node->name];
+                _globals.emplace (node->name, node->var_type);
             }
         }
-        if (! _module.empty())
-            _module += "\n";
 
-        for (const auto& [name, node] : _functions)
-            function (name, *node);
+        // A top-level function's global starts out holding it, so a function
+        // can call one declared after it. A global that's never assigned is
+        // a constant to LLVM, which then calls the function directly.
+        std::map<std::string, std::string> initial;
+        for (const auto& stmt : program) {
+            if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->is_function) {
+                const auto closure = function_value (std::get<Function> (node->init->node), *node->init, node->name);
+                _top_level.emplace (node, closure.text);
+                initial.emplace (node->name, closure.text);
+            }
+        }
+        for (const auto& [name, type] : _globals) {
+            const auto it = initial.find (name);
+            _module += std::format ("@{} = internal global {} {}\n", global_name (name), ir_type (type, {}), it != initial.end() ? it->second : zero (type));
+        }
+        _module += "\n";
 
         // The top-level code is main
-        begin_function (nullptr);
+        _fn      = {};
+        _fn.main = true;
         for (const auto& stmt : program) {
-            if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->is_function)
+            const auto* node = std::get_if<VarAssign> (&stmt->node);
+            if (node && node->is_function) {
+                // Declared more than once: each declaration replaces the one before
+                if (declarations[node->name] > 1)
+                    emit (std::format ("store ptr {}, ptr @{}", _top_level.at (node), global_name (node->name)));
                 continue;
+            }
             statement (*stmt);
         }
         end_function ("define i32 @main() {\n");
@@ -165,37 +192,43 @@ public:
 private:
     std::string _module;                                // everything made so far
     std::map<std::string, TypeRef> _globals;            // each global variable's type
-    std::map<std::string, const VarAssign*> _functions; // each top-level function statement
-
-    // The function being compiled
-    std::string _allocas;  // its local variables' storage, which goes at its start
-    std::string _body;     // its instructions
-    std::string _block;    // the label of the block being added to
-    bool _ended { false }; // whether that block has ended with a branch or return
-    bool _main { false };  // whether it's main
-    TypeRef _result {};    // what it returns: nullptr for main
-    std::size_t _next_tmp { 0 };
+    std::map<const VarAssign*, std::string> _top_level; // each top-level function statement's closure
     std::size_t _next_label { 0 };
+    std::size_t _next_function { 0 };
 
     struct Local {
         std::string name;
-        std::string storage; // where its value is kept: an alloca
+        std::string storage; // an alloca holding its value, or its cell
         TypeRef type;
+        uint32_t slot; // its slot in the frame, as the resolver numbered it
+        bool in_cell;  // it's shared with closures, in a cell on the heap
     };
-    std::vector<std::vector<Local>> _scopes; // innermost last
 
     struct Loop {
         std::string next;  // where `continue` goes: the condition
         std::string after; // where `break` goes
     };
-    std::vector<Loop> _loops;
+
+    // The function being compiled. A function inside it is compiled with a
+    // new one, and this one is put back after.
+    struct FunctionState {
+        std::string allocas;           // its local variables' storage, which goes at its start
+        std::string body;              // its instructions
+        std::string block { "entry" }; // the label of the block being added to
+        bool ended { false };          // whether that block has ended with a branch or return
+        bool main { false };           // whether it's main, which has no closure
+        TypeRef result {};             // what it returns
+        std::size_t next_tmp { 0 };
+        std::vector<std::vector<Local>> scopes; // innermost last
+        std::vector<Loop> loops;
+    };
+    FunctionState _fn;
 
     // Names
 
     static std::string global_name (const std::string& name) { return "lui.g." + name; }
-    static std::string function_name (const std::string& name) { return "lui.f." + name; }
 
-    std::string tmp() { return "%t" + std::to_string (_next_tmp++); }
+    std::string tmp() { return "%t" + std::to_string (_fn.next_tmp++); }
     std::string new_label (const char* kind) { return std::string (kind) + "." + std::to_string (_next_label++); }
 
     // Types
@@ -210,14 +243,26 @@ private:
                 return "i1";
             case Type::none:
                 return "void";
+            case Type::function:
+                return "ptr"; // to its closure
+            case Type::builtin:
+                unsupported (where, "a built-in function used as a value");
             default:
                 unsupported (where, "a value of type " + TypeTable::describe (type));
         }
     }
 
     static std::string zero (TypeRef type) {
-        return type->kind == Type::real ? "0.0" : type->kind == Type::boolean ? "false"
-                                                                              : "0";
+        switch (type->kind) {
+            case Type::real:
+                return "0.0";
+            case Type::boolean:
+                return "false";
+            case Type::function:
+                return "null";
+            default:
+                return "0";
+        }
     }
 
     // Instructions
@@ -225,9 +270,9 @@ private:
     void emit (const std::string& instruction) {
         // Code after a return, break or continue is never reached, but it
         // still needs a block to be in
-        if (_ended)
+        if (_fn.ended)
             label (new_label ("dead"));
-        _body += "  " + instruction + "\n";
+        _fn.body += "  " + instruction + "\n";
     }
 
     std::string emit_value (const std::string& instruction) {
@@ -239,78 +284,142 @@ private:
     // Ends the block with a branch or return
     void end_block (const std::string& instruction) {
         emit (instruction);
-        _ended = true;
+        _fn.ended = true;
     }
 
     // Starts a new block, which the one before falls through into if it
     // hasn't ended
     void label (const std::string& name) {
-        if (! _ended)
-            _body += "  br label %" + name + "\n";
-        _body += name + ":\n";
-        _block = name;
-        _ended = false;
+        if (! _fn.ended)
+            _fn.body += "  br label %" + name + "\n";
+        _fn.body += name + ":\n";
+        _fn.block = name;
+        _fn.ended = false;
+    }
+
+    // The address of a closure's capture
+    std::string capture_address (const std::string& closure, uint32_t index) {
+        return emit_value (std::format ("getelementptr i8, ptr {}, i64 {}", closure, 8 * (index + 1)));
     }
 
     // Functions
 
-    void begin_function (TypeRef result) {
-        _allocas.clear();
-        _body.clear();
-        _block    = "entry";
-        _ended    = false;
-        _main     = result == nullptr;
-        _result   = result;
-        _next_tmp = 0;
-        _scopes.clear();
-    }
-
     void end_function (const std::string& header) {
-        if (! _ended) {
-            if (_main)
+        if (! _fn.ended) {
+            if (_fn.main)
                 emit ("ret i32 0");
-            else if (_result->kind == Type::none)
+            else if (_fn.result->kind == Type::none)
                 emit ("ret void");
             else
                 emit ("unreachable"); // the type checker has made sure every path returns
         }
-        _module += header + "entry:\n" + _allocas + _body + "}\n\n";
+        _module += header + "entry:\n" + _fn.allocas + _fn.body + "}\n\n";
     }
 
-    void function (const std::string& name, const VarAssign& declaration) {
-        const auto& node   = std::get<Function> (declaration.init->node);
-        const TypeRef type = declaration.var_type;
-        const auto& where  = declaration.init->where;
+    // Compiles a function, and gives its value: a pointer to its closure.
+    // A closure holds the function's code, then what it captured, 8 bytes
+    // each. The code takes the closure as a first, hidden parameter, which
+    // is how it finds its captures.
+    Operand function_value (const Function& node, const Expr& expr, const std::string& name) {
+        const TypeRef type = expr.type;
+        const auto code    = std::format ("lui.f.{}{}", _next_function++, name.empty() ? "" : "." + name);
 
-        begin_function (type->result);
-        _scopes.emplace_back();
-        std::string params;
+        auto outer = std::exchange (_fn, FunctionState {});
+        _fn.result = type->result;
+        _fn.scopes.emplace_back();
+        std::string params = "ptr %closure";
         for (std::size_t i = 0; i < node.args.size(); ++i) {
-            const auto ir   = ir_type (type->items[i], where);
-            const auto slot = local_storage (node.args[i], type->items[i], where);
-            params += std::format ("{}{} %p{}", i > 0 ? ", " : "", ir, i);
-            emit (std::format ("store {} %p{}, ptr {}", ir, i, slot));
+            const auto ir      = ir_type (type->items[i], expr.where);
+            const bool in_cell = std::ranges::find (node.cell_params, static_cast<uint32_t> (i)) != node.cell_params.end();
+            const Local& param = declare_local (node.args[i], type->items[i], static_cast<uint32_t> (i), in_cell, expr.where);
+            params += std::format (", {} %p{}", ir, i);
+            write_local (param, { "%p" + std::to_string (i), type->items[i] });
         }
         block_statements (node.body);
-        end_function (std::format ("define internal {} @{}({}) {{\n", ir_type (type->result, where), function_name (name), params));
+        end_function (std::format ("define internal {} @{}({}) {{\n", ir_type (type->result, expr.where), code, params));
+        _fn = std::move (outer);
+
+        // A function that captures nothing is one fixed value
+        if (node.captures.empty()) {
+            _module += std::format ("@{}.closure = internal constant {{ ptr }} {{ ptr @{} }}\n\n", code, code);
+            return { "@" + code + ".closure", type };
+        }
+
+        const auto closure = emit_value (std::format ("call ptr @lui_alloc(i64 {})", 8 * (node.captures.size() + 1)));
+        emit (std::format ("store ptr @{}, ptr {}", code, closure));
+        for (std::size_t i = 0; i < node.captures.size(); ++i) {
+            const Capture& capture = node.captures[i];
+            const auto address     = capture_address (closure, static_cast<uint32_t> (i));
+            switch (capture.from) {
+                case Capture::local: {
+                    // A variable in a cell is captured as its cell, so both see changes
+                    const Local& local = *find_slot (capture.slot);
+                    if (local.in_cell)
+                        emit (std::format ("store ptr {}, ptr {}", emit_value ("load ptr, ptr " + local.storage), address));
+                    else
+                        emit (std::format ("store {} {}, ptr {}", ir_type (local.type, expr.where), read_local (local).text, address));
+                    break;
+                }
+                case Capture::capture: {
+                    // Copied from this closure's own captures, whatever it holds
+                    const auto from = capture_address ("%closure", capture.slot);
+                    emit (std::format ("store i64 {}, ptr {}", emit_value ("load i64, ptr " + from), address));
+                    break;
+                }
+                case Capture::itself:
+                    emit (std::format ("store ptr {}, ptr {}", closure, address));
+                    break;
+            }
+        }
+        return { closure, type };
     }
 
-    // Makes storage for a local variable, and declares it in the innermost scope
-    std::string local_storage (const std::string& name, TypeRef type, const SourceLocation& where) {
-        const auto storage = "%v" + std::to_string (_next_tmp++) + "." + name;
-        _allocas += std::format ("  {} = alloca {}\n", storage, ir_type (type, where));
-        _scopes.back().push_back ({ name, storage, type });
-        return storage;
+    // Locals
+
+    // Makes storage for a local variable, and declares it in the innermost
+    // scope. One in a cell gets its cell too.
+    const Local& declare_local (const std::string& name, TypeRef type, uint32_t slot, bool in_cell, const SourceLocation& where) {
+        const auto storage = "%v" + std::to_string (_fn.next_tmp++) + "." + name;
+        _fn.allocas += std::format ("  {} = alloca {}\n", storage, in_cell ? "ptr" : ir_type (type, where));
+        if (in_cell)
+            emit (std::format ("store ptr {}, ptr {}", emit_value ("call ptr @lui_alloc(i64 8)"), storage));
+        return _fn.scopes.back().emplace_back (Local { name, storage, type, slot, in_cell });
+    }
+
+    // Where a local's value is: its alloca, or its cell
+    std::string value_address (const Local& local) {
+        return local.in_cell ? emit_value ("load ptr, ptr " + local.storage) : local.storage;
+    }
+
+    Operand read_local (const Local& local) {
+        const auto ir = ir_type (local.type, {});
+        return { emit_value (std::format ("load {}, ptr {}", ir, value_address (local))), local.type };
+    }
+
+    void write_local (const Local& local, const Operand& value) {
+        const auto converted = convert (value, local.type);
+        emit (std::format ("store {} {}, ptr {}", ir_type (local.type, {}), converted.text, value_address (local)));
     }
 
     const Local* find_local (const std::string& name) const {
-        for (auto scope = _scopes.rbegin(); scope != _scopes.rend(); ++scope) {
+        for (auto scope = _fn.scopes.rbegin(); scope != _fn.scopes.rend(); ++scope) {
             for (auto local = scope->rbegin(); local != scope->rend(); ++local) {
                 if (local->name == name)
                     return &*local;
             }
         }
         return nullptr;
+    }
+
+    // The innermost local in a frame slot: the one visible here
+    const Local* find_slot (uint32_t slot) const {
+        for (auto scope = _fn.scopes.rbegin(); scope != _fn.scopes.rend(); ++scope) {
+            for (auto local = scope->rbegin(); local != scope->rend(); ++local) {
+                if (local->slot == slot)
+                    return &*local;
+            }
+        }
+        throw std::logic_error ("a capture's local isn't in scope");
     }
 
     // Statements
@@ -325,44 +434,64 @@ private:
     }
 
     void block (const Block& block) {
-        _scopes.emplace_back();
+        _fn.scopes.emplace_back();
         block_statements (block);
-        _scopes.pop_back();
+        _fn.scopes.pop_back();
     }
 
     void operator() (const VarAssign& node, const Stmt& stmt) {
-        if (node.is_function)
-            unsupported (stmt.where, "a function inside a block");
-        const auto value = convert (expression (*node.init), node.var_type);
-        if (_scopes.empty()) {
+        const bool in_cell = node.binding.kind == Binding::local_cell;
+        if (_fn.scopes.empty()) {
+            const auto value = convert (expression (*node.init), node.var_type);
             emit (std::format ("store {} {}, ptr @{}", ir_type (node.var_type, stmt.where), value.text, global_name (node.name)));
             return;
         }
+        if (node.is_function) {
+            // A function statement's name is visible inside it, so it can call itself
+            const Local& local = declare_local (node.name, node.var_type, node.binding.slot, in_cell, stmt.where);
+            write_local (local, function_value (std::get<Function> (node.init->node), *node.init, node.name));
+            return;
+        }
         // The initializer is worked out before the variable exists
-        const auto storage = local_storage (node.name, node.var_type, stmt.where);
-        emit (std::format ("store {} {}, ptr {}", ir_type (node.var_type, stmt.where), value.text, storage));
+        const auto value   = expression (*node.init);
+        const Local& local = declare_local (node.name, node.var_type, node.binding.slot, in_cell, stmt.where);
+        write_local (local, value);
     }
 
     void operator() (const Assign& node, const Stmt& stmt) {
-        std::string storage;
-        TypeRef type = nullptr;
-        if (const Local* local = find_local (node.name)) {
-            storage = local->storage;
-            type    = local->type;
-        } else if (const auto it = _globals.find (node.name); it != _globals.end()) {
-            storage = "@" + global_name (node.name);
-            type    = it->second;
-        } else {
-            unsupported (stmt.where, "assigning a function");
+        const auto value = expression (*node.expr);
+        switch (node.binding.kind) {
+            case Binding::local:
+            case Binding::local_cell:
+                write_local (*find_local (node.name), value);
+                return;
+            case Binding::capture_cell: {
+                // A variable that changes after it's captured is in a cell
+                std::string ir   = ir_type (value.type, stmt.where);
+                std::string text = value.text;
+                if (node.to_double) {
+                    text = emit_value ("sitofp i64 " + text + " to double");
+                    ir   = "double";
+                }
+                const auto cell = emit_value ("load ptr, ptr " + capture_address ("%closure", node.binding.slot));
+                emit (std::format ("store {} {}, ptr {}", ir, text, cell));
+                return;
+            }
+            case Binding::global: {
+                const TypeRef type = _globals.at (node.name);
+                const auto target  = convert (value, type);
+                emit (std::format ("store {} {}, ptr @{}", ir_type (type, stmt.where), target.text, global_name (node.name)));
+                return;
+            }
+            default:
+                unsupported (stmt.where, "assigning a captured variable");
         }
-        const auto value = convert (expression (*node.expr), type);
-        emit (std::format ("store {} {}, ptr {}", ir_type (type, stmt.where), value.text, storage));
     }
 
     void operator() (const ExprStmt& node, const Stmt&) { expression (*node.expr); }
 
     void operator() (const Return& node, const Stmt& stmt) {
-        if (_main) {
+        if (_fn.main) {
             if (node.value)
                 expression (*node.value); // a script's result has nowhere to go in a binary
             end_block ("ret i32 0");
@@ -372,8 +501,8 @@ private:
             end_block ("ret void");
             return;
         }
-        const auto value = convert (expression (*node.value), _result);
-        end_block (std::format ("ret {} {}", ir_type (_result, stmt.where), value.text));
+        const auto value = convert (expression (*node.value), _fn.result);
+        end_block (std::format ("ret {} {}", ir_type (_fn.result, stmt.where), value.text));
     }
 
     void operator() (const If& node, const Stmt&) {
@@ -385,7 +514,7 @@ private:
             end_block (std::format ("br i1 {}, label %{}, label %{}", test.text, then, next));
             label (then);
             block (branch.body);
-            if (! _ended)
+            if (! _fn.ended)
                 end_block ("br label %" + after);
             label (next);
         }
@@ -401,16 +530,16 @@ private:
         const auto condition = expression (*node.condition);
         end_block (std::format ("br i1 {}, label %{}, label %{}", condition.text, body, after));
         label (body);
-        _loops.push_back ({ test, after });
+        _fn.loops.push_back ({ test, after });
         block (node.body);
-        _loops.pop_back();
-        if (! _ended)
+        _fn.loops.pop_back();
+        if (! _fn.ended)
             end_block ("br label %" + test);
         label (after);
     }
 
-    void operator() (const Break&, const Stmt&) { end_block ("br label %" + _loops.back().after); }
-    void operator() (const Continue&, const Stmt&) { end_block ("br label %" + _loops.back().next); }
+    void operator() (const Break&, const Stmt&) { end_block ("br label %" + _fn.loops.back().after); }
+    void operator() (const Continue&, const Stmt&) { end_block ("br label %" + _fn.loops.back().next); }
     void operator() (const TypeDecl&, const Stmt&) {}
     void operator() (const For&, const Stmt& stmt) { unsupported (stmt.where, "a for loop"); }
     void operator() (const IndexAssign&, const Stmt& stmt) { unsupported (stmt.where, "a table"); }
@@ -448,11 +577,23 @@ private:
     }
 
     Operand operator() (const Variable& node, const Expr& expr) {
-        if (const Local* local = find_local (node.name))
-            return { emit_value (std::format ("load {}, ptr {}", ir_type (local->type, expr.where), local->storage)), local->type };
-        if (const auto it = _globals.find (node.name); it != _globals.end())
-            return { emit_value (std::format ("load {}, ptr @{}", ir_type (it->second, expr.where), global_name (node.name))), it->second };
-        unsupported (expr.where, "a function used as a value");
+        switch (node.binding.kind) {
+            case Binding::local:
+            case Binding::local_cell:
+                return read_local (*find_local (node.name));
+            case Binding::capture:
+                return { emit_value (std::format ("load {}, ptr {}", ir_type (expr.type, expr.where), capture_address ("%closure", node.binding.slot))), expr.type };
+            case Binding::capture_cell: {
+                const auto cell = emit_value ("load ptr, ptr " + capture_address ("%closure", node.binding.slot));
+                return { emit_value (std::format ("load {}, ptr {}", ir_type (expr.type, expr.where), cell)), expr.type };
+            }
+            case Binding::global:
+                break;
+        }
+        const auto it = _globals.find (node.name);
+        if (it == _globals.end())
+            unsupported (expr.where, "a built-in function used as a value");
+        return { emit_value (std::format ("load {}, ptr @{}", ir_type (it->second, expr.where), global_name (node.name))), it->second };
     }
 
     Operand operator() (const Unary& node, const Expr& expr) {
@@ -475,12 +616,12 @@ private:
         const auto right    = new_label (is_and ? "and.right" : "or.right");
         const auto after    = new_label (is_and ? "and.end" : "or.end");
         const auto lhs      = expression (*node.lhs);
-        const auto lhs_from = _block;
+        const auto lhs_from = _fn.block;
         end_block (is_and ? std::format ("br i1 {}, label %{}, label %{}", lhs.text, right, after)
                           : std::format ("br i1 {}, label %{}, label %{}", lhs.text, after, right));
         label (right);
         const auto rhs      = expression (*node.rhs);
-        const auto rhs_from = _block;
+        const auto rhs_from = _fn.block;
         end_block ("br label %" + after);
         label (after);
         return { emit_value (std::format ("phi i1 [ {}, %{} ], [ {}, %{} ]", is_and ? "false" : "true", lhs_from, rhs.text, rhs_from)), expr.type };
@@ -545,8 +686,9 @@ private:
             unsupported (expr.where, "an optional");
         if (lk == Type::string)
             unsupported (expr.where, "a string");
+        // Two functions are the same function value when they're the same closure
         if (lk == Type::function)
-            unsupported (expr.where, "comparing functions");
+            return { emit_value (std::format ("icmp {} ptr {}, {}", op == Token::equal ? "eq" : "ne", lhs.text, rhs.text)), expr.type };
 
         // Two ints, or two bools
         if (lk == rk && lk != Type::real) {
@@ -594,24 +736,20 @@ private:
     }
 
     Operand operator() (const Call& node, const Expr& expr) {
-        const auto* callee = std::get_if<Variable> (&node.callee->node);
-        if (callee == nullptr || find_local (callee->name) != nullptr)
-            unsupported (expr.where, "a call to a function value");
-
-        if (callee->name == "print" && node.callee->type->kind == Type::builtin)
+        if (node.callee->type->kind == Type::builtin)
             return print (node);
 
-        const auto it = _functions.find (callee->name);
-        if (it == _functions.end())
-            unsupported (expr.where, "a call to '" + callee->name + "'");
-        const TypeRef type = it->second->var_type;
-
-        std::string args;
+        // The function's code is the first thing in its closure, and takes
+        // the closure first
+        const TypeRef type = node.callee->type;
+        const auto closure = expression (*node.callee);
+        const auto code    = emit_value ("load ptr, ptr " + closure.text);
+        std::string args   = "ptr " + closure.text;
         for (std::size_t i = 0; i < node.args.size(); ++i) {
             const auto arg = convert (expression (*node.args[i]), type->items[i]);
-            args += std::format ("{}{} {}", i > 0 ? ", " : "", ir_type (type->items[i], node.args[i]->where), arg.text);
+            args += std::format (", {} {}", ir_type (type->items[i], node.args[i]->where), arg.text);
         }
-        const auto call = std::format ("call {} @{}({})", ir_type (type->result, expr.where), function_name (callee->name), args);
+        const auto call = std::format ("call {} {}({})", ir_type (type->result, expr.where), code, args);
         if (type->result->kind == Type::none) {
             emit (call);
             return { "", type->result };
@@ -645,7 +783,7 @@ private:
         return { "", nullptr };
     }
 
-    Operand operator() (const Function&, const Expr& expr) { unsupported (expr.where, "a function expression"); }
+    Operand operator() (const Function& node, const Expr& expr) { return function_value (node, expr, ""); }
     Operand operator() (const TableConstructor&, const Expr& expr) { unsupported (expr.where, "a table"); }
     Operand operator() (const Index&, const Expr& expr) { unsupported (expr.where, "a table"); }
 };

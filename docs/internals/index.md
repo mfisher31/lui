@@ -8,7 +8,7 @@ A program is parsed into a syntax tree, which the type checker checks, and then 
 | --- | --- | --- |
 | 1 | Tree-walking interpreter: runs the syntax tree directly | in progress |
 | 2 | Bytecode virtual machine: the syntax tree is compiled to bytecode, which a register-based VM runs. Instructions name their operands' registers directly, such as `ADD r1, r2, r3` | planned |
-| 3 | Native compilation: the syntax tree is translated to LLVM IR, which clang builds into a binary | started: numbers, bools and functions |
+| 3 | Native compilation: the syntax tree is translated to LLVM IR, which clang builds into a binary | started: numbers, bools, functions and closures |
 
 ```mermaid
 ---
@@ -32,7 +32,7 @@ sequenceDiagram
 
 All three engines run every program with the same results.
 
-The native compiler (`src/compiler.cpp`) writes **LLVM IR**, the text form of the code LLVM optimizes and turns into machine code, and `clang++` builds it into a binary together with a small runtime library. The runtime prints values and reports runtime errors, and it does the few operations where LLVM's own instructions follow different rules than Lui, such as shifting by 64 or more, or comparing an `int` with a `double` exactly. Scripts that use strings, optionals, tables or functions as values can't be compiled yet. Each later engine is another pass over the same syntax tree, so the scanner, parser and syntax tree are shared by all of them.
+The native compiler (`src/compiler.cpp`) writes **LLVM IR**, the text form of the code LLVM optimizes and turns into machine code, and `clang++` builds it into a binary together with a small runtime library. The runtime prints values and reports runtime errors, and it does the few operations where LLVM's own instructions follow different rules than Lui, such as shifting by 64 or more, or comparing an `int` with a `double` exactly. A function value is a pointer to its **closure**: a small block of memory that holds the address of the function's code, followed by the variables it captured. Every compiled function takes its closure as a hidden first argument, which is how it reaches those variables. A captured variable that can change, or that more than one closure shares, lives in a **cell**, a separate block that each closure points to, so a change made through one closure is seen by all of them. Compiled code never frees closures or cells yet, so a script that creates many of them keeps growing until it ends. Scripts that use strings, optionals or tables can't be compiled yet. Each later engine is another pass over the same syntax tree, so the scanner, parser and syntax tree are shared by all of them.
 
 ## Type Checking
 

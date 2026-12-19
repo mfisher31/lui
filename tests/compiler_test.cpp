@@ -170,8 +170,131 @@ TEST (Compiler, NilAndBools) {
     EXPECT_SAME ("print (nil, true, false)");
 }
 
+TEST (Compiler, FunctionValues) {
+    EXPECT_SAME (R"(
+        function twice (f: (int) -> int, x: int): int return f (f (x)) end
+        var square = function (n: int): int return n * n end
+        print (twice (square, 3), twice (function (n: int): int return n + 1 end, 3))
+        function make (): (int) -> int return function (x: int): int return x * 2 end end
+        print (make () (4), make () == make (), square == square)
+    )");
+}
+
+TEST (Compiler, ClosuresKeepTheirOwnState) {
+    EXPECT_SAME (R"(
+        function counter (): () -> int
+            var count = 0
+            return function (): int count = count + 1 return count end
+        end
+        var a = counter ()
+        var b = counter ()
+        a () a ()
+        print (a (), b (), a == b)
+    )");
+}
+
+TEST (Compiler, ClosuresCaptureParametersAndShareCells) {
+    EXPECT_SAME (R"(
+        function f (a: int, b: int): () -> int return function (): int b = b + 1 return a + b end end
+        var g = f (10, 1)
+        g ()
+        print (g ())
+        function shared ()
+            var x = 1
+            var get = function (): int return x end
+            var set = function (v: int) x = v end
+            x = 2
+            print (get ())
+            set (3)
+            print (x)
+        end
+        shared ()
+    )");
+}
+
+TEST (Compiler, ClosureInsideAClosure) {
+    EXPECT_SAME (R"(
+        function add (a: int): (int) -> (int) -> int
+            return function (b: int): (int) -> int return function (c: int): int return a + b + c end end
+        end
+        print (add (1) (20) (300))
+        function f (): int
+            var n = 0
+            var outer = function () var inner = function () n = n + 1 end inner () inner () end
+            outer ()
+            outer ()
+            return n
+        end
+        print (f ())
+    )");
+}
+
+TEST (Compiler, EachLoopPassHasItsOwnVariables) {
+    EXPECT_SAME (R"(
+        function f (): int
+            var got = function (): int return -1 end
+            var i = 0
+            while true do
+                var k = i * 10
+                if i == 2 then got = function (): int return k end break end
+                i++
+            end
+            return got ()
+        end
+        print (f ())
+    )");
+}
+
+TEST (Compiler, LocalFunctions) {
+    EXPECT_SAME (R"(
+        function f (): (int) -> int
+            function fact (n: int): int if n < 2 then return 1 end return n * fact (n - 1) end
+            return fact
+        end
+        print (f () (10))
+        function even_odd (n: int): bool
+            var odd = function (n: int): bool return false end
+            function even (n: int): bool if n == 0 then return true end return odd (n - 1) end
+            odd = function (n: int): bool if n == 0 then return false end return even (n - 1) end
+            return even (n)
+        end
+        print (even_odd (10), even_odd (7))
+        function g ()
+            function h (n: int): int if n == 0 then return 1 end return h (n - 1) end
+            var first = h
+            h = function (n: int): int return 2 end
+            print (first (0), first (1))
+        end
+        g ()
+    )");
+}
+
+TEST (Compiler, TopLevelBlockLocalsAreCaptured) {
+    EXPECT_SAME (R"(
+        var tick = function (): int return 0 end
+        if true then
+            var n = 0
+            tick = function (): int n = n + 1 return n end
+        end
+        tick ()
+        print (tick ())
+    )");
+}
+
+TEST (Compiler, CapturedDoublesConvertInts) {
+    EXPECT_SAME (R"(
+        function f (): double
+            var level: double = 1
+            var set = function () level = 3 end
+            set ()
+            return level
+        end
+        print (f ())
+    )");
+}
+
 TEST (Compiler, WhatItCantCompileYet) {
     EXPECT_EQ (compile_error ("print (\"hi\")"), "error:1:8 the compiler can't compile a string yet");
-    EXPECT_EQ (compile_error ("var f = function (x: int): int return x end"), "error:1:1 the compiler can't compile a value of type (int) -> int yet");
+    EXPECT_EQ (compile_error ("var f = print"), "error:1:1 the compiler can't compile a built-in function used as a value yet");
     EXPECT_EQ (compile_error ("var x: int? = nil"), "error:1:1 the compiler can't compile a value of type int? yet");
 }

@@ -97,4 +97,4 @@ build/lui --compile fib.lui -o fib
 ./fib
 ```
 
-`--emit-llvm` prints the LLVM IR the program is built from instead, which shows what the script turned into. For now, only scripts that use numbers, bools and functions can be compiled.
+`--emit-llvm` prints the LLVM IR the program is built from instead, which shows what the script turned into. For now, only scripts that use numbers, bools, functions and closures can be compiled, and a compiled program doesn't free the closures it creates until it ends.
