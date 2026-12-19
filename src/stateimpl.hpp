@@ -39,6 +39,10 @@ struct State::Impl {
         since functions it defines point into it. */
     Value run (std::string_view code);
 
+    /** Parses and type checks code without running it, for a compiler. The
+        program is kept as long as the state. */
+    const Program& load (std::string_view code);
+
     /** Runs a program without type checking it, for tests of the engine
         itself. The caller keeps the program, which must outlive every
         function value it makes. It must have been parsed with strings(). */

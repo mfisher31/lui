@@ -17,6 +17,8 @@ namespace lui {
 struct Expr;
 using ExprPtr = std::unique_ptr<Expr>;
 
+struct Type; // a type as the type checker sees it: see types.hpp
+
 // Declared up here because a Function expression holds a Block. Stmt is
 // defined further down; unique_ptr and vector only need it complete by then.
 struct Stmt;
@@ -155,8 +157,9 @@ using ExprNode = std::variant<Literal, Unary, Binary, Logical, Function, TableCo
 
 struct Expr {
     ExprNode node;
-    uint32_t height { 1 };   // the most nodes on a path down from this one, itself included (set by the parser)
-    SourceLocation where {}; // where it's written: an operator's position, or its first token's (set by the parser)
+    uint32_t height { 1 };                // the most nodes on a path down from this one, itself included (set by the parser)
+    SourceLocation where {};              // where it's written: an operator's position, or its first token's (set by the parser)
+    mutable const Type* type { nullptr }; // the type of the value it gives (set by the type checker)
 };
 
 template <class Nd, typename... Args>
@@ -193,6 +196,7 @@ struct VarAssign {
     TypeExprPtr type {};              // `var name: T = ...`: the written type, null if it's inferred
     mutable Binding binding {};       // what the declaration creates (set by the resolver)
     mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
+    mutable const Type* var_type {};  // the variable's type (set by the type checker)
 };
 
 // `type Name = T`: gives a type a name. It has no effect while running.

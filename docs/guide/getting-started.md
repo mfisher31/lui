@@ -87,3 +87,14 @@ print (twice (square, 3))
 This prints `81`. `twice` takes any function from an `int` to an `int`, and `square` is one.
 
 A function sees its own parameters and local variables, the variables declared at the top level of the script before it, and every function declared at the top level, wherever it is in the script. It doesn't see the local variables of the code that calls it.
+
+## Compiling Scripts
+
+A script can also be compiled into a program of its own, which runs much faster than the interpreter. This needs `clang++`:
+
+```sh
+build/lui --compile fib.lui -o fib
+./fib
+```
+
+`--emit-llvm` prints the LLVM IR the program is built from instead, which shows what the script turned into. For now, only scripts that use numbers, bools and functions can be compiled.

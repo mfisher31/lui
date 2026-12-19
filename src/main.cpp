@@ -1,9 +1,13 @@
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
+#include <string_view>
 
 #include <lui/state.hpp>
 
+#include "compiler.hpp"
 #include "parser.hpp"
 #include "stateimpl.hpp"
 
@@ -18,6 +22,30 @@ int run_file (const fs::path& path) {
     try {
         lui::State state;
         state.run_file (path);
+    } catch (const std::exception& e) {
+        std::cerr << path.string() << ": " << e.what() << std::endl;
+        return 1;
+    }
+    return 0;
+}
+
+// Type checks a script and translates it to LLVM IR. With an output path,
+// builds a binary there; without one, prints the IR.
+int compile_file (const fs::path& path, const fs::path* output) {
+    std::ifstream input { path };
+    if (! fs::is_regular_file (path) || ! input) {
+        std::cerr << "lui: cannot open " << path.string() << std::endl;
+        return 1;
+    }
+    std::ostringstream code;
+    code << input.rdbuf();
+    try {
+        lui::State state;
+        const std::string ir = lui::compiler::llvm_ir (impl (state).load (code.str()));
+        if (output == nullptr)
+            std::cout << ir;
+        else
+            lui::compiler::build_binary (ir, *output);
     } catch (const std::exception& e) {
         std::cerr << path.string() << ": " << e.what() << std::endl;
         return 1;
@@ -65,8 +93,19 @@ int repl() {
 } // namespace
 
 int main (int argc, char* argv[]) {
-    if (argc > 2) {
-        std::cerr << "usage: lui [script]" << std::endl;
+    const std::string_view option = argc > 1 ? argv[1] : "";
+    if (option == "--emit-llvm" && argc == 3)
+        return compile_file (argv[2], nullptr);
+    if (option == "--compile" && (argc == 3 || (argc == 5 && std::string_view (argv[3]) == "-o"))) {
+        // The binary is named after the script, without .lui, unless -o names it
+        const fs::path output = argc == 5 ? fs::path (argv[4]) : fs::path (argv[2]).replace_extension();
+        return compile_file (argv[2], &output);
+    }
+    if (argc > 2 || option.starts_with ("--")) {
+        std::cerr << "usage: lui [script]\n"
+                     "       lui --emit-llvm script\n"
+                     "       lui --compile script [-o binary]"
+                  << std::endl;
         return 1;
     }
     return argc == 2 ? run_file (argv[1]) : repl();

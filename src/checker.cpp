@@ -383,7 +383,8 @@ private:
                 declare_global (node.name, type, stmt.where);
             else
                 declare_local (node.name, type, node.binding);
-            _naming = node.name;
+            node.var_type = type;
+            _naming       = node.name;
             check (*node.init);
             return;
         }
@@ -398,6 +399,7 @@ private:
         } else if (type->kind == Type::nil) {
             fail (node.init->where, "the type of '" + node.name + "' can't be worked out from nil: write it, as in var " + node.name + ": string? = nil");
         }
+        node.var_type = type;
 
         if (_scopes.empty())
             declare_global (node.name, type, stmt.where);
@@ -437,7 +439,8 @@ private:
     // Expressions
 
     TypeRef check (const Expr& expr) {
-        return std::visit ([&] (const auto& node) { return (*this) (node, expr); }, expr.node);
+        expr.type = std::visit ([&] (const auto& node) { return (*this) (node, expr); }, expr.node);
+        return expr.type;
     }
 
     // An expression that has to give a value: anything but a call to a

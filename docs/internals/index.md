@@ -8,7 +8,7 @@ A program is parsed into a syntax tree, which the type checker checks, and then 
 | --- | --- | --- |
 | 1 | Tree-walking interpreter: runs the syntax tree directly | in progress |
 | 2 | Bytecode virtual machine: the syntax tree is compiled to bytecode, which a register-based VM runs. Instructions name their operands' registers directly, such as `ADD r1, r2, r3` | planned |
-| 3 | Native compilation: the syntax tree is compiled to machine code | planned |
+| 3 | Native compilation: the syntax tree is translated to LLVM IR, which clang builds into a binary | started: numbers, bools and functions |
 
 ```mermaid
 ---
@@ -30,7 +30,9 @@ sequenceDiagram
     deactivate Console
 ```
 
-All three engines run every program with the same results. Each later engine is another pass over the same syntax tree, so the scanner, parser and syntax tree are shared by all of them.
+All three engines run every program with the same results.
+
+The native compiler (`src/compiler.cpp`) writes **LLVM IR**, the text form of the code LLVM optimizes and turns into machine code, and `clang++` builds it into a binary together with a small runtime library. The runtime prints values and reports runtime errors, and it does the few operations where LLVM's own instructions follow different rules than Lui, such as shifting by 64 or more, or comparing an `int` with a `double` exactly. Scripts that use strings, optionals, tables or functions as values can't be compiled yet. Each later engine is another pass over the same syntax tree, so the scanner, parser and syntax tree are shared by all of them.
 
 ## Type Checking
 

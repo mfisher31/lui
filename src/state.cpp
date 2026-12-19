@@ -59,10 +59,14 @@ State::Impl::Impl (Allocator& allocator)
 }
 
 Value State::Impl::run (std::string_view code) {
+    // Kept before it runs: a function it defines can outlive an error
+    return run_unchecked (load (code));
+}
+
+const Program& State::Impl::load (std::string_view code) {
     auto program = std::make_unique<Program> (Parser::parse (code, strings()));
     checker::check (*program, types, type_globals);
-    // Kept before it runs: a function it defines can outlive an error
-    return run_unchecked (*programs.emplace_back (std::move (program)));
+    return *programs.emplace_back (std::move (program));
 }
 
 Value State::Impl::run_unchecked (const Program& program) {

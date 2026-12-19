@@ -15,8 +15,10 @@ ctest --test-dir build
 ## Running
 
 ```sh
-build/lui script.lui    # run a script
-build/lui               # start the console
+build/lui script.lui                       # run a script
+build/lui                                  # start the console
+build/lui --compile script.lui -o script   # build a native binary (needs clang++)
+build/lui --emit-llvm script.lui           # print the LLVM IR the binary is built from
 ```
 
 ## Documentation
