@@ -559,7 +559,7 @@ TEST (Parser, FunctionMissingEndIsAnError) {
 }
 
 TEST (Parser, FunctionParametersMustBeNames) {
-    EXPECT_EQ (program_error ("var f = function (1) end"), "error:1:19 expected an argument name, found '1'");
+    EXPECT_EQ (program_error ("var f = function (1) end"), "error:1:19 expected a parameter name, found '1'");
     EXPECT_NE (program_error ("var f = function (a, ) end"), "");
     EXPECT_NE (program_error ("var f = function (a b) end"), "");
 }

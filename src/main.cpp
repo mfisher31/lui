@@ -48,8 +48,10 @@ int repl() {
         }
 
         try {
+            // A call that gives no value, such as print (1), prints nothing more
             if (expr) {
-                std::cout << contents.evaluate (std::move (expr)) << std::endl;
+                if (const auto value = contents.evaluate (std::move (expr)))
+                    std::cout << *value << std::endl;
                 continue;
             }
             state.run (line);

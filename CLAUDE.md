@@ -1,6 +1,6 @@
 # Lui
 
-A small, dynamically typed scripting language for realtime audio and user interfaces, written in C++20. Unreleased: there are no old versions to stay compatible with.
+A small, statically typed scripting language for realtime audio and user interfaces, written in C++20. Unreleased: there are no old versions to stay compatible with.
 
 ## Build and Test
 
@@ -16,7 +16,7 @@ python3 scripts/format.py    # clang-format src/; run before committing
 ## Layout
 
 - `include/lui/`: the public API for hosts, such as `lui::State`
-- `src/`: the implementation: scanner, parser, resolver, syntax tree, state, garbage collector, tree-walking interpreter
+- `src/`: the implementation: scanner, parser, resolver, type checker, syntax tree, state, garbage collector, tree-walking interpreter
 - `tests/`: GoogleTest, one file per component
 - `docs/`: Sphinx with MyST Markdown, built with `docs/.venv/bin/sphinx-build -W -b html docs docs/_build/html`
 - `editors/vscode/`: syntax highlighting

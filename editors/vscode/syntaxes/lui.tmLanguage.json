@@ -16,7 +16,13 @@
             "include": "#function-declaration"
         },
         {
+            "include": "#type-declaration"
+        },
+        {
             "include": "#keywords"
+        },
+        {
+            "include": "#types"
         },
         {
             "include": "#function-call"
@@ -90,7 +96,7 @@
                 },
                 {
                     "name": "storage.type.lui",
-                    "match": "\\b(var|function)\\b"
+                    "match": "\\b(var|function|type)\\b"
                 },
                 {
                     "name": "constant.language.lui",
@@ -112,6 +118,10 @@
         },
         "operators": {
             "patterns": [
+                {
+                    "name": "keyword.operator.arrow.lui",
+                    "match": "->"
+                },
                 {
                     "name": "keyword.operator.assignment.compound.lui",
                     "match": "\\.\\.=|<<=|>>=|[-+*/%&|^]="
@@ -139,6 +149,10 @@
                 {
                     "name": "keyword.operator.arithmetic.lui",
                     "match": "[-+*/%]"
+                },
+                {
+                    "name": "keyword.operator.optional.lui",
+                    "match": "\\?"
                 }
             ]
         },
@@ -157,6 +171,10 @@
                     "match": "(?<!\\.)\\.(?!\\.)"
                 },
                 {
+                    "name": "punctuation.separator.type.lui",
+                    "match": ":"
+                },
+                {
                     "name": "punctuation.separator.lui",
                     "match": "[,;]"
                 },
@@ -171,6 +189,25 @@
                 {
                     "name": "punctuation.section.parens.lui",
                     "match": "[()]"
+                }
+            ]
+        },
+        "type-declaration": {
+            "match": "\\b(type)\\s+([A-Za-z_]\\w*)",
+            "captures": {
+                "1": {
+                    "name": "keyword.declaration.type.lui"
+                },
+                "2": {
+                    "name": "entity.name.type.lui"
+                }
+            }
+        },
+        "types": {
+            "patterns": [
+                {
+                    "name": "support.type.primitive.lui",
+                    "match": "\\b(int|double|bool|string)\\b"
                 }
             ]
         }

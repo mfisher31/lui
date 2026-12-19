@@ -52,6 +52,9 @@ struct Token {
         dot,
         semicolon,
         comma,
+        colon,    // :, before a type
+        question, // ?, after a type: it can be nil
+        arrow,    // ->, before a function type's result
 
         number,
         string,
@@ -76,6 +79,7 @@ struct Token {
         kw_do,
         kw_break,
         kw_continue,
+        kw_type,
 
         end,
         error

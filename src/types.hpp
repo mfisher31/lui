@@ -1,0 +1,161 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace lui {
+
+struct Type;
+
+/** A type, as the type checker sees it. Each one is made by a TypeTable,
+    which makes only one of each, so two types are the same exactly when
+    they're the same pointer. */
+using TypeRef = const Type*;
+
+struct Type {
+    enum Kind : uint8_t {
+        none,     // what a call to a function that returns no value gives: not a value at all
+        nil,      // the type of the literal `nil`, which only an optional can hold
+        boolean,  // bool
+        integer,  // int
+        real,     // double
+        string,   // string
+        optional, // T?: items[0] is T
+        array,    // [T]: items[0] is T
+        map,      // [K: V]: items[0] is K and items[1] is V
+        record,   // { a: A, b: B }: fields sorted by name, with their types in items
+        function, // (A, B) -> R: the parameters in items, and the result
+        builtin   // a built-in function the checker knows by name, such as print
+    };
+
+    Kind kind;
+    std::vector<TypeRef> items {};
+    std::vector<std::string> fields {}; // for record
+    TypeRef result { nullptr };         // for function: the result, or the none type
+    std::string name {};                // for builtin
+
+    bool is_number() const noexcept { return kind == integer || kind == real; }
+};
+
+/** Makes types, one of each. A state keeps one for as long as it exists,
+    since the types of its globals live in it. */
+class TypeTable {
+public:
+    TypeTable() {
+        _none    = make ({ Type::none });
+        _nil     = make ({ Type::nil });
+        _boolean = make ({ Type::boolean });
+        _integer = make ({ Type::integer });
+        _real    = make ({ Type::real });
+        _string  = make ({ Type::string });
+    }
+
+    TypeTable (const TypeTable&)            = delete;
+    TypeTable& operator= (const TypeTable&) = delete;
+
+    TypeRef none() const noexcept { return _none; }
+    TypeRef nil() const noexcept { return _nil; }
+    TypeRef boolean() const noexcept { return _boolean; }
+    TypeRef integer() const noexcept { return _integer; }
+    TypeRef real() const noexcept { return _real; }
+    TypeRef string() const noexcept { return _string; }
+
+    /** T?. An optional of an optional is the same optional: T?? is T?. */
+    TypeRef optional (TypeRef type) {
+        if (type->kind == Type::optional)
+            return type;
+        return make ({ Type::optional, { type } });
+    }
+
+    TypeRef array (TypeRef element) { return make ({ Type::array, { element } }); }
+    TypeRef map (TypeRef key, TypeRef value) { return make ({ Type::map, { key, value } }); }
+
+    /** A record with these fields, in any order: they're sorted by name, so
+        the same fields always make the same type. */
+    TypeRef record (std::vector<std::pair<std::string, TypeRef>> fields) {
+        std::sort (fields.begin(), fields.end());
+        Type type { Type::record };
+        for (auto& [name, field] : fields) {
+            type.fields.push_back (std::move (name));
+            type.items.push_back (field);
+        }
+        return make (std::move (type));
+    }
+
+    /** A function type. `result` is none() for a function that returns no value. */
+    TypeRef function (std::vector<TypeRef> params, TypeRef result) {
+        return make ({ Type::function, std::move (params), {}, result });
+    }
+
+    TypeRef builtin (std::string name) {
+        return make ({ Type::builtin, {}, {}, nullptr, std::move (name) });
+    }
+
+    /** How a type is written: `int`, `string?`, `[int]`, `[string: int]`,
+        `{ a: int, b: string }` or `(int, double) -> bool`. */
+    static std::string describe (TypeRef type) {
+        switch (type->kind) {
+            case Type::none:
+                return "no value";
+            case Type::nil:
+                return "nil";
+            case Type::boolean:
+                return "bool";
+            case Type::integer:
+                return "int";
+            case Type::real:
+                return "double";
+            case Type::string:
+                return "string";
+            case Type::optional: {
+                // A function type is put in brackets, or the ? would be its result's
+                const auto inner = describe (type->items[0]);
+                return type->items[0]->kind == Type::function ? "(" + inner + ")?" : inner + "?";
+            }
+            case Type::array:
+                return "[" + describe (type->items[0]) + "]";
+            case Type::map:
+                return "[" + describe (type->items[0]) + ": " + describe (type->items[1]) + "]";
+            case Type::record: {
+                std::string text = "{ ";
+                for (std::size_t i = 0; i < type->fields.size(); ++i)
+                    text += (i > 0 ? ", " : "") + type->fields[i] + ": " + describe (type->items[i]);
+                return text + " }";
+            }
+            case Type::function: {
+                std::string text = "(";
+                for (std::size_t i = 0; i < type->items.size(); ++i)
+                    text += (i > 0 ? ", " : "") + describe (type->items[i]);
+                return text + ") -> " + (type->result->kind == Type::none ? "()" : describe (type->result));
+            }
+            case Type::builtin:
+                return "the built-in function " + type->name;
+        }
+        return {};
+    }
+
+private:
+    TypeRef _none, _nil, _boolean, _integer, _real, _string;
+
+    // Every type made, by its description, which is different for every
+    // different type. A type is made from types already made, so describing
+    // it only describes those.
+    std::unordered_map<std::string, std::unique_ptr<const Type>> _types;
+
+    TypeRef make (Type type) {
+        auto key = describe (&type);
+        if (type.kind == Type::builtin)
+            key = "builtin " + type.name;
+        auto [it, added] = _types.try_emplace (std::move (key));
+        if (added)
+            it->second = std::make_unique<const Type> (std::move (type));
+        return it->second.get();
+    }
+};
+
+} // namespace lui

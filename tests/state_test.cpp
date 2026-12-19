@@ -55,15 +55,15 @@ TEST (State, VariablesCarryOverBetweenRuns) {
 // written in, which the caller doesn't keep
 TEST (State, FunctionsOutliveTheCodeThatDefinedThem) {
     Printing p;
-    p.state.run (std::string ("function greet (name) return \"hi \" .. name end"));
-    p.state.run ("var make = function (n) return function () return n * 2 end end var twice = make (21)");
+    p.state.run (std::string ("function greet (name: string): string return \"hi \" .. name end"));
+    p.state.run ("var make = function (n: int): () -> int return function (): int return n * 2 end end var twice = make (21)");
     p.state.run ("print (greet (\"lui\"), twice ())");
     EXPECT_EQ (p.out.str(), "hi lui\t42\n");
 }
 
 TEST (State, FunctionsOutliveARunThatFailed) {
     Printing p;
-    EXPECT_THROW (p.state.run ("function f () return 7 end print (nil + 1)"), std::runtime_error);
+    EXPECT_THROW (p.state.run ("function f (): int return 7 end print (1 % 0)"), std::runtime_error);
     p.state.run ("print (f ())");
     EXPECT_EQ (p.out.str(), "7\n");
 }
@@ -119,7 +119,7 @@ TEST (State, TakesMemoryFromItsAllocator) {
     {
         lui::State state { allocator };
         state.set_automatic_collection (false);
-        state.run ("var keep = {} var i = 0 while i < 1000 do var t = { i } i++ end");
+        state.run ("var keep = \"k\" .. 1 var i = 0 while i < 1000 do var t = \"t\" .. i i++ end");
         EXPECT_EQ (state.memory_in_use(), allocator.in_use);
         const auto before = state.memory_in_use();
         state.collect();

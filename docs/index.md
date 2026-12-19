@@ -1,9 +1,9 @@
 # Lui
 
-Lui is a small, dynamically typed scripting language for realtime audio and user interfaces. Its syntax is close to Lua's, with C's operators, and it embeds in C++ programs through a header-based API.
+Lui is a small, statically typed scripting language for realtime audio and user interfaces. Its syntax is close to Lua's, with C's operators, and it embeds in C++ programs through a header-based API.
 
 ```
-function scale (x, gain)
+function scale (x: double, gain: double): double
     return x * gain
 end
 

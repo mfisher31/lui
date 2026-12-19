@@ -23,9 +23,32 @@ A comment starts with `#` and runs to the end of the line. A `#` inside a string
 var gain = 0.5 # a comment after a statement
 ```
 
+## Variables
+
+`var` declares a variable. Its type can be written after a colon; without one, it's the type of the starting value:
+
+```
+var gain: double = 1     # a double: 1 becomes 1.0
+var count = 0            # an int
+var name: string? = nil  # an optional string, with no value yet
+```
+
+A variable keeps its type: every value assigned to it has to have that type. [](static-types.md) explains how types are written and worked out.
+
+## Type Names
+
+`type` gives a type a name, so a long type is written once:
+
+```
+type Filter = (double) -> double
+var halve: Filter = function (x: double): double return x / 2 end
+```
+
+A `type` declaration has to be at the top level of the script.
+
 ## Assignment
 
-`=` assigns to a variable that's already declared, or to a table's key. These operators update the current value instead:
+`=` assigns to a variable that's already declared, or to a table's key. The value has to have the variable's type. These operators update the current value instead:
 
 | Statement | Same as |
 | --- | --- |
@@ -60,7 +83,7 @@ else
 end
 ```
 
-- Conditions are tested by [truthiness](types.md#truthiness).
+- Each condition has to be a `bool`. To test an optional, compare it with `nil`: `if name != nil then`.
 - Conditions are tested in order, and only the block of the first true one runs. Later conditions are not evaluated.
 - `elseif` and `else` are optional. Any block may be empty.
 - At the start of a statement, `if` begins an `if` statement. Anywhere an expression is expected, it begins a [conditional expression](types.md#conditional-expressions).
@@ -77,7 +100,7 @@ while i < 10 do
 end
 ```
 
-- The condition is tested by [truthiness](types.md#truthiness) before every pass, including the first, so the body may not run at all.
+- The condition has to be a `bool`. It's tested before every pass, including the first, so the body may not run at all.
 - `break` leaves the innermost loop. `continue` skips the rest of its body and goes on to the next test of the condition.
 - `break` and `continue` outside a loop are errors when the script is parsed. So are they in a function inside a loop: a function can't leave a loop around it.
 - A `return` inside a loop leaves the loop and the function together.
@@ -96,9 +119,9 @@ Each block has its own scope: the body of each `if`, `elseif` and `else` branch,
 
 - A variable declared with `var` is visible from its declaration to the end of the block it's declared in.
 - A variable declared in an inner block shadows a variable with the same name in an outer block, until the inner block ends.
-- Assignment updates the innermost visible variable with that name. Assigning a name that isn't declared in any enclosing block is a runtime error.
+- Assignment updates the innermost visible variable with that name. Assigning a name that isn't declared in any enclosing block is an error before the script runs, and so is using one.
 - A declaration's initializer is evaluated before the new variable exists, so `var x = x + 1` in an inner block reads the outer `x`.
-- Declaring a name that's already declared in the same block replaces it.
+- Declaring a name that's already declared in the same block replaces it, and the new variable can have a different type. A top-level variable is the exception: it's a global, and keeps its type.
 
 ## Script Results
 

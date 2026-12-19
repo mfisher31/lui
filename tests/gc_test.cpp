@@ -58,7 +58,9 @@ namespace {
         }
     };
 
-    // A state that returns what each run printed
+    // A state that returns what each run printed. Its programs aren't type
+    // checked, because they use tables, which the type checker doesn't
+    // cover yet.
     class Session {
     public:
         explicit Session (Allocator& allocator = default_allocator())
@@ -68,7 +70,7 @@ namespace {
 
         std::string run (std::string_view code) {
             out.str ("");
-            interpreter.run (code);
+            interpreter.run_unchecked (code);
             return out.str();
         }
 
@@ -177,7 +179,7 @@ TEST (Gc, TheLastResultSurvivesUntilTheNextRun) {
     State state;
     auto& interpreter = impl (state);
     const auto program = Parser::parse ("return { \"made\" .. 1 }", interpreter.strings());
-    const Value result = interpreter.run (program);
+    const Value result = interpreter.run_unchecked (program);
     interpreter.collect();
     ASSERT_TRUE (result.is_table());
     EXPECT_EQ (result.as_table()->get (int64_t { 0 }).as_string()->view(), "made1");
@@ -223,7 +225,7 @@ TEST (Gc, CodeThatDoesntAllocateNeverCollects) {
         s.run ("var i = 0 var sum = 0");
         const auto loop  = Parser::parse ("while i < 100000 do sum += i i++ end", s.interpreter.strings());
         const auto total = allocator.total;
-        s.interpreter.run (loop);
+        s.interpreter.run_unchecked (loop);
         EXPECT_EQ (allocator.total, total); // nothing allocated, so no collection was due
     }
 }
@@ -242,7 +244,7 @@ TEST (Gc, RunningAScriptTakesNoMemoryOutsideTheHeap) {
                                         s.interpreter.strings());
     counting         = true;
     global_new_calls = 0;
-    s.interpreter.run (program);
+    s.interpreter.run_unchecked (program);
     counting = false;
     EXPECT_EQ (global_new_calls, 0u);
 }

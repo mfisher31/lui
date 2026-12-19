@@ -1,0 +1,281 @@
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+#include <gtest/gtest.h>
+
+#include "checker.hpp"
+#include "parser.hpp"
+#include "stateimpl.hpp"
+#include "types.hpp"
+
+using namespace lui;
+
+namespace {
+    // Runs each program in turn on one state, and returns what they printed,
+    // with each error's message on its own line
+    std::string run (std::initializer_list<std::string_view> codes) {
+        std::ostringstream out;
+        State state;
+        state.set_output (out);
+        for (const auto code : codes) {
+            try {
+                impl (state).run (code);
+            } catch (const std::runtime_error& e) {
+                out << e.what() << "\n";
+            }
+        }
+        return out.str();
+    }
+
+    std::string run (std::string_view code) { return run ({ code }); }
+
+    // The type of an expression, as error messages write it
+    std::string type_of (std::string_view expression, std::string_view setup = "") {
+        State state;
+        auto& s = impl (state);
+        s.run (setup);
+        const auto expr = Parser::parse_expression (expression, s.strings());
+        return TypeTable::describe (checker::check (*expr, s.types, s.type_globals));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Types
+
+TEST (Checker, SameTypesAreTheSameObject) {
+    TypeTable types;
+    EXPECT_EQ (types.array (types.integer()), types.array (types.integer()));
+    EXPECT_EQ (types.function ({ types.real() }, types.none()), types.function ({ types.real() }, types.none()));
+    EXPECT_NE (types.array (types.integer()), types.array (types.real()));
+}
+
+TEST (Checker, AnOptionalOfAnOptionalIsTheOptional) {
+    TypeTable types;
+    EXPECT_EQ (types.optional (types.optional (types.string())), types.optional (types.string()));
+}
+
+TEST (Checker, TypesAreWrittenAsInCode) {
+    TypeTable types;
+    EXPECT_EQ (TypeTable::describe (types.optional (types.integer())), "int?");
+    EXPECT_EQ (TypeTable::describe (types.array (types.real())), "[double]");
+    EXPECT_EQ (TypeTable::describe (types.map (types.string(), types.integer())), "[string: int]");
+    EXPECT_EQ (TypeTable::describe (types.function ({ types.integer(), types.boolean() }, types.string())), "(int, bool) -> string");
+    EXPECT_EQ (TypeTable::describe (types.function ({}, types.none())), "() -> ()");
+}
+
+TEST (Checker, RecordFieldsAreKeptInOrderOfName) {
+    TypeTable types;
+    const auto a = types.record ({ { "on", types.boolean() }, { "freq", types.real() } });
+    const auto b = types.record ({ { "freq", types.real() }, { "on", types.boolean() } });
+    EXPECT_EQ (a, b);
+    EXPECT_EQ (TypeTable::describe (a), "{ freq: double, on: bool }");
+}
+
+// ---------------------------------------------------------------------------
+// Inference and annotations
+
+TEST (Checker, LiteralsHaveTheirTypes) {
+    EXPECT_EQ (type_of ("1"), "int");
+    EXPECT_EQ (type_of ("1.5"), "double");
+    EXPECT_EQ (type_of ("true"), "bool");
+    EXPECT_EQ (type_of ("\"a\""), "string");
+    EXPECT_EQ (type_of ("1 / 2"), "double");
+    EXPECT_EQ (type_of ("1 + 2.0"), "double");
+    EXPECT_EQ (type_of ("\"a\" .. 1"), "string");
+}
+
+TEST (Checker, AVariableTakesItsInitializersType) {
+    EXPECT_EQ (type_of ("x", "var x = 1"), "int");
+    EXPECT_EQ (type_of ("f", "function f (a: int, b: double): bool return a < b end"), "(int, double) -> bool");
+}
+
+TEST (Checker, AnnotationsAreParsed) {
+    EXPECT_EQ (type_of ("m", "var m: [string: int]? = nil"), "[string: int]?");
+    EXPECT_EQ (type_of ("r", "var r: { on: bool, freq: double }? = nil"), "{ freq: double, on: bool }?");
+    EXPECT_EQ (type_of ("a", "var a: [[int]]? = nil"), "[[int]]?");
+    // The arrow groups to the right: a function that returns a function
+    EXPECT_EQ (type_of ("f", "var f: ((int) -> (int) -> int)? = nil"), "((int) -> (int) -> int)?");
+    // A function that returns no value has () as its result
+    EXPECT_EQ (type_of ("f", "function f (x: int) end"), "(int) -> ()");
+    EXPECT_EQ (type_of ("f", "var f: (() -> ())? = nil"), "(() -> ())?");
+    // Brackets alone group a type
+    EXPECT_EQ (type_of ("x", "var x: (int) = 1"), "int");
+}
+
+TEST (Checker, NilNeedsAWrittenType) {
+    EXPECT_EQ (run ("var x = nil"), "error:1:9 the type of 'x' can't be worked out from nil: write it, as in var x: string? = nil\n");
+    EXPECT_EQ (run ("var x: string? = nil print (x)"), "nil\n");
+}
+
+TEST (Checker, OnlyAnOptionalHoldsNil) {
+    EXPECT_EQ (run ("var a: [int] = nil"), "error:1:16 'a' is a value of type [int], so it can't hold nil\n");
+}
+
+TEST (Checker, NoValueIsOnlyAFunctionsResult) {
+    EXPECT_EQ (run ("var x: () = 1"), "error:1:8 () means no value, and is only written as the result of a function type, as in (int) -> ()\n");
+    EXPECT_EQ (run ("var f: (int, int) = 1"), "error:1:19 expected '->' and a result type after a function type's parameters, found '='\n");
+}
+
+TEST (Checker, UnknownTypeNames) {
+    EXPECT_EQ (run ("var x: Unknown = 1"), "error:1:8 unknown type 'Unknown'\n");
+}
+
+// ---------------------------------------------------------------------------
+// Ints and doubles
+
+TEST (Checker, AnIntBecomesADoubleWhereOneIsExpected) {
+    EXPECT_EQ (run ("var g: double = 1 print (g)"), "1.0\n");
+    EXPECT_EQ (run ("var g: double = 0.5 g = 2 print (g)"), "2.0\n");
+    EXPECT_EQ (run ("function half (x: double): double return x / 2 end print (half (3))"), "1.5\n");
+    EXPECT_EQ (run ("function one (): double return 1 end print (one ())"), "1.0\n");
+    EXPECT_EQ (run ("var n: int? = 3 var d: double? = n print (d)"), "3.0\n");
+}
+
+TEST (Checker, ADoubleNeverBecomesAnInt) {
+    EXPECT_EQ (run ("var steps: int = 2.5"), "error:1:18 'steps' is an int, so it can't hold a double\n");
+    EXPECT_EQ (run ("function f (): int return 1.0 end"), "error:1:27 'f' returns an int, not a double\n");
+}
+
+// ---------------------------------------------------------------------------
+// Functions and returns
+
+TEST (Checker, EveryPathOfAFunctionWithAResultReturns) {
+    EXPECT_EQ (run ("function f (): int if true then return 1 end end"),
+               "error:1:16 'f' returns an int, but can reach its end without a return\n");
+    EXPECT_EQ (run ("function f (x: int): int if x > 0 then return 1 else return 2 end end print (f (1))"), "1\n");
+}
+
+TEST (Checker, AnEndlessLoopNeedsNoReturnAfterIt) {
+    EXPECT_EQ (run ("function f (): int var i = 0 while true do i++ if i == 3 then return i end end end print (f ())"), "3\n");
+    // A break can leave the loop, so a return is needed after it
+    EXPECT_EQ (run ("function f (): int while true do break end end"),
+               "error:1:16 'f' returns an int, but can reach its end without a return\n");
+}
+
+TEST (Checker, ReturnMatchesTheResultType) {
+    EXPECT_EQ (run ("function f () return 1 end"), "error:1:22 'f' has no result type, so its return can't give a value\n");
+    EXPECT_EQ (run ("function f (): int return end"), "error:1:20 return needs a value: 'f' returns an int\n");
+    EXPECT_EQ (run ("function f (): int return \"a\" end"), "error:1:27 'f' returns an int, not a string\n");
+}
+
+TEST (Checker, ParametersNeedTypes) {
+    EXPECT_EQ (run ("function f (a) end"), "error:1:1 parameter 'a' needs a type, as in a: int\n");
+}
+
+TEST (Checker, FunctionValuesMatchExactly) {
+    EXPECT_EQ (run ("var f: (int) -> int = function (x: int): double return 1.5 end"),
+               "error:1:23 'f' is a function (int) -> int, so it can't hold a function (int) -> double\n");
+}
+
+TEST (Checker, BreakOnlyInALoop) {
+    EXPECT_EQ (run ("break"), "error:1:1 'break' outside a loop\n");
+    // A function's body is outside the loop it's written in
+    EXPECT_EQ (run ("while true do function f () break end end"), "error:1:29 'break' outside a loop\n");
+}
+
+// ---------------------------------------------------------------------------
+// Narrowing optionals
+
+TEST (Checker, AnOptionalIsKnownAfterATestForNil) {
+    EXPECT_EQ (run ("function f (x: int?) if x != nil then print (x + 1) end end f (4) f (nil)"), "5\n");
+    EXPECT_EQ (run ("function f (x: int?) if x == nil then print (\"none\") else print (x + 1) end end f (nil) f (1)"), "none\n2\n");
+}
+
+TEST (Checker, NarrowingFollowsAndAndOr) {
+    EXPECT_EQ (run ("function f (x: int?): bool return x != nil and x > 3 end print (f (5), f (nil))"), "true\tfalse\n");
+    EXPECT_EQ (run ("function f (x: int?): bool return x == nil or x > 3 end print (f (1), f (nil))"), "false\ttrue\n");
+    EXPECT_EQ (run ("function f (x: int?) if not (x == nil) then print (x * 2) end end f (4)"), "8\n");
+}
+
+TEST (Checker, AnEarlyReturnNarrowsTheRest) {
+    EXPECT_EQ (run ("function f (x: int?): int if x == nil then return 0 end return x * 2 end print (f (4), f (nil))"), "8\t0\n");
+}
+
+TEST (Checker, AssigningTheVariableStopsNarrowing) {
+    EXPECT_EQ (run ("function f (x: int?) if x != nil then x = nil print (x + 1) end end"),
+               "error:1:56 '+' needs two numbers, not an int? and an int\n");
+}
+
+TEST (Checker, GlobalsAndCapturedLocalsAreNarrowed) {
+    EXPECT_EQ (run ("var x: int? = 5 if x != nil then print (x + 1) end"), "6\n");
+    EXPECT_EQ (run ("var x: int? = 5 if x == nil then x = 0 end print (x)"), "5\n");
+    EXPECT_EQ (run ("function f (x: int?) var clear = function () x = nil end if x != nil then print (x + 1) end end f (1)"), "2\n");
+}
+
+TEST (Checker, ACallEndsTheNarrowingOfWhatAFunctionCanChange) {
+    // reset could set x to nil, so after the call x is optional again
+    EXPECT_EQ (run ("var x: int? = 5 function reset () x = nil end if x != nil then reset () print (x + 1) end"),
+               "error:1:82 '+' needs two numbers, not an int? and an int\n");
+    EXPECT_EQ (run ("function f (x: int?) var clear = function () x = nil end if x != nil then clear () print (x + 1) end end"),
+               "error:1:93 '+' needs two numbers, not an int? and an int\n");
+    // Arguments are evaluated before the call, so they're still narrowed
+    EXPECT_EQ (run ("var x: int? = 5 function show (n: int) print (n) end if x != nil then show (x + 1) end"), "6\n");
+    // print can't change a variable
+    EXPECT_EQ (run ("var x: int? = 5 if x != nil then print (x) print (x + 1) end"), "5\n6\n");
+    // A local outside a cell can't be changed by a call
+    EXPECT_EQ (run ("function g () end function f (x: int?) if x != nil then g () print (x + 1) end end f (1)"), "2\n");
+}
+
+TEST (Checker, ALoopWithACallDoesntKeepNarrowingFromBeforeIt) {
+    // On the second pass, tick has already run
+    EXPECT_EQ (run ("var x: int? = 5 function tick () end if x != nil then var i = 0 while i < 2 do print (x + 1) tick () i++ end end"),
+               "error:1:89 '+' needs two numbers, not an int? and an int\n");
+    // Without a call, it does
+    EXPECT_EQ (run ("var x: int? = 5 if x != nil then var i = 0 while i < 2 do print (x + i) i++ end end"), "5\n6\n");
+    // The loop's own condition is tested again before every pass
+    EXPECT_EQ (run ("var x: int? = 2 function down () x = if_zero () end function if_zero (): int? return nil end "
+                    "while x != nil do print (x) down () end"),
+               "2\n");
+}
+
+TEST (Checker, NarrowingDoesntReachIntoAFunctionsBody) {
+    // The function can run later, after x has been set to nil
+    EXPECT_EQ (run ("var x: int? = 5 if x != nil then var f = function (): int return x + 1 end end"),
+               "error:1:68 '+' needs two numbers, not an int? and an int\n");
+    // Making a function calls nothing, so narrowing goes on after it
+    EXPECT_EQ (run ("var x: int? = 5 if x != nil then var f = function () end print (x + 1) end"), "6\n");
+}
+
+TEST (Checker, NilOnlyComparesWithAnOptional) {
+    EXPECT_EQ (run ("print (1 != nil)"), "error:1:10 an int is never nil\n");
+}
+
+// ---------------------------------------------------------------------------
+// Type names
+
+TEST (Checker, ATypeNameIsAnotherWayToWriteTheType) {
+    EXPECT_EQ (run ("type Freq = double var f: Freq = 440 print (f)"), "440.0\n");
+    EXPECT_EQ (run ("type Op = (double) -> double var half: Op = function (x: double): double return x / 2 end print (half (1))"), "0.5\n");
+}
+
+TEST (Checker, ATypeNameKeepsItsType) {
+    EXPECT_EQ (run ("type Freq = double type Freq = int"),
+               "error:1:20 the type 'Freq' is already double, so it can't be declared again as int\n");
+    EXPECT_EQ (run ("if true then type T = int end"), "error:1:14 a type can only be declared at the top level of a program\n");
+}
+
+// ---------------------------------------------------------------------------
+// Between programs
+
+TEST (Checker, AGlobalKeepsItsTypeInLaterPrograms) {
+    EXPECT_EQ (run ({ "var x = 1", "x = \"s\"", "print (x)" }), "error:1:5 'x' is an int, so it can't hold a string\n1\n");
+    EXPECT_EQ (run ({ "type Freq = double", "var f: Freq = 2 print (f)" }), "2.0\n");
+}
+
+TEST (Checker, AProgramWithATypeErrorDeclaresNothing) {
+    // Nothing in a program runs unless all of it checks, so `a` keeps no type
+    EXPECT_EQ (run ({ "var a = 1 print (nil + 1)", "var a = \"s\" print (a)" }),
+               "error:1:22 '+' needs two numbers, not nil and an int\ns\n");
+}
+
+TEST (Checker, AnExpressionThatGivesNoValueGivesNothingToPrint) {
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    auto& s = impl (state);
+    EXPECT_FALSE (s.evaluate ("print (1)").has_value());
+    EXPECT_EQ (*s.evaluate ("1 + 1"), Value (2));
+    EXPECT_EQ (out.str(), "1\n");
+}

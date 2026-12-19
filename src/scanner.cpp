@@ -6,7 +6,7 @@
 namespace lui {
 
 namespace {
-constexpr std::array<std::pair<std::string_view, Token::Type>, 18> keywords { { { "var", Token::kw_var },
+constexpr std::array<std::pair<std::string_view, Token::Type>, 19> keywords { { { "var", Token::kw_var },
                                                                                 { "true", Token::kw_true },
                                                                                 { "false", Token::kw_false },
                                                                                 { "nil", Token::kw_nil },
@@ -23,7 +23,8 @@ constexpr std::array<std::pair<std::string_view, Token::Type>, 18> keywords { { 
                                                                                 { "while", Token::kw_while },
                                                                                 { "do", Token::kw_do },
                                                                                 { "break", Token::kw_break },
-                                                                                { "continue", Token::kw_continue } } };
+                                                                                { "continue", Token::kw_continue },
+                                                                                { "type", Token::kw_type } } };
 
 bool is_alpha (char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -74,6 +75,8 @@ Token Scanner::next() {
             case '-':
                 if (match ('-'))
                     return make (Token::decrement);
+                if (match ('>'))
+                    return make (Token::arrow);
                 return make (match ('=') ? Token::subtract_assign : Token::subtract);
             case '*':
                 return make (match ('=') ? Token::multiply_assign : Token::multiply);
@@ -105,6 +108,10 @@ Token Scanner::next() {
                 return make (Token::semicolon);
             case ',':
                 return make (Token::comma);
+            case ':':
+                return make (Token::colon);
+            case '?':
+                return make (Token::question);
 
             case '=':
                 return make (match ('=') ? Token::equal : Token::assign);

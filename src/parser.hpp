@@ -1,8 +1,10 @@
 #pragma once
 
 #include <string_view>
+#include <vector>
 
 #include "scanner.hpp"
+#include "source.hpp"
 #include "stringtable.hpp"
 #include "syntaxtree.hpp"
 #include "threadstack.hpp"
@@ -44,8 +46,13 @@ private:
         Nesting& operator= (const Nesting&) = delete;
     };
 
+    // Where each line starts, as a byte position
+    std::vector<uint32_t> _line_starts;
+    SourceLocation location (uint32_t position) const;
+
+    // Makes an expression node written at `position`
     template <class Nd, typename... Args>
-    ExprPtr make_expr (Args&&... args);
+    ExprPtr make_expr (uint32_t position, Args&&... args);
     template <class Nd, typename... Args>
     StmtPtr make_stmt (Args&&... args);
 
@@ -61,6 +68,7 @@ private:
     Block block();
 
     StmtPtr statement();
+    StmtPtr statement_node();
     StmtPtr if_statement();
     StmtPtr assignment (ExprPtr target);
     StmtPtr return_statement();
@@ -69,8 +77,11 @@ private:
     bool at_block_end() const;
     void skip_semicolons();
 
-    ExprPtr function();
+    ExprPtr function (uint32_t position);
     ExprPtr table_constructor();
+
+    TypeExpr type_expression();
+    TypeExpr base_type();
 
     ExprPtr expression();
     ExprPtr binary (int min_precedence);

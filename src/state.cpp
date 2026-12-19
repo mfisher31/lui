@@ -52,30 +52,43 @@ State::Impl::Impl (Allocator& allocator)
     : heap (allocator), output (std::cout) {
     for (const auto& f : builtins)
         global_values[define_global (f.name)] = &f;
+    // print takes any number of values of any type, which no function type
+    // describes, so the type checker checks its calls itself
+    type_globals.variables["print"] = types.builtin ("print");
+    type_globals.variables["len"]   = types.function ({ types.string() }, types.integer());
 }
 
 Value State::Impl::run (std::string_view code) {
+    auto program = std::make_unique<Program> (Parser::parse (code, strings()));
+    checker::check (*program, types, type_globals);
     // Kept before it runs: a function it defines can outlive an error
-    const auto& program = *programs.emplace_back (std::make_unique<Program> (Parser::parse (code, strings())));
-    return run (program);
+    return run_unchecked (*programs.emplace_back (std::move (program)));
 }
 
-Value State::Impl::run (const Program& program) {
+Value State::Impl::run_unchecked (const Program& program) {
     stack.limit = StackLimit(); // the thread may not be the one that made the state
     result      = Value();
     result      = Interpreter { *this }.run (program);
     return result;
 }
 
-Value State::Impl::evaluate (std::string_view expression) {
+Value State::Impl::run_unchecked (std::string_view code) {
+    auto program = std::make_unique<Program> (Parser::parse (code, strings()));
+    return run_unchecked (*programs.emplace_back (std::move (program)));
+}
+
+std::optional<Value> State::Impl::evaluate (std::string_view expression) {
     return evaluate (Parser::parse_expression (expression, strings()));
 }
 
-Value State::Impl::evaluate (ExprPtr expression) {
-    const Expr& kept = *expressions.emplace_back (std::move (expression));
-    stack.limit      = StackLimit();
-    result           = Value();
-    result           = Interpreter { *this }.evaluate (kept);
+std::optional<Value> State::Impl::evaluate (ExprPtr expression) {
+    const TypeRef type = checker::check (*expression, types, type_globals);
+    const Expr& kept   = *expressions.emplace_back (std::move (expression));
+    stack.limit        = StackLimit();
+    result             = Value();
+    result             = Interpreter { *this }.evaluate (kept);
+    if (type->kind == Type::none)
+        return std::nullopt;
     return result;
 }
 

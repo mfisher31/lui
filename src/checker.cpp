@@ -1,0 +1,899 @@
+#include <algorithm>
+#include <cctype>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "checker.hpp"
+
+namespace lui {
+
+namespace checker {
+namespace {
+
+[[noreturn]] void fail (const SourceLocation& where, const std::string& message) {
+    std::ostringstream text;
+    text << "error:" << where << " " << message;
+    throw std::runtime_error (text.str());
+}
+
+// A type as it reads in a sentence: "an int", "a string", "nil"
+std::string a (TypeRef type) {
+    switch (type->kind) {
+        case Type::none:
+            return "no value";
+        case Type::nil:
+            return "nil";
+        case Type::boolean:
+            return "a bool";
+        case Type::integer:
+            return "an int";
+        case Type::real:
+            return "a double";
+        case Type::string:
+            return "a string";
+        case Type::builtin:
+            return "a built-in function";
+        case Type::function:
+            return "a function " + TypeTable::describe (type);
+        case Type::optional: {
+            // "an int?", "a string?": the article of the name it starts with
+            const std::string name = TypeTable::describe (type);
+            if (std::isalpha (static_cast<unsigned char> (name[0])))
+                return (std::string_view ("aeiou").find (name[0]) == std::string_view::npos ? "a " : "an ") + name;
+            return "a value of type " + name;
+        }
+        default:
+            return "a value of type " + TypeTable::describe (type);
+    }
+}
+
+std::string op_text (Token::Type op) {
+    switch (op) {
+        case Token::add:
+            return "+";
+        case Token::subtract:
+            return "-";
+        case Token::multiply:
+            return "*";
+        case Token::divide:
+            return "/";
+        case Token::modulo:
+            return "%";
+        case Token::concat:
+            return "..";
+        case Token::bit_and:
+            return "&";
+        case Token::bit_or:
+            return "|";
+        case Token::bit_xor:
+            return "^";
+        case Token::bit_not:
+            return "~";
+        case Token::shift_left:
+            return "<<";
+        case Token::shift_right:
+            return ">>";
+        case Token::equal:
+            return "==";
+        case Token::not_equal:
+            return "!=";
+        case Token::less:
+            return "<";
+        case Token::less_equal:
+            return "<=";
+        case Token::greater:
+            return ">";
+        case Token::greater_equal:
+            return ">=";
+        case Token::kw_and:
+            return "and";
+        case Token::kw_or:
+            return "or";
+        case Token::kw_not:
+            return "not";
+        default:
+            return "?";
+    }
+}
+
+// T for T?, and the type itself for any other
+TypeRef base (TypeRef type) {
+    return type->kind == Type::optional ? type->items[0] : type;
+}
+
+// Whether a value of type `from` can be stored where a `to` is expected
+bool assignable (TypeRef from, TypeRef to) {
+    if (from == to)
+        return true;
+    if (to->kind == Type::optional) {
+        if (from->kind == Type::nil)
+            return true;
+        return assignable (base (from), to->items[0]);
+    }
+    return from->kind == Type::integer && to->kind == Type::real;
+}
+
+// Whether storing a `from` where a `to` is expected turns an int into a double
+bool to_double (TypeRef from, TypeRef to) {
+    return base (from)->kind == Type::integer && base (to)->kind == Type::real;
+}
+
+// Whether a block has a `break` that leaves the loop the block belongs to,
+// as opposed to a loop inside it
+bool breaks (const Block& block) {
+    for (const auto& stmt : block) {
+        if (std::holds_alternative<Break> (stmt->node))
+            return true;
+        if (const auto* node = std::get_if<If> (&stmt->node)) {
+            for (const auto& branch : node->branches) {
+                if (breaks (branch.body))
+                    return true;
+            }
+            if (breaks (node->otherwise))
+                return true;
+        }
+    }
+    return false;
+}
+
+// Whether a loop runs forever unless its body leaves it: its condition is
+// the literal `true`, and its body has no `break`
+bool endless (const While& loop) {
+    const auto* literal = std::get_if<Literal> (&loop.condition->node);
+    return literal && literal->value == Value (true) && ! breaks (loop.body);
+}
+
+// Whether a block always ends by leaving it: a return, break or continue,
+// an if whose every branch, `else` included, does, or an endless loop
+bool always_leaves (const Block& block, bool count_loop_exits) {
+    if (block.empty())
+        return false;
+    const Stmt& last = *block.back();
+    if (std::holds_alternative<Return> (last.node))
+        return true;
+    if (count_loop_exits && (std::holds_alternative<Break> (last.node) || std::holds_alternative<Continue> (last.node)))
+        return true;
+    if (const auto* node = std::get_if<While> (&last.node))
+        return endless (*node);
+    if (const auto* node = std::get_if<If> (&last.node)) {
+        if (node->otherwise.empty())
+            return false;
+        for (const auto& branch : node->branches) {
+            if (! always_leaves (branch.body, count_loop_exits))
+                return false;
+        }
+        return always_leaves (node->otherwise, count_loop_exits);
+    }
+    return false;
+}
+
+// Whether any statement in these blocks assigns to a variable with this name
+bool assigns (const Stmt& stmt, const std::string& name);
+
+bool assigns (const Block& block, const std::string& name) {
+    return std::ranges::any_of (block, [&] (const StmtPtr& stmt) { return assigns (*stmt, name); });
+}
+
+bool assigns (const Stmt& stmt, const std::string& name) {
+    if (const auto* node = std::get_if<Assign> (&stmt.node))
+        return node->name == name;
+    if (const auto* node = std::get_if<If> (&stmt.node)) {
+        for (const auto& branch : node->branches) {
+            if (assigns (branch.body, name))
+                return true;
+        }
+        return assigns (node->otherwise, name);
+    }
+    if (const auto* node = std::get_if<While> (&stmt.node))
+        return assigns (node->body, name);
+    return false;
+}
+
+class Checker {
+public:
+    Checker (TypeTable& types, const Globals& globals)
+        : _types (types), _globals (globals) {}
+
+    // The globals and type names the code checked so far declares
+    Globals added;
+
+    void program (const Program& program) {
+        // Function statements at the top level are declared before anything
+        // is checked, so functions can call ones declared after them
+        for (const auto& stmt : program) {
+            if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->is_function)
+                declare_global (node->name, function_type (std::get<Function> (node->init->node)), stmt->where);
+        }
+        block_statements (program);
+    }
+
+    TypeRef expression (const Expr& expr) {
+        return check (expr);
+    }
+
+private:
+    TypeTable& _types;
+    const Globals& _globals;
+
+    // What's known about a variable that's optional: while it's known not to
+    // be nil, its type without the ?. A global, or a local in a cell, can be
+    // changed by any function, so what's known about one only holds until
+    // the next call, and only in the function where it was found out.
+    struct Narrowed {
+        TypeRef type { nullptr };
+        std::size_t calls { 0 };    // for one a function can change: _calls when it was found out
+        std::size_t function { 0 }; // and how many functions deep the checker was
+    };
+
+    // A local variable, or parameter
+    struct Variable {
+        std::string name;
+        TypeRef type;
+        bool in_cell; // a function can change it, so it's only narrowed until the next call
+        Narrowed narrowed {};
+    };
+
+    // What's known about globals that are optional, by name
+    std::unordered_map<std::string, Narrowed> _narrowed_globals;
+
+    // How many calls to script functions the checker has passed, in the
+    // order they're written. A call can change any global, and any local in
+    // a cell, so narrowing one only holds while this stays the same.
+    std::size_t _calls { 0 };
+
+    // Loops with a call in them: on the next pass, the call has run before
+    // anything in the loop, so nothing narrowed before the loop holds in it
+    std::unordered_set<const While*> _loops_with_calls;
+
+    // Each scope's variables, innermost last. A function's parameters are a
+    // scope of their own, with its body. The top level of a program isn't a
+    // scope: a declaration there makes a global.
+    std::vector<std::vector<std::unique_ptr<Variable>>> _scopes;
+
+    // The functions being checked, innermost last: what each returns, and its name
+    struct FunctionContext {
+        TypeRef result;
+        std::string name;
+    };
+    std::vector<FunctionContext> _functions;
+
+    // The name of the function statement whose function is being checked next
+    std::string _naming;
+
+    // Statements
+
+    void statement (const Stmt& stmt) {
+        std::visit ([&] (const auto& node) { (*this) (node, stmt); }, stmt.node);
+    }
+
+    // A block's statements, without a scope of their own. After an `if`
+    // that leaves the block when a variable is nil, the rest of the block
+    // knows it isn't.
+    void block_statements (const Block& block) {
+        Narrowing narrowed { *this };
+        for (std::size_t i = 0; i < block.size(); ++i) {
+            statement (*block[i]);
+            const auto* node = std::get_if<If> (&block[i]->node);
+            if (node == nullptr || node->branches.size() != 1 || ! node->otherwise.empty()
+                || ! always_leaves (node->branches[0].body, ! _loops.empty() && _loops.back() == _functions.size()))
+                continue;
+            for (const Target& target : non_nil (*node->branches[0].condition, false)) {
+                const bool changes = std::any_of (block.begin() + static_cast<std::ptrdiff_t> (i) + 1, block.end(), [&] (const StmtPtr& s) { return assigns (*s, target.name); });
+                if (! changes)
+                    narrowed.narrow (target);
+            }
+        }
+    }
+
+    void block (const Block& block) {
+        _scopes.emplace_back();
+        block_statements (block);
+        _scopes.pop_back();
+    }
+
+    // How many functions deep each loop being checked is, innermost last, so
+    // a `break` only counts as leaving a block inside the same function
+    std::vector<std::size_t> _loops;
+
+    void operator() (const If& node, const Stmt&) {
+        // Each branch knows every earlier condition was false
+        Narrowing earlier { *this };
+        for (const auto& branch : node.branches) {
+            condition (*branch.condition);
+            {
+                const Narrowing inside { *this, non_nil (*branch.condition, true), branch.body };
+                block (branch.body);
+            }
+            for (const Target& target : non_nil (*branch.condition, false)) {
+                if (! assigns_after (node, &branch, target.name))
+                    earlier.narrow (target);
+            }
+        }
+        block (node.otherwise);
+    }
+
+    void operator() (const While& node, const Stmt&) {
+        // A loop is checked as if its calls had run before it, but whether
+        // it has any is only known once it's been checked. So a loop found
+        // to have one is checked again, which can only find more errors.
+        const std::size_t before = _calls;
+        loop (node);
+        if (_calls != before && _loops_with_calls.insert (&node).second)
+            loop (node);
+    }
+
+    void loop (const While& node) {
+        if (_loops_with_calls.contains (&node))
+            ++_calls;
+        condition (*node.condition);
+        _loops.push_back (_functions.size());
+        {
+            const Narrowing inside { *this, non_nil (*node.condition, true), node.body };
+            block (node.body);
+        }
+        _loops.pop_back();
+    }
+
+    void operator() (const For&, const Stmt& stmt) { fail (stmt.where, "'for' loops aren't supported yet"); }
+    void operator() (const Break&, const Stmt&) {}
+    void operator() (const Continue&, const Stmt&) {}
+
+    void operator() (const ExprStmt& node, const Stmt&) {
+        check (*node.expr);
+    }
+
+    void operator() (const Return& node, const Stmt& stmt) {
+        // At the top level of a program, return gives the program's result
+        if (_functions.empty()) {
+            if (node.value)
+                value (*node.value);
+            return;
+        }
+
+        // A copy: checking the value can check a function inside it, which
+        // pushes onto _functions and may move its contents
+        const auto function = _functions.back();
+        if (! node.value) {
+            if (function.result->kind != Type::none)
+                fail (stmt.where, "return needs a value: " + function.name + " returns " + a (function.result));
+            return;
+        }
+        if (function.result->kind == Type::none)
+            fail (node.value->where, function.name + " has no result type, so its return can't give a value");
+        const TypeRef type = value (*node.value);
+        if (! assignable (type, function.result))
+            fail (node.value->where, function.name + " returns " + a (function.result) + ", not " + a (type) + might_be_nil (type, function.result));
+        node.to_double = to_double (type, function.result);
+    }
+
+    void operator() (const VarAssign& node, const Stmt& stmt) {
+        if (node.is_function) {
+            const auto& function = std::get<Function> (node.init->node);
+            const TypeRef type   = function_type (function);
+            // Declared before its body is checked, so it can call itself
+            if (_scopes.empty())
+                declare_global (node.name, type, stmt.where);
+            else
+                declare_local (node.name, type, node.binding);
+            _naming = node.name;
+            check (*node.init);
+            return;
+        }
+
+        TypeRef type = value (*node.init);
+        if (node.type) {
+            const TypeRef declared = resolve (*node.type);
+            if (! assignable (type, declared))
+                fail (node.init->where, "'" + node.name + "' is " + a (declared) + ", so it can't hold " + a (type) + might_be_nil (type, declared));
+            node.to_double = to_double (type, declared);
+            type           = declared;
+        } else if (type->kind == Type::nil) {
+            fail (node.init->where, "the type of '" + node.name + "' can't be worked out from nil: write it, as in var " + node.name + ": string? = nil");
+        }
+
+        if (_scopes.empty())
+            declare_global (node.name, type, stmt.where);
+        else
+            declare_local (node.name, type, node.binding);
+    }
+
+    void operator() (const Assign& node, const Stmt& stmt) {
+        TypeRef target = nullptr;
+        if (const Variable* var = find_local (node.name))
+            target = var->type;
+        else
+            target = find_global (node.name);
+        if (target == nullptr)
+            fail (stmt.where, "cannot assign undefined variable '" + node.name + "'");
+
+        const TypeRef type = value (*node.expr);
+        if (! assignable (type, target))
+            fail (node.expr->where, "'" + node.name + "' is " + a (target) + ", so it can't hold " + a (type) + might_be_nil (type, target));
+        node.to_double = to_double (type, target);
+    }
+
+    void operator() (const IndexAssign&, const Stmt& stmt) { no_tables (stmt.where); }
+    void operator() (const IndexUpdate&, const Stmt& stmt) { no_tables (stmt.where); }
+
+    void operator() (const TypeDecl& node, const Stmt& stmt) {
+        if (! _scopes.empty())
+            fail (stmt.where, "a type can only be declared at the top level of a program");
+        if (basic_type (node.name) != nullptr)
+            fail (stmt.where, "'" + node.name + "' is a built-in type, and can't be declared again");
+        const TypeRef type = resolve (node.type);
+        if (const TypeRef existing = find_name (node.name); existing != nullptr && existing != type)
+            fail (stmt.where, "the type '" + node.name + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as " + TypeTable::describe (type));
+        added.names[node.name] = type;
+    }
+
+    // Expressions
+
+    TypeRef check (const Expr& expr) {
+        return std::visit ([&] (const auto& node) { return (*this) (node, expr); }, expr.node);
+    }
+
+    // An expression that has to give a value: anything but a call to a
+    // function that returns none
+    TypeRef value (const Expr& expr) {
+        const TypeRef type = check (expr);
+        if (type->kind == Type::none)
+            fail (expr.where, "this call doesn't give a value");
+        return type;
+    }
+
+    void condition (const Expr& expr) {
+        const TypeRef type = value (expr);
+        if (type->kind == Type::boolean)
+            return;
+        std::string message = "a condition must be a bool, not " + a (type);
+        if (type->kind == Type::optional)
+            message += ": compare it with nil, as in x != nil";
+        fail (expr.where, message);
+    }
+
+    TypeRef operator() (const Literal& node, const Expr&) {
+        const Value& v = node.value;
+        if (v.is_int())
+            return _types.integer();
+        if (v.is_double())
+            return _types.real();
+        if (v.is_bool())
+            return _types.boolean();
+        if (v.is_string())
+            return _types.string();
+        return _types.nil();
+    }
+
+    TypeRef operator() (const lui::Variable& node, const Expr& expr) {
+        if (const Variable* var = find_local (node.name)) {
+            const TypeRef narrowed = known (var->narrowed, var->in_cell);
+            return narrowed != nullptr ? narrowed : var->type;
+        }
+        if (const TypeRef type = find_global (node.name)) {
+            const auto it          = _narrowed_globals.find (node.name);
+            const TypeRef narrowed = it != _narrowed_globals.end() ? known (it->second, true) : nullptr;
+            return narrowed != nullptr ? narrowed : type;
+        }
+        fail (expr.where, "undefined variable '" + node.name + "'");
+    }
+
+    TypeRef operator() (const Unary& node, const Expr& expr) {
+        const TypeRef type = value (*node.operand);
+        switch (node.op) {
+            case Token::kw_not:
+                if (type->kind != Type::boolean)
+                    fail (expr.where, "'not' needs a bool, not " + a (type));
+                return type;
+            case Token::bit_not:
+                if (type->kind != Type::integer)
+                    fail (expr.where, "'~' needs an int, not " + a (type));
+                return type;
+            default:
+                if (! type->is_number())
+                    fail (expr.where, "'-' needs a number, not " + a (type));
+                return type;
+        }
+    }
+
+    TypeRef operator() (const Binary& node, const Expr& expr) {
+        const TypeRef l  = value (*node.lhs);
+        const TypeRef r  = value (*node.rhs);
+        const auto op    = node.op;
+        const auto which = "'" + op_text (op) + "'";
+
+        switch (op) {
+            case Token::add:
+            case Token::subtract:
+            case Token::multiply:
+            case Token::modulo:
+                if (! l->is_number() || ! r->is_number())
+                    fail (expr.where, which + " needs two numbers, not " + a (l) + " and " + a (r));
+                return l->kind == Type::integer && r->kind == Type::integer ? _types.integer() : _types.real();
+
+            case Token::divide:
+                if (! l->is_number() || ! r->is_number())
+                    fail (expr.where, which + " needs two numbers, not " + a (l) + " and " + a (r));
+                return _types.real();
+
+            case Token::bit_and:
+            case Token::bit_or:
+            case Token::bit_xor:
+            case Token::shift_left:
+            case Token::shift_right:
+                if (l->kind != Type::integer || r->kind != Type::integer)
+                    fail (expr.where, which + " needs two ints, not " + a (l) + " and " + a (r));
+                return _types.integer();
+
+            case Token::concat:
+                for (const TypeRef side : { l, r }) {
+                    if (side->kind != Type::string && ! side->is_number())
+                        fail (expr.where, which + " joins strings and numbers, not " + a (side));
+                }
+                return _types.string();
+
+            case Token::less:
+            case Token::less_equal:
+            case Token::greater:
+            case Token::greater_equal:
+                if (! (l->is_number() && r->is_number()) && ! (l->kind == Type::string && r->kind == Type::string))
+                    fail (expr.where, which + " compares two numbers or two strings, not " + a (l) + " and " + a (r));
+                return _types.boolean();
+
+            default: // == and !=
+                if (! comparable (l, r)) {
+                    if (l->kind == Type::nil || r->kind == Type::nil)
+                        fail (expr.where, (l->kind == Type::nil ? a (r) : a (l)) + " is never nil");
+                    fail (expr.where, which + " compares values of the same type, not " + a (l) + " and " + a (r));
+                }
+                return _types.boolean();
+        }
+    }
+
+    // `a and b` and `a or b`. The right side knows what the left side being
+    // true (for and) or false (for or) says about its variables.
+    TypeRef operator() (const Logical& node, const Expr& expr) {
+        const auto which = "'" + op_text (node.op) + "'";
+        const TypeRef l  = value (*node.lhs);
+        TypeRef r;
+        {
+            const Narrowing right { *this, non_nil (*node.lhs, node.op == Token::kw_and) };
+            r = value (*node.rhs);
+        }
+        if (l->kind != Type::boolean || r->kind != Type::boolean)
+            fail (expr.where, which + " needs two bools, not " + a (l) + " and " + a (r));
+        return _types.boolean();
+    }
+
+    TypeRef operator() (const Function& node, const Expr&) {
+        const TypeRef type = function_type (node);
+        const auto name    = _naming.empty() ? std::string ("this function") : "'" + std::exchange (_naming, {}) + "'";
+
+        node.double_params.clear();
+        for (std::size_t i = 0; i < type->items.size(); ++i) {
+            if (base (type->items[i])->kind == Type::real)
+                node.double_params.push_back (static_cast<uint32_t> (i));
+        }
+
+        // The parameters are the function's first scope, and its body shares it
+        _scopes.emplace_back();
+        for (std::size_t i = 0; i < node.args.size(); ++i) {
+            const bool in_cell = std::ranges::find (node.cell_params, static_cast<uint32_t> (i)) != node.cell_params.end();
+            _scopes.back().push_back (std::make_unique<Variable> (Variable { node.args[i], type->items[i], in_cell }));
+        }
+        _functions.push_back ({ type->result, name });
+        const auto loops = std::exchange (_loops, {});
+        // Making a function doesn't run it: calls in its body happen later
+        const std::size_t calls = _calls;
+        block_statements (node.body);
+        _calls = calls;
+        _loops = loops;
+        _functions.pop_back();
+        _scopes.pop_back();
+
+        if (type->result->kind != Type::none && ! always_leaves (node.body, false))
+            fail (node.result->where, name + " returns " + a (type->result) + ", but can reach its end without a return");
+        return type;
+    }
+
+    TypeRef operator() (const Call& node, const Expr& expr) {
+        const TypeRef callee = value (*node.callee);
+        const auto* named    = std::get_if<lui::Variable> (&node.callee->node);
+        const auto name      = named != nullptr ? "'" + named->name + "'" : std::string ("this function");
+
+        if (callee->kind == Type::builtin)
+            return builtin (callee->name, node, expr);
+        if (callee->kind != Type::function)
+            fail (expr.where, a (callee) + " can't be called");
+
+        const auto& params = callee->items;
+        if (node.args.size() != params.size()) {
+            fail (expr.where, name + " takes " + std::to_string (params.size()) + (params.size() == 1 ? " argument" : " arguments") + ", not " + std::to_string (node.args.size()));
+        }
+        for (std::size_t i = 0; i < params.size(); ++i) {
+            const TypeRef type = value (*node.args[i]);
+            if (! assignable (type, params[i])) {
+                fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
+            }
+        }
+        ++_calls; // after its arguments, which are evaluated before it runs
+        return callee->result;
+    }
+
+    TypeRef operator() (const TableConstructor&, const Expr& expr) { no_tables (expr.where); }
+    TypeRef operator() (const Index&, const Expr& expr) { no_tables (expr.where); }
+
+    // A built-in function that takes arguments no function type can describe
+    TypeRef builtin (const std::string& name, const Call& node, const Expr& expr) {
+        if (name == "print") {
+            for (const auto& arg : node.args)
+                value (*arg);
+            return _types.none();
+        }
+        fail (expr.where, "the built-in function '" + name + "' has no type");
+    }
+
+    [[noreturn]] static void no_tables (const SourceLocation& where) {
+        fail (where, "tables aren't supported by the type checker yet");
+    }
+
+    // Variables
+
+    Variable* find_local (const std::string& name) {
+        for (auto scope = _scopes.rbegin(); scope != _scopes.rend(); ++scope) {
+            for (auto var = scope->rbegin(); var != scope->rend(); ++var) {
+                if ((*var)->name == name)
+                    return var->get();
+            }
+        }
+        return nullptr;
+    }
+
+    TypeRef find_global (const std::string& name) const {
+        if (const auto it = added.variables.find (name); it != added.variables.end())
+            return it->second;
+        if (const auto it = _globals.variables.find (name); it != _globals.variables.end())
+            return it->second;
+        return nullptr;
+    }
+
+    void declare_local (const std::string& name, TypeRef type, const Binding& binding) {
+        _scopes.back().push_back (std::make_unique<Variable> (Variable { name, type, binding.kind != Binding::local }));
+    }
+
+    // A global keeps its type: declaring it again has to give the same one
+    void declare_global (const std::string& name, TypeRef type, const SourceLocation& where) {
+        if (const TypeRef existing = find_global (name); existing != nullptr && existing != type)
+            fail (where, "'" + name + "' is already " + a (existing) + ", so it can't be declared again as " + a (type));
+        added.variables[name] = type;
+    }
+
+    // Narrowing: inside an `if x != nil` and the like, x's type is known to
+    // be without its ?, as long as x can't change while that's assumed. Code
+    // that assigns x doesn't narrow it. A global, or a local in a cell, is
+    // narrowed only until the next call, since a function could change it.
+
+    // An optional variable a condition can narrow
+    struct Target {
+        std::string name;
+        TypeRef type;
+        Narrowed* narrowed;
+    };
+
+    // What's known about a variable: its type without the ?, or nullptr.
+    // For one a function can change, only until the next call.
+    TypeRef known (const Narrowed& narrowed, bool changeable) const {
+        if (changeable && (narrowed.calls != _calls || narrowed.function != _functions.size()))
+            return nullptr;
+        return narrowed.type;
+    }
+
+    // The optional variables that a condition being `when` shows aren't nil
+    std::vector<Target> non_nil (const Expr& condition, bool when) {
+        std::vector<Target> found;
+        if (const auto* binary = std::get_if<Binary> (&condition.node)) {
+            // `x != nil` shows it when it's true, and `x == nil` when it's false
+            const bool shows = (binary->op == Token::not_equal && when) || (binary->op == Token::equal && ! when);
+            if (! shows)
+                return found;
+            const auto is_nil = [] (const Expr& e) {
+                const auto* literal = std::get_if<Literal> (&e.node);
+                return literal != nullptr && literal->value.is_nil();
+            };
+            const Expr* side = is_nil (*binary->rhs) ? binary->lhs.get() : is_nil (*binary->lhs) ? binary->rhs.get()
+                                                                                                 : nullptr;
+            if (side == nullptr)
+                return found;
+            if (const auto* var = std::get_if<lui::Variable> (&side->node)) {
+                if (Variable* local = find_local (var->name)) {
+                    if (local->type->kind == Type::optional)
+                        found.push_back ({ local->name, local->type, &local->narrowed });
+                } else if (const TypeRef type = find_global (var->name); type != nullptr && type->kind == Type::optional) {
+                    found.push_back ({ var->name, type, &_narrowed_globals[var->name] });
+                }
+            }
+        } else if (const auto* logical = std::get_if<Logical> (&condition.node)) {
+            // `a and b` true means both are; `a or b` false means both are
+            if ((logical->op == Token::kw_and) == when) {
+                found = non_nil (*logical->lhs, when);
+                for (Target& target : non_nil (*logical->rhs, when))
+                    found.push_back (std::move (target));
+            }
+        } else if (const auto* unary = std::get_if<Unary> (&condition.node); unary && unary->op == Token::kw_not) {
+            found = non_nil (*unary->operand, ! when);
+        }
+        return found;
+    }
+
+    // Narrows variables for as long as it exists, and puts back what was
+    // known before after. Given the code it narrows them in, it leaves out
+    // any assigned there.
+    struct Narrowing {
+        Checker& checker;
+        std::vector<std::pair<Narrowed*, Narrowed>> saved;
+
+        explicit Narrowing (Checker& c) : checker (c) {}
+        Narrowing (Checker& c, const std::vector<Target>& targets, const Block& code) : checker (c) {
+            for (const Target& target : targets) {
+                if (! assigns (code, target.name))
+                    narrow (target);
+            }
+        }
+        Narrowing (Checker& c, const std::vector<Target>& targets) : checker (c) {
+            for (const Target& target : targets)
+                narrow (target);
+        }
+        ~Narrowing() {
+            for (auto it = saved.rbegin(); it != saved.rend(); ++it)
+                *it->first = it->second;
+        }
+        Narrowing (const Narrowing&)            = delete;
+        Narrowing& operator= (const Narrowing&) = delete;
+
+        void narrow (const Target& target) {
+            saved.emplace_back (target.narrowed, *target.narrowed);
+            *target.narrowed = { base (target.type), checker._calls, checker._functions.size() };
+        }
+    };
+
+    // Whether the branches after `branch`, and the `else`, assign to a name
+    static bool assigns_after (const If& node, const If::Branch* branch, const std::string& name) {
+        bool after = false;
+        for (const auto& b : node.branches) {
+            if (after && assigns (b.body, name))
+                return true;
+            after = after || &b == branch;
+        }
+        return assigns (node.otherwise, name);
+    }
+
+    // Types
+
+    static bool comparable (TypeRef l, TypeRef r) {
+        if (l->kind == Type::nil || r->kind == Type::nil) {
+            const TypeRef other = l->kind == Type::nil ? r : l;
+            return other->kind == Type::nil || other->kind == Type::optional;
+        }
+        const TypeRef x = base (l);
+        const TypeRef y = base (r);
+        return (x->is_number() && y->is_number()) || x == y;
+    }
+
+    // A hint for storing an optional where its value is expected
+    static std::string might_be_nil (TypeRef from, TypeRef to) {
+        if (from->kind == Type::optional && assignable (from->items[0], to))
+            return ": it might be nil, so check that it isn't first";
+        return {};
+    }
+
+    TypeRef function_type (const Function& node) {
+        std::vector<TypeRef> params;
+        for (std::size_t i = 0; i < node.args.size(); ++i) {
+            if (! node.arg_types[i])
+                fail (node_where (node), "parameter '" + node.args[i] + "' needs a type, as in " + node.args[i] + ": int");
+            params.push_back (resolve (*node.arg_types[i]));
+        }
+        const TypeRef result = node.result ? resolve (*node.result) : _types.none();
+        return _types.function (std::move (params), result);
+    }
+
+    // Where a function is written: its first parameter's type, or its result's
+    static SourceLocation node_where (const Function& node) {
+        for (const auto& type : node.arg_types) {
+            if (type)
+                return type->where;
+        }
+        return node.result ? node.result->where : SourceLocation {};
+    }
+
+    TypeRef basic_type (const std::string& name) const {
+        if (name == "int")
+            return _types.integer();
+        if (name == "double")
+            return _types.real();
+        if (name == "bool")
+            return _types.boolean();
+        if (name == "string")
+            return _types.string();
+        return nullptr;
+    }
+
+    TypeRef find_name (const std::string& name) const {
+        if (const auto it = added.names.find (name); it != added.names.end())
+            return it->second;
+        if (const auto it = _globals.names.find (name); it != _globals.names.end())
+            return it->second;
+        return nullptr;
+    }
+
+    // The type a written type means
+    TypeRef resolve (const TypeExpr& written) {
+        switch (written.kind) {
+            case TypeExpr::named:
+                if (const TypeRef type = basic_type (written.name))
+                    return type;
+                if (const TypeRef type = find_name (written.name))
+                    return type;
+                fail (written.where, "unknown type '" + written.name + "'");
+            case TypeExpr::optional:
+                return _types.optional (resolve (written.items[0]));
+            case TypeExpr::array:
+                return _types.array (resolve (written.items[0]));
+            case TypeExpr::map: {
+                const TypeRef key = resolve (written.items[0]);
+                if (key->kind != Type::integer && key->kind != Type::string && key->kind != Type::boolean)
+                    fail (written.items[0].where, "a map's keys must be ints, strings or bools, not " + TypeTable::describe (key));
+                return _types.map (key, resolve (written.items[1]));
+            }
+            case TypeExpr::record: {
+                std::vector<std::pair<std::string, TypeRef>> fields;
+                for (std::size_t i = 0; i < written.fields.size(); ++i) {
+                    for (const auto& [name, type] : fields) {
+                        if (name == written.fields[i])
+                            fail (written.items[i].where, "the field '" + name + "' is written twice");
+                    }
+                    fields.emplace_back (written.fields[i], resolve (written.items[i]));
+                }
+                return _types.record (std::move (fields));
+            }
+            case TypeExpr::function: {
+                const std::size_t count = written.items.size() - (written.has_result ? 1 : 0);
+                std::vector<TypeRef> params;
+                for (std::size_t i = 0; i < count; ++i)
+                    params.push_back (resolve (written.items[i]));
+                const TypeRef result = written.has_result ? resolve (written.items.back()) : _types.none();
+                return _types.function (std::move (params), result);
+            }
+            case TypeExpr::nothing:
+                fail (written.where, "() means no value, and is only written as the result of a function type, as in (int) -> ()");
+        }
+        fail (written.where, "unknown kind of type");
+    }
+};
+
+} // namespace
+
+void check (const Program& program, TypeTable& types, Globals& globals) {
+    Checker checker { types, globals };
+    checker.program (program);
+    for (auto& [name, type] : checker.added.variables)
+        globals.variables[name] = type;
+    for (auto& [name, type] : checker.added.names)
+        globals.names[name] = type;
+}
+
+TypeRef check (const Expr& expr, TypeTable& types, const Globals& globals) {
+    Checker checker { types, globals };
+    return checker.expression (expr);
+}
+
+} // namespace checker
+
+} // namespace lui

@@ -2,26 +2,27 @@
 
 ## Typing
 
-The language is **dynamically typed**. Types belong to values, not variables: a variable can hold a value of any type, and can hold a value of a different type later.
+Lui is **statically typed**: every variable and expression has a type that's known before the program runs, and a variable keeps its type.
 
 ```
-var x = 5       # x holds an int
-x = 0.5         # now x holds a double
+var x = 5       # x is an int
+x = 7           # fine
+x = 0.5         # error: x is an int, and 0.5 is a double
 ```
 
-Type errors, such as applying an operator to a type it doesn't support, are reported when the program runs.
+Type errors, such as applying an operator to a type it doesn't support, are found by the type checker before the program runs, and a program with one doesn't run at all. [](static-types.md) describes the type system in full.
 
 ## Built-In Types
 
 | Type | Description |
 | --- | --- |
-| `nil` | The absence of a value |
+| `nil` | The absence of a value, held only by an optional type such as `int?` |
 | `bool` | `true` or `false` |
 | `int` | 64-bit signed integer |
 | `double` | 64-bit floating point |
 | `string` | Immutable sequence of bytes |
 | `buffer` | Mutable, growable sequence of bytes |
-| `table` | Maps any key to any value |
+| `table` | An array, map or record: see [](static-types.md#tables) |
 
 There is no separate unsigned integer or byte type. An `int` holds any 64-bit pattern, and a byte is an `int` from 0 to 255 (see [Bitwise operations](#bitwise-operations)).
 
@@ -74,7 +75,7 @@ The bitwise operators are:
 | `<<` | shift left |
 | `>>` | shift right |
 
-Bitwise operators work on `int`s and treat them as 64-bit patterns. Any other operand, including a `double`, is a runtime error. For 32-bit patterns, mask with `x & 0xFFFFFFFF`.
+Bitwise operators work on `int`s and treat them as 64-bit patterns. Any other operand, including a `double`, is a type error. For 32-bit patterns, mask with `x & 0xFFFFFFFF`.
 
 Where signed and unsigned readings differ, the signed reading is used:
 
@@ -110,9 +111,9 @@ From highest to lowest:
 
 `&` `^` and `|` bind more loosely than `==`, so `x & mask == 0` means `x & (mask == 0)`. Write `(x & mask) == 0`.
 
-`and`, `or` and `not` always give a `bool`: `5 or 0` is `true`. Their operands can be any type, and are tested by [truthiness](#truthiness).
+`and`, `or` and `not` take `bool`s and give a `bool`. Any other operand, such as `5 or 0`, is a type error.
 
-`and` and `or` short-circuit: `a and b` doesn't evaluate `b` if `a` is falsy, and `a or b` doesn't evaluate `b` if `a` is truthy.
+`and` and `or` short-circuit: `a and b` doesn't evaluate `b` if `a` is false, and `a or b` doesn't evaluate `b` if `a` is true.
 
 ## Conditional Expressions
 
@@ -126,30 +127,30 @@ var sign = if x < 0 then -1 elseif x > 0 then 1 else 0
 - The `else` branch is required, so the expression always has a value.
 - `elseif` chains further conditions.
 - Only the chosen branch is evaluated.
-- The condition is tested by [truthiness](#truthiness).
+- The condition has to be a `bool`, and both branches have to give values of the same type.
 - There is no `end`. The `else` branch extends as far right as possible, so `if c then a else b + 1` means `if c then a else (b + 1)`. Use brackets to end it sooner: `(if c then a else b) + 1`.
 
 At the start of a statement, `if` begins an `if` statement. Anywhere an expression is expected, it begins a conditional expression.
 
-## Truthiness
-
-Only `nil` and `false` are falsy. Every other value is truthy, including `0`, `0.0` and the empty string.
-
 ## Equality
+
+`==` and `!=` compare two values of the same type:
 
 | Operands | `==` is true when |
 | --- | --- |
 | two numbers | they have the same mathematical value, across `int` and `double`: `1 == 1.0` is true |
-| two `nil`s | always |
 | two `bool`s | they are the same |
 | two `string`s | they contain the same bytes |
-| different types | never: `0 == false` and `nil == false` are false |
+| an optional and `nil` | the optional holds no value |
+| two functions | they are the same function value |
+
+Comparing values of different types, such as `0 == false`, is a type error: it could never be true. So is comparing `nil` with a type that isn't optional, such as `1 != nil`.
 
 NaN is not equal to anything, including itself. Comparing an `int` with a `double` is exact: the `int` is not rounded to a `double` first, so `9007199254740993 == 9007199254740992.0` is false.
 
 ## Ordering
 
-`<` `>` `<=` `>=` work on two numbers, with the same exact `int`/`double` comparison as `==`, and on two strings, which compare byte by byte. Ordering any other combination, such as `nil < 1` or `true < false`, is a runtime error.
+`<` `>` `<=` `>=` work on two numbers, with the same exact `int`/`double` comparison as `==`, and on two strings, which compare byte by byte. Ordering any other combination, such as `1 < "2"` or `true < false`, is a type error.
 
 ## Strings
 
@@ -176,11 +177,11 @@ Any other backslash sequence is an error, as is a literal with no closing quote 
 
 `..` joins two strings into a new string: `"ab" .. "cd"` is `"abcd"`.
 
-A number on either side is converted to text, written the same way `print` writes it: `"gain = " .. 0.5` is `"gain = 0.5"`, `"n = " .. 3` is `"n = 3"`, and `1 .. 2` is `"12"`. Concatenating `nil` or a `bool` is a runtime error.
+A number on either side is converted to text, written the same way `print` writes it: `"gain = " .. 0.5` is `"gain = 0.5"`, `"n = " .. 3` is `"n = 3"`, and `1 .. 2` is `"12"`. Concatenating `nil` or a `bool` is a type error.
 
 `..` binds more loosely than `+` and `-`, so `"n = " .. 1 + 2` is `"n = 3"`. It's right-associative: `a .. b .. c` is `a .. (b .. c)`.
 
-`+` never concatenates: `"a" + "b"` is a runtime error.
+`+` never concatenates: `"a" + "b"` is a type error.
 
 ## Buffers
 

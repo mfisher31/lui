@@ -116,8 +116,13 @@ public:
     Outcome operator() (const For&) { throw std::runtime_error ("for: not implemented"); }
 
     Outcome operator() (const Return& r) {
-        return { Outcome::returned, r.value ? evaluate (*r.value) : Value() };
+        if (! r.value)
+            return { Outcome::returned };
+        Value value = evaluate (*r.value);
+        return { Outcome::returned, r.to_double ? as_double (value) : value };
     }
+
+    Outcome operator() (const TypeDecl&) { return {}; }
 
     Outcome operator() (const Break&) { return { Outcome::broke }; }
     Outcome operator() (const Continue&) { return { Outcome::continued }; }
@@ -129,7 +134,7 @@ public:
     Outcome operator() (const VarAssign& va) {
         switch (va.binding.kind) {
             case Binding::local:
-                _frame[va.binding.slot] = evaluate (*va.init);
+                _frame[va.binding.slot] = initial (va);
                 break;
             case Binding::local_cell:
                 if (va.is_function) {
@@ -138,12 +143,12 @@ public:
                     _frame[va.binding.slot] = cell;
                     cell->value             = evaluate (*va.init);
                 } else {
-                    _frame[va.binding.slot] = _state.new_cell (evaluate (*va.init));
+                    _frame[va.binding.slot] = _state.new_cell (initial (va));
                 }
                 break;
             default: {
                 // Evaluated first: if it throws, the global isn't defined
-                Value value = evaluate (*va.init);
+                Value value = initial (va);
                 if (va.binding.slot == Binding::unbound)
                     va.binding.slot = _state.define_global (va.name);
                 _state.global_values[va.binding.slot] = value;
@@ -156,6 +161,8 @@ public:
     // Assigning a global that was never declared is an error
     Outcome operator() (const Assign& a) {
         Value value = evaluate (*a.expr);
+        if (a.to_double)
+            value = as_double (value);
         switch (a.binding.kind) {
             case Binding::local:
                 _frame[a.binding.slot] = value;
@@ -473,6 +480,8 @@ private:
 
         const Function& f = *closure.function;
         enter (args, std::min (count, f.args.size()), f.frame_size, &closure);
+        for (const uint32_t slot : f.double_params)
+            _frame[slot] = as_double (_frame[slot]);
         for (const uint32_t slot : f.cell_params)
             _frame[slot] = _state.new_cell (_frame[slot]);
         safe_point();
@@ -482,6 +491,18 @@ private:
                 return outcome.value;
         }
         return Value();
+    }
+
+    // A declaration's starting value, converted if the type checker said to
+    Value initial (const VarAssign& va) {
+        Value value = evaluate (*va.init);
+        return va.to_double ? as_double (value) : value;
+    }
+
+    // An int as a double, where the type checker found an int stored where a
+    // double is expected. Anything else, such as nil for a double?, is kept.
+    static Value as_double (const Value& v) {
+        return v.is_int() ? Value (static_cast<double> (v.as_int())) : v;
     }
 
     // The operand of a bitwise operator, which has to be an int

@@ -55,6 +55,7 @@ struct ChildHeight {
 
     // Statements
     uint32_t operator() (const For&) const { return 0; }
+    uint32_t operator() (const TypeDecl&) const { return 0; }
     uint32_t operator() (const Break&) const { return 0; }
     uint32_t operator() (const Continue&) const { return 0; }
     uint32_t operator() (const Return& r) const { return height (r.value); }
@@ -76,8 +77,9 @@ struct ChildHeight {
 // Every node is made through these, so no tree gets deeper than max_nesting:
 // later passes walk the tree recursively, and would overflow the C++ stack.
 template <class Nd, typename... Args>
-ExprPtr Parser::make_expr (Args&&... args) {
+ExprPtr Parser::make_expr (uint32_t position, Args&&... args) {
     auto expr    = lui::make_expr<Nd> (std::forward<Args> (args)...);
+    expr->where  = location (position);
     expr->height = 1 + std::visit (ChildHeight {}, expr->node);
     if (expr->height > max_nesting)
         fail ("nesting too deep");
@@ -192,7 +194,20 @@ Parser::Parser (std::string_view code, StringTable& strings)
     : _code (code),
       _strings (strings),
       _scanner (code) {
+    _line_starts.push_back (0);
+    for (uint32_t i = 0; i < code.size(); ++i) {
+        if (code[i] == '\n')
+            _line_starts.push_back (i + 1);
+    }
     _current = _scanner.next();
+}
+
+// The line and column of a byte position, found by a binary search of where
+// each line starts
+SourceLocation Parser::location (uint32_t position) const {
+    const auto after = std::upper_bound (_line_starts.begin(), _line_starts.end(), position);
+    const auto line  = static_cast<uint32_t> (after - _line_starts.begin()); // counting from 1
+    return { line, position - _line_starts[line - 1] + 1 };
 }
 Parser::~Parser() {}
 
@@ -266,7 +281,7 @@ void Parser::fail (std::string_view message) const {
 // Reports an error at a byte position in the source
 void Parser::fail_at (uint32_t position, std::string_view message) const {
     std::ostringstream msg;
-    msg << "error:" << line_col (_code, position) << " " << message;
+    msg << "error:" << location (position) << " " << message;
     throw std::runtime_error (msg.str());
 }
 
@@ -308,7 +323,15 @@ std::string Parser::string_value (const Token& token) const {
     return text;
 }
 
+// Every statement starts here, so each gets its position
 StmtPtr Parser::statement() {
+    const uint32_t start = _current.position;
+    auto stmt            = statement_node();
+    stmt->where          = location (start);
+    return stmt;
+}
+
+StmtPtr Parser::statement_node() {
     if (_current.type == Token::kw_return)
         return return_statement();
 
@@ -326,11 +349,25 @@ StmtPtr Parser::statement() {
         return is_break ? make_stmt<Break>() : make_stmt<Continue>();
     }
 
+    // var name = value, or var name: T = value
     if (_current.type == Token::kw_var) {
         advance();
         std::string name { expect (Token::identifier, "a variable name").lexeme };
-        expect (Token::assign, "'=' after variable name");
-        return make_stmt<VarAssign> (name, expression());
+        TypeExprPtr type;
+        if (_current.type == Token::colon) {
+            advance();
+            type = std::make_unique<TypeExpr> (type_expression());
+        }
+        expect (Token::assign, type ? "'=' after the type" : "'=' after variable name");
+        return make_stmt<VarAssign> (name, expression(), false, std::move (type));
+    }
+
+    // type Name = T
+    if (_current.type == Token::kw_type) {
+        advance();
+        std::string name { expect (Token::identifier, "a type name").lexeme };
+        expect (Token::assign, "'=' after the type name");
+        return make_stmt<TypeDecl> (name, type_expression());
     }
 
     // A name starts an assignment, `x = 1` or `t[k] = 1`, or an expression
@@ -344,9 +381,10 @@ StmtPtr Parser::statement() {
     }
 
     if (_current.type == Token::kw_function) {
+        const uint32_t at = _current.position;
         advance();
         std::string name { expect (Token::identifier, "a function name").lexeme };
-        return make_stmt<VarAssign> (name, function(), true);
+        return make_stmt<VarAssign> (name, function (at), true);
     }
 
     error ("a statement");
@@ -361,10 +399,11 @@ StmtPtr Parser::assignment (ExprPtr target) {
     if (var == nullptr && index == nullptr)
         fail ("can't assign to this expression: only a variable, t[key] or t.name can be assigned");
 
-    const bool step = _current.type == Token::increment || _current.type == Token::decrement;
-    const auto op   = *assignment_operator (_current.type);
+    const bool step   = _current.type == Token::increment || _current.type == Token::decrement;
+    const auto op     = *assignment_operator (_current.type);
+    const uint32_t at = _current.position;
     advance();
-    auto value = step ? make_expr<Literal> (Value { 1 }) : expression();
+    auto value = step ? make_expr<Literal> (at, Value { 1 }) : expression();
 
     if (index != nullptr) {
         if (op == Token::assign)
@@ -375,7 +414,7 @@ StmtPtr Parser::assignment (ExprPtr target) {
     // Reading a variable has no side effects, so `x += v` can be `x = x + v`
     std::string name = var->name;
     if (op != Token::assign)
-        value = make_expr<Binary> (std::move (target), op, std::move (value));
+        value = make_expr<Binary> (at, std::move (target), op, std::move (value));
     return make_stmt<Assign> (std::move (name), std::move (value));
 }
 
@@ -400,7 +439,7 @@ bool Parser::at_block_end() const {
 
 // if c then ... (elseif c then ...)* (else ...)? end
 StmtPtr Parser::if_statement() {
-    const auto if_line = line_col (_code, _current.position).line;
+    const auto if_line = location (_current.position).line;
     If node;
 
     do {
@@ -440,7 +479,7 @@ StmtPtr Parser::return_statement() {
 }
 
 StmtPtr Parser::while_statement() {
-    const auto line = line_col (_code, _current.position).line;
+    const auto line = location (_current.position).line;
     advance();
     auto condition = expression();
     expect (Token::kw_do, "'do' after while condition");
@@ -451,36 +490,147 @@ StmtPtr Parser::while_statement() {
     return make_stmt<While> (std::move (condition), std::move (body));
 }
 
-ExprPtr Parser::function() {
+// The rest of a function after `function` and any name, which starts at
+// `position`: (a: A, b: B): R body end
+ExprPtr Parser::function (uint32_t position) {
     expect (Token::lparen, "'(' after function");
 
     std::vector<std::string> args;
-    auto emplace_arg = [&]() {
-        args.emplace_back (expect (Token::identifier, "an argument name").lexeme);
+    std::vector<TypeExprPtr> types;
+    auto parameter = [&]() {
+        args.emplace_back (expect (Token::identifier, "a parameter name").lexeme);
+        TypeExprPtr type;
+        if (_current.type == Token::colon) {
+            advance();
+            type = std::make_unique<TypeExpr> (type_expression());
+        }
+        types.push_back (std::move (type));
     };
 
     if (_current.type != Token::rparen) {
-        emplace_arg();
+        parameter();
         while (_current.type == Token::comma) {
             advance();
-            emplace_arg();
+            parameter();
         }
     }
 
-    expect (Token::rparen, "')' after argument list");
+    expect (Token::rparen, "')' after the parameters");
+
+    TypeExprPtr result;
+    if (_current.type == Token::colon) {
+        advance();
+        result = std::make_unique<TypeExpr> (type_expression());
+    }
 
     // A loop around the function isn't one that break and continue in it can leave
     const auto loops = std::exchange (_loops, 0);
     auto blk         = block();
     _loops           = loops;
     expect (Token::kw_end, "'end' after function body");
-    return make_expr<Function> (std::move (args), std::move (blk));
+    return make_expr<Function> (position, std::move (args), std::move (types), std::move (result), std::move (blk));
+}
+
+// A type: a name such as `int`, `[T]`, `[K: V]`, `{ a: A, b: B }` or
+// `(A, B) -> R`, with `?` after it if it can be nil
+TypeExpr Parser::type_expression() {
+    const Nesting level { *this };
+    TypeExpr type = base_type();
+    if (_current.type != Token::question)
+        return type;
+
+    TypeExpr optional;
+    optional.kind  = TypeExpr::optional;
+    optional.where = type.where;
+    optional.items.push_back (std::move (type));
+    advance();
+    return optional;
+}
+
+TypeExpr Parser::base_type() {
+    TypeExpr type;
+    type.where = location (_current.position);
+
+    switch (_current.type) {
+        case Token::identifier:
+            type.name = _current.lexeme;
+            advance();
+            return type;
+
+        // [T] or [K: V]
+        case Token::lbracket:
+            advance();
+            type.kind = TypeExpr::array;
+            type.items.push_back (type_expression());
+            if (_current.type == Token::colon) {
+                advance();
+                type.kind = TypeExpr::map;
+                type.items.push_back (type_expression());
+            }
+            expect (Token::rbracket, "']' to close the type");
+            return type;
+
+        // { a: A, b: B }, with an optional ',' after the last field
+        case Token::lbrace:
+            advance();
+            type.kind = TypeExpr::record;
+            while (_current.type != Token::rbrace) {
+                type.fields.emplace_back (expect (Token::identifier, "a field name").lexeme);
+                expect (Token::colon, "':' after the field name");
+                type.items.push_back (type_expression());
+                if (_current.type != Token::comma)
+                    break;
+                advance();
+            }
+            if (type.fields.empty())
+                fail ("a record type needs at least one field");
+            expect (Token::rbrace, "'}' to close the record type");
+            return type;
+
+        // (A, B) -> R is a function type, and (A, B) -> () one whose
+        // function returns no value. (T) alone is T: brackets group a type,
+        // as in ((int) -> int)?, an optional function.
+        case Token::lparen: {
+            advance();
+            std::vector<TypeExpr> items;
+            if (_current.type != Token::rparen) {
+                items.push_back (type_expression());
+                while (_current.type == Token::comma) {
+                    advance();
+                    items.push_back (type_expression());
+                }
+            }
+            expect (Token::rparen, "')' to close the brackets");
+            if (_current.type != Token::arrow) {
+                if (items.empty()) {
+                    type.kind = TypeExpr::nothing;
+                    return type;
+                }
+                if (items.size() > 1)
+                    error ("'->' and a result type after a function type's parameters");
+                return std::move (items[0]);
+            }
+            advance();
+            type.kind       = TypeExpr::function;
+            type.items      = std::move (items);
+            TypeExpr result = type_expression();
+            if (result.kind != TypeExpr::nothing) {
+                type.items.push_back (std::move (result));
+                type.has_result = true;
+            }
+            return type;
+        }
+
+        default:
+            error ("a type");
+    }
 }
 
 // { entry, entry, ... }: entries are separated by ',' or ';', with an
 // optional one after the last. An entry is `[key] = value`, `name = value`
 // (the string key "name"), or a value alone, which gets the next key from 0.
 ExprPtr Parser::table_constructor() {
+    const uint32_t at = _current.position;
     advance(); // '{'
     TableConstructor node;
 
@@ -492,7 +642,7 @@ ExprPtr Parser::table_constructor() {
             expect (Token::rbracket, "']' after the key");
             expect (Token::assign, "'=' after the key");
         } else if (_current.type == Token::identifier && peek().type == Token::assign) {
-            entry.key = make_expr<Literal> (Value { _strings.intern_fixed (_current.lexeme) });
+            entry.key = make_expr<Literal> (_current.position, Value { _strings.intern_fixed (_current.lexeme) });
             advance(); // the name
             advance(); // '='
         } else {
@@ -507,7 +657,7 @@ ExprPtr Parser::table_constructor() {
     }
 
     expect (Token::rbrace, "'}' to close the table");
-    return make_expr<TableConstructor> (std::move (node));
+    return make_expr<TableConstructor> (at, std::move (node));
 }
 
 ExprPtr Parser::expression() {
@@ -565,8 +715,9 @@ int precedence (Token::Type type) {
 ExprPtr Parser::binary (int min_precedence) {
     auto expr = unary();
     while (true) {
-        const auto op   = _current.type;
-        const int level = precedence (op);
+        const auto op     = _current.type;
+        const int level   = precedence (op);
+        const uint32_t at = _current.position;
         if (level == 0 || level < min_precedence)
             return expr;
         advance();
@@ -581,19 +732,20 @@ ExprPtr Parser::binary (int min_precedence) {
         }
 
         if (op == Token::kw_and || op == Token::kw_or)
-            expr = make_expr<Logical> (std::move (expr), op, std::move (rhs));
+            expr = make_expr<Logical> (at, std::move (expr), op, std::move (rhs));
         else
-            expr = make_expr<Binary> (std::move (expr), op, std::move (rhs));
+            expr = make_expr<Binary> (at, std::move (expr), op, std::move (rhs));
     }
 }
 
 // Right-associative: the operand is itself a unary, so `- - x` and `not not x` nest
 ExprPtr Parser::unary() {
     if (_current.type == Token::subtract || _current.type == Token::bit_not || _current.type == Token::kw_not) {
-        const auto op = _current.type;
+        const auto op     = _current.type;
+        const uint32_t at = _current.position;
         advance();
         const Nesting level { *this };
-        return make_expr<Unary> (op, unary());
+        return make_expr<Unary> (at, op, unary());
     }
     return call();
 }
@@ -605,6 +757,7 @@ ExprPtr Parser::call() {
     auto expr = primary();
 
     while (true) {
+        const uint32_t at = _current.position;
         if (_current.type == Token::lparen) {
             advance();
             std::vector<ExprPtr> args;
@@ -618,17 +771,17 @@ ExprPtr Parser::call() {
             }
 
             expect (Token::rparen, "')' after the arguments");
-            expr = make_expr<Call> (std::move (expr), std::move (args));
+            expr = make_expr<Call> (at, std::move (expr), std::move (args));
         } else if (_current.type == Token::lbracket) {
             advance();
             auto key = expression();
             expect (Token::rbracket, "']' after the index");
-            expr = make_expr<Index> (std::move (expr), std::move (key));
+            expr = make_expr<Index> (at, std::move (expr), std::move (key));
         } else if (_current.type == Token::dot) {
             advance();
             const Token name = expect (Token::identifier, "a field name after '.'");
-            auto key         = make_expr<Literal> (Value { _strings.intern_fixed (name.lexeme) });
-            expr             = make_expr<Index> (std::move (expr), std::move (key));
+            auto key         = make_expr<Literal> (name.position, Value { _strings.intern_fixed (name.lexeme) });
+            expr             = make_expr<Index> (at, std::move (expr), std::move (key));
         } else {
             return expr;
         }
@@ -636,29 +789,30 @@ ExprPtr Parser::call() {
 }
 
 ExprPtr Parser::primary() {
+    const uint32_t at = _current.position;
     if (_current.type == Token::number) {
         auto value = to_number (_current.lexeme);
         if (! value)
             fail ("integer literal '" + std::string (_current.lexeme) + "' is too large");
         advance();
-        return make_expr<Literal> (*value);
+        return make_expr<Literal> (at, *value);
     }
 
     if (_current.type == Token::string) {
         const Value value { _strings.intern_fixed (string_value (_current)) };
         advance();
-        return make_expr<Literal> (value);
+        return make_expr<Literal> (at, value);
     }
 
     if (_current.type == Token::kw_true || _current.type == Token::kw_false) {
         const bool value = _current.type == Token::kw_true;
         advance();
-        return make_expr<Literal> (Value (value));
+        return make_expr<Literal> (at, Value (value));
     }
 
     if (_current.type == Token::kw_nil) {
         advance();
-        return make_expr<Literal> (Value());
+        return make_expr<Literal> (at, Value());
     }
 
     if (_current.type == Token::lparen) {
@@ -671,13 +825,12 @@ ExprPtr Parser::primary() {
     if (_current.type == Token::identifier) {
         std::string name { _current.lexeme };
         advance();
-        return make_expr<Variable> (name);
+        return make_expr<Variable> (at, name);
     }
 
     if (_current.type == Token::kw_function) {
-        // std::string name { _current.lexeme };
         advance();
-        return function();
+        return function (at);
     }
 
     if (_current.type == Token::lbrace)

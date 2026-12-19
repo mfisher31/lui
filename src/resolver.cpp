@@ -53,6 +53,7 @@ public:
     }
 
     void operator() (For&) {}
+    void operator() (TypeDecl&) {}
     void operator() (Break&) {}
     void operator() (Continue&) {}
 

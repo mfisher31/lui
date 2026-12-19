@@ -13,7 +13,7 @@ source_suffix = {".md": "markdown"}
 exclude_patterns = ["_build", ".venv"]
 
 # Pages are Markdown. Headings down to ### get anchors, so pages can link to
-# each other's sections: [truthiness](types.md#truthiness)
+# each other's sections: [equality](types.md#equality)
 myst_heading_anchors = 3
 myst_enable_extensions = ["colon_fence"]
 
@@ -34,14 +34,15 @@ class LuiLexer(RegexLexer):
             (r"0[xX][0-9a-fA-F]+", token.Number.Hex),
             (r"\d+\.(?!\.)\d*|\.\d+", token.Number.Float),
             (r"\d+", token.Number.Integer),
-            (r"(var|function)\b", token.Keyword.Declaration),
+            (r"(var|function|type)\b", token.Keyword.Declaration),
             (r"(if|then|elseif|else|end|while|do|for|break|continue|return)\b", token.Keyword),
             (r"(and|or|not)\b", token.Operator.Word),
             (r"(true|false|nil)\b", token.Keyword.Constant),
+            (r"(int|double|bool|string)\b", token.Keyword.Type),
             (r"(print|len)\b", token.Name.Builtin),
             (r"[A-Za-z_]\w*", token.Name),
-            (r"\.\.=?|\+\+|--|<<=?|>>=?|[-+*/%=!<>&|^]=?|~", token.Operator),
-            (r"[()\[\]{},;.]", token.Punctuation),
+            (r"->|\.\.=?|\+\+|--|<<=?|>>=?|[-+*/%=!<>&|^]=?|~|\?", token.Operator),
+            (r"[()\[\]{},;.:]", token.Punctuation),
             (r".", token.Text),
         ]
     }

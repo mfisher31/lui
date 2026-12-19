@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "closure.hpp"
+#include "source.hpp"
 #include "token.hpp"
 #include "value.hpp"
 
@@ -23,6 +24,31 @@ using StmtPtr = std::unique_ptr<Stmt>;
 
 // A sequence of statements with its own scope
 using Block = std::vector<StmtPtr>;
+
+struct TypeExpr;
+using TypeExprPtr = std::unique_ptr<TypeExpr>;
+
+// A type as it's written: `int`, `string?`, `[double]`, `[string: int]`,
+// `{ freq: double }` or `(double, int) -> bool`. The type checker works out
+// which type it means.
+struct TypeExpr {
+    enum Kind : uint8_t {
+        named,    // a type's name: a built-in type such as `int`, or one declared with `type`
+        optional, // T?: items[0] is T
+        array,    // [T]: items[0] is T
+        map,      // [K: V]: items[0] is K and items[1] is V
+        record,   // { a: A, b: B }: one item per field, named in `fields`
+        function, // (A, B) -> R: the parameters, then the result if has_result
+        nothing   // (): no value, written as the result of a function that doesn't return one
+    };
+
+    Kind kind { named };
+    std::string name;                // for named: the name
+    std::vector<TypeExpr> items {};  // the types it's made of
+    std::vector<std::string> fields; // for record: each item's field name
+    bool has_result { false };       // for function: whether it returns a value
+    SourceLocation where {};         // where it's written
+};
 
 // A literal value: a number (int or double, decided by its form), true, false or nil
 struct Literal {
@@ -85,9 +111,11 @@ struct Logical {
     ExprPtr rhs;
 };
 
-// `function (a, b) ... end`: makes a function value
+// `function (a: A, b: B): R ... end`: makes a function value
 struct Function {
-    std::vector<std::string> args; // the parameter names, in order
+    std::vector<std::string> args;      // the parameter names, in order
+    std::vector<TypeExprPtr> arg_types; // each parameter's written type: null if it has none
+    TypeExprPtr result;                 // the written result type: null if it returns no value
     Block body;
 
     // The rest is set by the resolver
@@ -95,6 +123,10 @@ struct Function {
     std::vector<uint32_t> cell_params {}; // the parameters that live in a Cell
     std::vector<Capture> captures {};     // what it captures from the code around it
     Closure shared { nullptr, 0, true };  // the function's value when it captures nothing: fixed, never collected
+
+    // Set by the type checker: the parameters declared double, whose int
+    // arguments are converted to double when the function is called
+    mutable std::vector<uint32_t> double_params {};
 };
 
 // `{ a, b, name = c, [key] = d }`: makes a new table. Entries are stored
@@ -123,7 +155,8 @@ using ExprNode = std::variant<Literal, Unary, Binary, Logical, Function, TableCo
 
 struct Expr {
     ExprNode node;
-    uint32_t height { 1 }; // the most nodes on a path down from this one, itself included (set by the parser)
+    uint32_t height { 1 };   // the most nodes on a path down from this one, itself included (set by the parser)
+    SourceLocation where {}; // where it's written: an operator's position, or its first token's (set by the parser)
 };
 
 template <class Nd, typename... Args>
@@ -145,7 +178,8 @@ struct If {
 struct For {};
 // `return [expression]`: must be the last statement in its block
 struct Return {
-    ExprPtr value; // null for a bare `return`, which gives nil
+    ExprPtr value;                    // null for a bare `return`, which gives nil
+    mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
 };
 
 struct ExprStmt {
@@ -155,14 +189,23 @@ struct ExprStmt {
 struct VarAssign {
     std::string name;
     ExprPtr init;
-    bool is_function { false }; // `function name () ... end`: the name is visible inside the function
-    mutable Binding binding {}; // what the declaration creates (set by the resolver)
+    bool is_function { false };       // `function name () ... end`: the name is visible inside the function
+    TypeExprPtr type {};              // `var name: T = ...`: the written type, null if it's inferred
+    mutable Binding binding {};       // what the declaration creates (set by the resolver)
+    mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
+};
+
+// `type Name = T`: gives a type a name. It has no effect while running.
+struct TypeDecl {
+    std::string name;
+    TypeExpr type;
 };
 
 struct Assign {
     std::string name;
     ExprPtr expr;
     mutable Binding binding {};
+    mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
 };
 
 // `object[key] = value`, or `object.name = value`
@@ -192,11 +235,12 @@ struct Break {};
 // Skips the rest of the innermost loop's body, to its next test
 struct Continue {};
 
-using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt>;
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt, TypeDecl>;
 
 struct Stmt {
     StmtNode node;
-    uint32_t height { 1 }; // as for Expr, through the expressions and blocks it holds
+    uint32_t height { 1 };   // as for Expr, through the expressions and blocks it holds
+    SourceLocation where {}; // where it starts (set by the parser)
 };
 
 namespace node {

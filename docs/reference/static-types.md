@@ -1,6 +1,6 @@
 # Static Types
 
-**Status:** planned. This page describes the type system Lui is moving to. The language as it runs today is described in [](types.md).
+**Status:** in progress. The type checker checks every program, and covers everything on this page except tables: a program that makes or uses a table is an error until the type checker supports them. [](#what-the-type-checker-covers-so-far) lists what's done.
 
 ## What a Static Type Is
 
@@ -39,12 +39,15 @@ If step 3 finds an error, step 4 never happens. Nothing in the program runs, not
 | `double` | a 64-bit floating-point number | `0.5` |
 | `string` | an immutable sequence of bytes | `"osc"` |
 | `[T]` | an **array**: a list of values of type `T`, numbered from 0 | `{ 60, 64, 67 }` is `[int]` |
-| `{K: V}` | a **map**: values of type `V`, looked up by keys of type `K` | `{ ["osc"] = 0.5 }` is `{string: double}` |
+| `[K: V]` | a **map**: values of type `V`, looked up by keys of type `K` | `{ ["osc"] = 0.5 }` is `[string: double]` |
 | `{ name: T, ... }` | a **record**: a fixed set of named fields, each with its own type | `{ freq = 440.0 }` is `{ freq: double }` |
 | `(A, B) -> R` | a **function** taking an `A` and a `B`, and returning an `R` | `(double) -> double` |
+| `(A) -> ()` | a **function** that returns no value | `(string) -> ()` |
 | `T?` | an **optional**: either a value of type `T`, or `nil` | `string?` |
 
-The type of an array, map, record or function is built from other types, so there are as many of them as there are ways to combine types: `[[double]]` is an array of arrays of doubles, and `{string: (double) -> double}` is a map from names to functions.
+The type of an array, map, record or function is built from other types, so there are as many of them as there are ways to combine types: `[[double]]` is an array of arrays of doubles, and `[string: (double) -> double]` is a map from names to functions.
+
+Brackets group a type, the same way they group an expression. They're needed to make a function type optional: `(int) -> int?` is a function that returns an `int?`, and `((int) -> int)?` is a function or `nil`.
 
 ## Writing Types
 
@@ -62,7 +65,7 @@ function scale (x: double, by: double): double
 end
 ```
 
-A function that doesn't return a value leaves out the result type.
+A function that doesn't return a value leaves out the result type. Its type has `()`, meaning "no value", as its result: `function log (s: string)` has the type `(string) -> ()`.
 
 ### Inference
 
@@ -101,7 +104,7 @@ A name is only a shorter way to write the type: any record with the same fields,
 
 ## Numbers
 
-`int` and `double` are different types, and arithmetic follows the same rules as now:
+`int` and `double` are different types. Arithmetic gives an `int` only when both operands are `int`s:
 
 | Operation | Operands | Result |
 | --- | --- | --- |
@@ -133,6 +136,43 @@ end
 
 This removes a whole kind of error: using a missing value is caught before the program runs.
 
+Working out that an optional holds a value is called **narrowing**: inside the `if`, the type `string?` narrows to `string`. The type checker narrows in these places:
+
+- inside `if x != nil then`, and in the `else` of `if x == nil then`
+- on the right of `and` and `or`: `x != nil and x > 3` is fine, and so is `x == nil or x > 3`
+- after an `if` that leaves when the value is missing, with `return`, `break` or `continue`:
+
+```
+function twice (x: int?): int
+    if x == nil then
+        return 0
+    end
+    return x * 2    # x is an int here: the function has already left if it was nil
+end
+```
+
+Narrowing stops where it could be wrong:
+
+- **Assigning the variable** inside the `if` undoes it, so the variable is optional again there.
+- **A call undoes it for a global**, or for a local variable a function has captured. Any function could change one of those, so after a call to a script function the checker can't be sure it still isn't `nil`. Calling `print` is fine, since it can't change a variable. Arguments are evaluated before the call, so they still see the narrowed type:
+
+```
+var level: double? = 0.5
+
+function mute ()
+    level = nil
+end
+
+if level != nil then
+    print (level * 2.0)   # fine: nothing has been called yet
+    mute ()
+    print (level * 2.0)   # error: mute might have set level to nil
+end
+```
+
+- **In a loop with a call in it**, narrowing from before the loop doesn't hold, for the same variables. On the loop's second pass, the call has already run once. The loop's own condition is tested again before each pass, so narrowing from it still works.
+- **Inside a function's body**, narrowing from outside doesn't hold for those variables either, since the function can be called later, after they've changed.
+
 ## Tables
 
 The same `{ ... }` constructor makes all three kinds of table. Which kind it makes depends on its entries:
@@ -140,7 +180,7 @@ The same `{ ... }` constructor makes all three kinds of table. Which kind it mak
 | Entries | Kind | Example | Type |
 | --- | --- | --- | --- |
 | values on their own | array | `{ 1.0, 0.5 }` | `[double]` |
-| `[key] = value` | map | `{ ["a"] = 1, ["b"] = 2 }` | `{string: int}` |
+| `[key] = value` | map | `{ ["a"] = 1, ["b"] = 2 }` | `[string: int]` |
 | `name = value` | record | `{ freq = 440.0, on = true }` | `{ freq: double, on: bool }` |
 
 Mixing kinds in one constructor, such as `{ 1, 2, name = "x" }`, is an error. A record with an array field says the same thing: `{ items = { 1, 2 }, name = "x" }`.
@@ -203,6 +243,38 @@ double_it ("two")      # error: a string isn't a double
 double_it (1.0, 2.0)   # error: double_it takes 1 argument
 ```
 
+A function value has to match a function type exactly. A function that returns an `int` isn't a `(double) -> double`, even though an `int` can become a `double`: the conversion happens where a value is stored, and a function's result is stored by whoever calls it.
+
+### Returns
+
+A function with a result type has to return a value of that type on every path through its body. The type checker follows each path and reports a function whose end can be reached without a `return`:
+
+```
+function sign (x: int): int
+    if x < 0 then
+        return -1
+    end
+end    # error: when x isn't negative, sign reaches its end without a return
+```
+
+A loop written as `while true do` with no `break` in it never ends on its own, so nothing is needed after it:
+
+```
+function first_over (limit: int): int
+    var i = 0
+    while true do
+        if i * i > limit then return i end
+        i++
+    end
+end
+```
+
+A function without a result type can't return a value, and a call to it can't be used as one: `var r = log ("hi")` is an error.
+
+### Built-In Functions
+
+`len` has the type `(string) -> int`. `print` takes any number of values of any type, which no function type can describe, so the type checker checks its calls itself.
+
 ## Conditions
 
 The condition of an `if`, a `while` or a conditional expression has to be a `bool`. So do the operands of `and`, `or` and `not`, which always give a `bool`.
@@ -217,9 +289,19 @@ An optional is tested by comparing it with `nil`: `if name != nil then`.
 
 ## Equality
 
-`==` and `!=` compare two values of the same type. Numbers compare across `int` and `double`, as now: `1 == 1.0` is true. Comparing values of different types, such as `1 == "1"`, is an error before the program runs, since it could never be true.
+`==` and `!=` compare two values of the same type. Numbers compare across `int` and `double`: `1 == 1.0` is true. Comparing values of different types, such as `1 == "1"`, is an error before the program runs, since it could never be true.
+
+## Programs and the Console
+
+A host can run several programs on one state, and the console runs each line as a program. A global keeps its type from one program to the next: after `var count = 0`, a later `count = "many"` is an error. So does a name declared with `type`.
+
+A program with a type error doesn't run at all, so it declares nothing either. After an error in `var a = 1 print (nil + 1)`, there's no `a`, and a later program can declare it with any type.
+
+A `type` declaration has to be at the top level of a program, not inside a block or a function.
 
 ## How Values Are Stored
+
+This part of the design isn't built yet: the engine still keeps each value's type alongside it, as it does for code the type checker hasn't covered.
 
 Since every type is known before the program runs, a value doesn't have to carry its type with it. Each one is stored in the smallest form that holds it:
 
@@ -237,6 +319,17 @@ That's where much of the speed comes from:
 - **No checks while running.** Adding two `double`s is one machine instruction, because nothing has to check that they really are `double`s.
 - **Packed arrays.** An array of `double`s is laid out exactly like an array of `double`s in C++, so a buffer of audio samples can be passed between a script and its host without copying, and the processor can work on several elements at once.
 - **Fixed fields.** Reading `voice.freq` reads memory at a fixed position in the record, without looking the name up.
+
+## What the Type Checker Covers So Far
+
+| Part | Checked |
+| --- | --- |
+| `bool`, `int`, `double`, `string`, optionals | yes |
+| variables, operators, conditions, `if`, `while` | yes |
+| functions, calls, returns, function types | yes |
+| `type` names | yes |
+| writing array, map and record types | yes: they can be written and named |
+| making and using tables | no: a table constructor or an index is an error |
 
 ## Still Open
 

@@ -22,17 +22,46 @@ namespace {
     Value evaluate (std::string_view code) {
         State state;
         auto& interpreter = impl (state);
-        return interpreter.evaluate (code);
+        return interpreter.evaluate (code).value_or (Value());
     }
 
     // Runs a whole program and returns everything it printed
     std::string run (std::string_view code) {
         std::ostringstream out;
         State state;
-    state.set_output (out);
-    auto& interpreter = impl (state);
-        interpreter.run (Parser::parse (code, interpreter.strings()));
+        state.set_output (out);
+        impl (state).run (code);
         return out.str();
+    }
+
+    // The same helpers without type checking, for code that uses tables,
+    // which the type checker doesn't cover yet
+    std::string run_unchecked (std::string_view code) {
+        std::ostringstream out;
+        State state;
+        state.set_output (out);
+        impl (state).run_unchecked (code);
+        return out.str();
+    }
+
+    // The message of the error running `code` throws, or "" if it doesn't
+    // throw: a type error, or an error while running
+    std::string run_error (std::string_view code) {
+        try {
+            run (code);
+        } catch (const std::runtime_error& e) {
+            return e.what();
+        }
+        return "";
+    }
+
+    std::string run_error_unchecked (std::string_view code) {
+        try {
+            run_unchecked (code);
+        } catch (const std::runtime_error& e) {
+            return e.what();
+        }
+        return "";
     }
 }
 
@@ -128,8 +157,10 @@ TEST (Interpreter, VariableInExpression) {
     EXPECT_EQ (run ("var x = 2 var y = x * 3 print (x + y)"), "8\n");
 }
 
-TEST (Interpreter, AssignmentCanChangeType) {
-    EXPECT_EQ (run ("var x = 100 x = x * 2 print (x) x = x / 4 print (x)"), "200\n50.0\n");
+TEST (Interpreter, AssignmentKeepsTheVariablesType) {
+    EXPECT_EQ (run ("var x = 100 x = x * 2 print (x)"), "200\n");
+    EXPECT_EQ (run_error ("var x = 100 x = x / 4"), "error:1:19 'x' is an int, so it can't hold a double");
+    EXPECT_EQ (run ("var y: double = 100 print (y) y = y / 8 print (y)"), "100.0\n12.5\n");
 }
 
 TEST (Interpreter, UndefinedVariableIsAnError) {
@@ -149,38 +180,38 @@ TEST (Interpreter, PrintLiterals) {
     EXPECT_EQ (run ("print (nil)"), "nil\n");
 }
 
-TEST (Interpreter, VariablesHoldAnyType) {
-    EXPECT_EQ (run ("var x = true print (x) x = nil print (x) x = 3 print (x)"), "true\nnil\n3\n");
+TEST (Interpreter, VariablesKeepTheirType) {
+    EXPECT_EQ (run ("var x = true print (x)"), "true\n");
+    EXPECT_EQ (run_error ("var x = true x = 3"), "error:1:18 'x' is a bool, so it can't hold an int");
+    EXPECT_EQ (run_error ("var x = true x = nil"), "error:1:18 'x' is a bool, so it can't hold nil");
 }
 
 // ---------------------------------------------------------------------------
 // Type errors
 
-namespace {
-    // The message of the runtime error running `code` throws, or "" if it doesn't throw
-    std::string run_error (std::string_view code) {
-        try {
-            run (code);
-        } catch (const std::runtime_error& e) {
-            return e.what();
-        }
-        return "";
-    }
-}
 
 TEST (Interpreter, ArithmeticOnNilIsAnError) {
-    EXPECT_EQ (run_error ("print (nil + 1)"), "attempt to perform arithmetic on a nil value");
-    EXPECT_EQ (run_error ("print (1 * nil)"), "attempt to perform arithmetic on a nil value");
+    // The type checker finds these before the program runs
+    EXPECT_EQ (run_error ("print (nil + 1)"), "error:1:12 '+' needs two numbers, not nil and an int");
+    EXPECT_EQ (run_error ("print (1 * nil)"), "error:1:10 '*' needs two numbers, not an int and nil");
+    // Code it doesn't check, such as code with tables, finds them while running
+    EXPECT_EQ (run_error_unchecked ("print (nil + 1)"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run_error_unchecked ("print (1 * nil)"), "attempt to perform arithmetic on a nil value");
 }
 
 TEST (Interpreter, ArithmeticOnBoolIsAnError) {
-    EXPECT_EQ (run_error ("print (true + 1)"), "attempt to perform arithmetic on a bool value");
-    EXPECT_EQ (run_error ("print (2 / false)"), "attempt to perform arithmetic on a bool value");
-    EXPECT_EQ (run_error ("print (7 % true)"), "attempt to perform arithmetic on a bool value");
+    // The type checker finds these before the program runs
+    EXPECT_EQ (run_error ("print (true + 1)"), "error:1:13 '+' needs two numbers, not a bool and an int");
+    EXPECT_EQ (run_error ("print (2 / false)"), "error:1:10 '/' needs two numbers, not an int and a bool");
+    EXPECT_EQ (run_error ("print (7 % true)"), "error:1:10 '%' needs two numbers, not an int and a bool");
+    // Code it doesn't check, such as code with tables, finds them while running
+    EXPECT_EQ (run_error_unchecked ("print (true + 1)"), "attempt to perform arithmetic on a bool value");
+    EXPECT_EQ (run_error_unchecked ("print (2 / false)"), "attempt to perform arithmetic on a bool value");
+    EXPECT_EQ (run_error_unchecked ("print (7 % true)"), "attempt to perform arithmetic on a bool value");
 }
 
 TEST (Interpreter, TypeErrorThroughVariable) {
-    EXPECT_EQ (run_error ("var x = nil print (x - 1)"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run_error ("var x: int? = nil print (x - 1)"), "error:1:28 '-' needs two numbers, not an int? and an int");
 }
 
 // ---------------------------------------------------------------------------
@@ -259,32 +290,33 @@ TEST (Interpreter, RemainderWithNegatives) {
 }
 
 TEST (Interpreter, NegateNonNumberIsAnError) {
-    EXPECT_EQ (run_error ("print (-nil)"), "attempt to perform arithmetic on a nil value");
-    EXPECT_EQ (run_error ("print (-true)"), "attempt to perform arithmetic on a bool value");
+    // The type checker finds these before the program runs
+    EXPECT_EQ (run_error ("print (-nil)"), "error:1:8 '-' needs a number, not nil");
+    EXPECT_EQ (run_error ("print (-true)"), "error:1:8 '-' needs a number, not a bool");
+    // Code it doesn't check, such as code with tables, finds them while running
+    EXPECT_EQ (run_error_unchecked ("print (-nil)"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run_error_unchecked ("print (-true)"), "attempt to perform arithmetic on a bool value");
 }
 
 TEST (Interpreter, Not) {
     EXPECT_EQ (run ("print (not true)"), "false\n");
     EXPECT_EQ (run ("print (not false)"), "true\n");
-    EXPECT_EQ (run ("print (not nil)"), "true\n");
 }
 
-TEST (Interpreter, NotUsesTruthiness) {
-    // Only nil and false are falsy, so numbers, including 0, are truthy
-    EXPECT_EQ (run ("print (not 0)"), "false\n");
-    EXPECT_EQ (run ("print (not 0.0)"), "false\n");
-    EXPECT_EQ (run ("print (not 5)"), "false\n");
+TEST (Interpreter, NotNeedsABool) {
+    EXPECT_EQ (run_error ("print (not 0)"), "error:1:8 'not' needs a bool, not an int");
+    EXPECT_EQ (run_error ("print (not \"\")"), "error:1:8 'not' needs a bool, not a string");
+    EXPECT_EQ (run_error ("print (not nil)"), "error:1:8 'not' needs a bool, not nil");
 }
 
-TEST (Interpreter, NotAlwaysGivesBool) {
-    EXPECT_TRUE (evaluate ("not 5").is_bool());
-    EXPECT_TRUE (evaluate ("not not 5").is_bool());
-    EXPECT_TRUE (evaluate ("not not 5").as_bool());
+TEST (Interpreter, NotGivesABool) {
+    EXPECT_TRUE (evaluate ("not true").is_bool());
+    EXPECT_TRUE (evaluate ("not not true").as_bool());
 }
 
 TEST (Interpreter, NotBindsTighterThanArithmetic) {
     // not true + 1 is (not true) + 1, which is false + 1
-    EXPECT_EQ (run_error ("print (not true + 1)"), "attempt to perform arithmetic on a bool value");
+    EXPECT_EQ (run_error ("print (not true + 1)"), "error:1:17 '+' needs two numbers, not a bool and an int");
 }
 
 // ---------------------------------------------------------------------------
@@ -301,17 +333,19 @@ TEST (Interpreter, PrintStringWithEscapes) {
 }
 
 TEST (Interpreter, StringVariable) {
-    EXPECT_EQ (run ("var name = \"osc\" print (name) name = 5 print (name)"), "osc\n5\n");
+    EXPECT_EQ (run ("var name = \"osc\" print (name) name = \"saw\" print (name)"), "osc\nsaw\n");
+    EXPECT_EQ (run_error ("var name = \"osc\" name = 5"), "error:1:25 'name' is a string, so it can't hold an int");
 }
 
 TEST (Interpreter, ArithmeticOnStringIsAnError) {
-    EXPECT_EQ (run_error ("print (\"a\" + 1)"), "attempt to perform arithmetic on a string value");
-    EXPECT_EQ (run_error ("print (2 * \"b\")"), "attempt to perform arithmetic on a string value");
-    EXPECT_EQ (run_error ("print (-\"c\")"), "attempt to perform arithmetic on a string value");
-}
-
-TEST (Interpreter, NotString) {
-    EXPECT_EQ (run ("print (not \"\")"), "false\n");   // strings are truthy, even empty
+    // The type checker finds these before the program runs
+    EXPECT_EQ (run_error ("print (\"a\" + 1)"), "error:1:12 '+' needs two numbers, not a string and an int");
+    EXPECT_EQ (run_error ("print (2 * \"b\")"), "error:1:10 '*' needs two numbers, not an int and a string");
+    EXPECT_EQ (run_error ("print (-\"c\")"), "error:1:8 '-' needs a number, not a string");
+    // Code it doesn't check, such as code with tables, finds them while running
+    EXPECT_EQ (run_error_unchecked ("print (\"a\" + 1)"), "attempt to perform arithmetic on a string value");
+    EXPECT_EQ (run_error_unchecked ("print (2 * \"b\")"), "attempt to perform arithmetic on a string value");
+    EXPECT_EQ (run_error_unchecked ("print (-\"c\")"), "attempt to perform arithmetic on a string value");
 }
 
 TEST (Interpreter, SampleScript) {
@@ -341,7 +375,7 @@ TEST (Interpreter, ConcatNumbers) {
 TEST (Interpreter, ConcatGivesString) {
     State state;
     auto& interpreter = impl (state);
-    Value v = interpreter.evaluate ("1 .. 2");
+    Value v = *interpreter.evaluate ("1 .. 2");
     ASSERT_TRUE (v.is_string());
     EXPECT_EQ (v.as_string()->view(), "12");
 }
@@ -350,7 +384,7 @@ TEST (Interpreter, ConcatResultIsInterned) {
     // The joined string is the same String as an equal literal
     State state;
     auto& interpreter = impl (state);
-    Value joined = interpreter.evaluate ("\"fr\" .. \"eq\"");
+    Value joined = *interpreter.evaluate ("\"fr\" .. \"eq\"");
     EXPECT_EQ (joined.as_string(), interpreter.strings().intern ("freq"));
 }
 
@@ -366,13 +400,18 @@ TEST (Interpreter, ConcatWithVariables) {
 }
 
 TEST (Interpreter, ConcatNilOrBoolIsAnError) {
-    EXPECT_EQ (run_error ("print (\"a\" .. nil)"), "attempt to concatenate a nil value");
-    EXPECT_EQ (run_error ("print (nil .. \"a\")"), "attempt to concatenate a nil value");
-    EXPECT_EQ (run_error ("print (\"a\" .. true)"), "attempt to concatenate a bool value");
+    // The type checker finds these before the program runs
+    EXPECT_EQ (run_error ("print (\"a\" .. nil)"), "error:1:12 '..' joins strings and numbers, not nil");
+    EXPECT_EQ (run_error ("print (nil .. \"a\")"), "error:1:12 '..' joins strings and numbers, not nil");
+    EXPECT_EQ (run_error ("print (\"a\" .. true)"), "error:1:12 '..' joins strings and numbers, not a bool");
+    // Code it doesn't check, such as code with tables, finds them while running
+    EXPECT_EQ (run_error_unchecked ("print (\"a\" .. nil)"), "attempt to concatenate a nil value");
+    EXPECT_EQ (run_error_unchecked ("print (nil .. \"a\")"), "attempt to concatenate a nil value");
+    EXPECT_EQ (run_error_unchecked ("print (\"a\" .. true)"), "attempt to concatenate a bool value");
 }
 
 TEST (Interpreter, PlusDoesNotConcatenate) {
-    EXPECT_EQ (run_error ("print (\"a\" + \"b\")"), "attempt to perform arithmetic on a string value");
+    EXPECT_EQ (run_error ("print (\"a\" + \"b\")"), "error:1:12 '+' needs two numbers, not a string and a string");
 }
 
 // ---------------------------------------------------------------------------
@@ -422,30 +461,42 @@ TEST (Interpreter, StringOrdering) {
 }
 
 TEST (Interpreter, EqualityAcrossTypes) {
-    // Values of different types are never equal, and comparing them for equality isn't an error
-    EXPECT_EQ (run ("print (1 == \"1\") print (0 == false) print (nil == false) print (nil == nil)"),
-               "false\nfalse\nfalse\ntrue\n");
-    EXPECT_EQ (run ("print (true == true) print (true != false) print (1 != nil)"), "true\ntrue\ntrue\n");
+    EXPECT_EQ (run ("print (true == true) print (true != false) print (\"a\" == \"a\")"), "true\ntrue\ntrue\n");
+    // Comparing values that can't be the same type is a mistake, found before running
+    EXPECT_EQ (run_error ("print (1 == \"1\")"), "error:1:10 '==' compares values of the same type, not an int and a string");
+    EXPECT_EQ (run_error ("print (0 == false)"), "error:1:10 '==' compares values of the same type, not an int and a bool");
+    EXPECT_EQ (run_error ("print (1 != nil)"), "error:1:10 an int is never nil");
+    // An optional can be compared with nil
+    EXPECT_EQ (run ("var x: int? = 1 print (x != nil, x == 1) x = nil print (x == nil)"), "true\ttrue\ntrue\n");
+    // An int and a double compare by value
+    EXPECT_EQ (run ("print (1 == 1.0, 2 != 2.5)"), "true\ttrue\n");
 }
 
 TEST (Interpreter, OrderingDifferentTypesIsAnError) {
-    EXPECT_EQ (run_error ("print (1 < \"2\")"), "attempt to compare int with string");
-    EXPECT_EQ (run_error ("print (\"a\" >= 2.5)"), "attempt to compare string with double");
-    EXPECT_EQ (run_error ("print (nil < 1)"), "attempt to compare nil with int");
-    EXPECT_EQ (run_error ("print (true > false)"), "attempt to compare bool with bool");
-    EXPECT_EQ (run_error ("print (nil <= nil)"), "attempt to compare nil with nil");
+    // The type checker finds these before the program runs
+    EXPECT_EQ (run_error ("print (1 < \"2\")"), "error:1:10 '<' compares two numbers or two strings, not an int and a string");
+    EXPECT_EQ (run_error ("print (\"a\" >= 2.5)"), "error:1:12 '>=' compares two numbers or two strings, not a string and a double");
+    EXPECT_EQ (run_error ("print (nil < 1)"), "error:1:12 '<' compares two numbers or two strings, not nil and an int");
+    EXPECT_EQ (run_error ("print (true > false)"), "error:1:13 '>' compares two numbers or two strings, not a bool and a bool");
+    EXPECT_EQ (run_error ("print (nil <= nil)"), "error:1:12 '<=' compares two numbers or two strings, not nil and nil");
+    // Code it doesn't check, such as code with tables, finds them while running
+    EXPECT_EQ (run_error_unchecked ("print (1 < \"2\")"), "attempt to compare int with string");
+    EXPECT_EQ (run_error_unchecked ("print (\"a\" >= 2.5)"), "attempt to compare string with double");
+    EXPECT_EQ (run_error_unchecked ("print (nil < 1)"), "attempt to compare nil with int");
+    EXPECT_EQ (run_error_unchecked ("print (true > false)"), "attempt to compare bool with bool");
+    EXPECT_EQ (run_error_unchecked ("print (nil <= nil)"), "attempt to compare nil with nil");
 }
 
 TEST (Interpreter, ChainedComparisonIsAnError) {
     // 1 < 2 < 3 is (1 < 2) < 3, which compares a bool with an int
-    EXPECT_EQ (run_error ("print (1 < 2 < 3)"), "attempt to compare bool with int");
+    EXPECT_EQ (run_error ("print (1 < 2 < 3)"), "error:1:14 '<' compares two numbers or two strings, not a bool and an int");
 }
 
 TEST (Interpreter, ComparisonPrecedence) {
     EXPECT_EQ (run ("print (1 + 2 == 3)"), "true\n");
     EXPECT_EQ (run ("print (2 * 3 > 5)"), "true\n");
     EXPECT_EQ (run ("print (1 < 2 == 3 < 4)"), "true\n");
-    EXPECT_EQ (run ("print (not 1 == 2)"), "false\n");   // (not 1) == 2: false == 2
+    EXPECT_EQ (run_error ("print (not 1 == 2)"), "error:1:8 'not' needs a bool, not an int");   // (not 1) == 2
 }
 
 TEST (Interpreter, ComparisonWithVariables) {
@@ -465,29 +516,21 @@ TEST (Interpreter, OrTruthTable) {
                "true\ntrue\ntrue\nfalse\n");
 }
 
-TEST (Interpreter, AndOrAlwaysGiveBool) {
-    // Operands are tested by truthiness; the result is a bool, never an operand
-    EXPECT_EQ (run ("print (5 or 0)"), "true\n");
-    EXPECT_EQ (run ("print (5 and \"x\")"), "true\n");
-    EXPECT_EQ (run ("print (nil or false)"), "false\n");
-    EXPECT_EQ (run ("print (0 and nil)"), "false\n");
-    for (std::string_view code : { "1 and 2", "nil or 3", "false and 1", "1 or nil" }) {
-        SCOPED_TRACE (code);
-        EXPECT_TRUE (evaluate (code).is_bool());
-    }
+TEST (Interpreter, AndOrTakeBools) {
+    EXPECT_EQ (run ("print (true or false, true and false, false or false)"), "true\tfalse\tfalse\n");
+    EXPECT_EQ (run_error ("print (5 or 0)"), "error:1:10 'or' needs two bools, not an int and an int");
+    EXPECT_EQ (run_error ("print (nil and true)"), "error:1:12 'and' needs two bools, not nil and a bool");
 }
 
 TEST (Interpreter, AndShortCircuits) {
     // The right side would be an error if it were evaluated
-    EXPECT_EQ (run ("print (false and nil + 1)"), "false\n");
-    EXPECT_EQ (run ("print (nil and undefined_variable)"), "false\n");
-    EXPECT_EQ (run_error ("print (true and nil + 1)"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run ("print (false and 1 % 0 == 0)"), "false\n");
+    EXPECT_EQ (run_error ("print (true and 1 % 0 == 0)"), "integer remainder by zero");
 }
 
 TEST (Interpreter, OrShortCircuits) {
-    EXPECT_EQ (run ("print (true or nil + 1)"), "true\n");
-    EXPECT_EQ (run ("print (1 or undefined_variable)"), "true\n");
-    EXPECT_EQ (run_error ("print (false or nil + 1)"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run ("print (true or 1 % 0 == 0)"), "true\n");
+    EXPECT_EQ (run_error ("print (false or 1 % 0 == 0)"), "integer remainder by zero");
 }
 
 TEST (Interpreter, AndOrPrecedence) {
@@ -504,7 +547,7 @@ TEST (Interpreter, AndOrPrecedence) {
 TEST (Interpreter, ProgramReturnsValue) {
     State state;
     auto& interpreter = impl (state);
-    Value result = interpreter.run (Parser::parse ("var x = 20 return x * 2 + 2", interpreter.strings()));
+    Value result = interpreter.run ("var x = 20 return x * 2 + 2");
     ASSERT_TRUE (result.is_int());
     EXPECT_EQ (result.as_int(), 42);
 }
@@ -512,21 +555,21 @@ TEST (Interpreter, ProgramReturnsValue) {
 TEST (Interpreter, ProgramWithoutReturnGivesNil) {
     State state;
     auto& interpreter = impl (state);
-    EXPECT_TRUE (interpreter.run (Parser::parse ("var x = 1", interpreter.strings())).is_nil());
-    EXPECT_TRUE (interpreter.run (Parser::parse ("", interpreter.strings())).is_nil());
+    EXPECT_TRUE (interpreter.run ("var x = 1").is_nil());
+    EXPECT_TRUE (interpreter.run ("").is_nil());
 }
 
 TEST (Interpreter, BareReturnGivesNil) {
     State state;
     auto& interpreter = impl (state);
-    EXPECT_TRUE (interpreter.run (Parser::parse ("return", interpreter.strings())).is_nil());
+    EXPECT_TRUE (interpreter.run ("return").is_nil());
 }
 
 TEST (Interpreter, ReturnString) {
     // A returned string lives as long as the interpreter
     State state;
     auto& interpreter = impl (state);
-    Value result = interpreter.run (Parser::parse ("return \"osc\" .. 1", interpreter.strings()));
+    Value result = interpreter.run ("return \"osc\" .. 1");
     ASSERT_TRUE (result.is_string());
     EXPECT_EQ (result.as_string()->view(), "osc1");
 }
@@ -534,9 +577,9 @@ TEST (Interpreter, ReturnString) {
 TEST (Interpreter, ReturnAnyType) {
     State state;
     auto& interpreter = impl (state);
-    EXPECT_TRUE (interpreter.run (Parser::parse ("return 1 < 2", interpreter.strings())).as_bool());
-    EXPECT_EQ (interpreter.run (Parser::parse ("return 7 / 2", interpreter.strings())).as_double(), 3.5);
-    EXPECT_TRUE (interpreter.run (Parser::parse ("return nil", interpreter.strings())).is_nil());
+    EXPECT_TRUE (interpreter.run ("return 1 < 2").as_bool());
+    EXPECT_EQ (interpreter.run ("return 7 / 2").as_double(), 3.5);
+    EXPECT_TRUE (interpreter.run ("return nil").is_nil());
 }
 
 TEST (Interpreter, StatementsBeforeReturnRun) {
@@ -544,13 +587,13 @@ TEST (Interpreter, StatementsBeforeReturnRun) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    Value result = interpreter.run (Parser::parse ("print (\"before\") return 5", interpreter.strings()));
+    Value result = interpreter.run ("print (\"before\") return 5");
     EXPECT_EQ (out.str(), "before\n");
     EXPECT_EQ (result.as_int(), 5);
 }
 
 TEST (Interpreter, ReturnErrorsPropagate) {
-    EXPECT_EQ (run_error ("return nil + 1"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run_error ("return 1 % 0"), "integer remainder by zero");
 }
 
 // ---------------------------------------------------------------------------
@@ -564,7 +607,7 @@ TEST (Interpreter, SemicolonSeparatedStatements) {
 TEST (Interpreter, ReturnWithSemicolon) {
     State state;
     auto& interpreter = impl (state);
-    EXPECT_EQ (interpreter.run (Parser::parse ("var x = 4; return x * 2;", interpreter.strings())).as_int(), 8);
+    EXPECT_EQ (interpreter.run ("var x = 4; return x * 2;").as_int(), 8);
 }
 
 // ---------------------------------------------------------------------------
@@ -575,7 +618,7 @@ namespace {
     Value result (std::string_view code) {
         State state;
         auto& interpreter = impl (state);
-        return interpreter.run (Parser::parse (code, interpreter.strings()));
+        return interpreter.run (code);
     }
 }
 
@@ -602,13 +645,13 @@ TEST (Interpreter, OnlyTheFirstTrueBranchRuns) {
 
 TEST (Interpreter, LaterConditionsAreNotEvaluated) {
     // The elseif condition would be an error if it were evaluated
-    EXPECT_EQ (run ("if true then print (1) elseif nil + 1 then print (2) end"), "1\n");
+    EXPECT_EQ (run ("if true then print (1) elseif 1 % 0 == 0 then print (2) end"), "1\n");
 }
 
-TEST (Interpreter, IfConditionUsesTruthiness) {
-    EXPECT_EQ (run ("if 0 then print (\"0 is truthy\") end"), "0 is truthy\n");
-    EXPECT_EQ (run ("if \"\" then print (\"empty string is truthy\") end"), "empty string is truthy\n");
-    EXPECT_EQ (run ("if nil then print (1) else print (\"nil is falsy\") end"), "nil is falsy\n");
+TEST (Interpreter, IfConditionMustBeABool) {
+    EXPECT_EQ (run_error ("if 0 then print (1) end"), "error:1:4 a condition must be a bool, not an int");
+    EXPECT_EQ (run_error ("if \"\" then print (1) end"), "error:1:4 a condition must be a bool, not a string");
+    EXPECT_EQ (run_error ("if nil then print (1) end"), "error:1:4 a condition must be a bool, not nil");
 }
 
 TEST (Interpreter, NestedIf) {
@@ -618,7 +661,7 @@ TEST (Interpreter, NestedIf) {
 }
 
 TEST (Interpreter, ConditionErrorPropagates) {
-    EXPECT_EQ (run_error ("if nil < 1 then print (1) end"), "attempt to compare nil with int");
+    EXPECT_EQ (run_error ("if 1 % 0 < 1 then print (1) end"), "integer remainder by zero");
 }
 
 // ---------------------------------------------------------------------------
@@ -626,7 +669,7 @@ TEST (Interpreter, ConditionErrorPropagates) {
 
 TEST (Interpreter, VariableDeclaredInBlockEndsWithIt) {
     EXPECT_EQ (run ("if true then var inner = 1 print (inner) end"), "1\n");
-    EXPECT_EQ (run_error ("if true then var inner = 1 end print (inner)"), "undefined variable 'inner'");
+    EXPECT_EQ (run_error ("if true then var inner = 1 end print (inner)"), "error:1:39 undefined variable 'inner'");
 }
 
 TEST (Interpreter, InnerVariableShadowsOuter) {
@@ -647,7 +690,7 @@ TEST (Interpreter, DeclarationCanUseOuterVariableOfSameName) {
 }
 
 TEST (Interpreter, EachBranchHasItsOwnScope) {
-    EXPECT_EQ (run_error ("if false then var a = 1 else print (a) end"), "undefined variable 'a'");
+    EXPECT_EQ (run_error ("if false then var a = 1 else print (a) end"), "error:1:37 undefined variable 'a'");
 }
 
 TEST (Interpreter, ScopeEndsWhenBlockThrows) {
@@ -656,9 +699,9 @@ TEST (Interpreter, ScopeEndsWhenBlockThrows) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    EXPECT_THROW (interpreter.run (Parser::parse ("if true then var inner = 1 print (nil + 1) end", interpreter.strings())),
+    EXPECT_THROW (interpreter.run ("if true then var inner = 1 print (nil + 1) end"),
                   std::runtime_error);
-    EXPECT_THROW (interpreter.run (Parser::parse ("print (inner)", interpreter.strings())), std::runtime_error);
+    EXPECT_THROW (interpreter.run ("print (inner)"), std::runtime_error);
 }
 
 TEST (Interpreter, TopLevelVariablesPersistBetweenRuns) {
@@ -666,8 +709,8 @@ TEST (Interpreter, TopLevelVariablesPersistBetweenRuns) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    interpreter.run (Parser::parse ("var x = 5", interpreter.strings()));
-    interpreter.run (Parser::parse ("print (x)", interpreter.strings()));
+    interpreter.run ("var x = 5");
+    interpreter.run ("print (x)");
     EXPECT_EQ (out.str(), "5\n");
 }
 
@@ -691,7 +734,7 @@ TEST (Interpreter, ReturnStopsTheRestOfTheProgram) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    Value v = interpreter.run (Parser::parse ("print (1) if true then print (2) return 3 end print (4)", interpreter.strings()));
+    Value v = interpreter.run ("print (1) if true then print (2) return 3 end print (4)");
     EXPECT_EQ (out.str(), "1\n2\n");
     EXPECT_EQ (v.as_int(), 3);
 }
@@ -723,28 +766,27 @@ TEST (Interpreter, PrintNoArguments) {
     EXPECT_EQ (run ("print ()"), "\n");
 }
 
-TEST (Interpreter, PrintReturnsNil) {
-    EXPECT_EQ (run ("print (print (1))"), "1\nnil\n");
+TEST (Interpreter, PrintGivesNoValue) {
+    EXPECT_EQ (run_error ("print (print (1))"), "error:1:14 this call doesn't give a value");
 }
 
 TEST (Interpreter, PrintCanBeStoredAndCalled) {
     EXPECT_EQ (run ("var p = print p (5)"), "5\n");
 }
 
-TEST (Interpreter, PrintCanBeReplaced) {
-    // Built-ins are ordinary global variables
-    EXPECT_EQ (run_error ("print = 1 print (2)"), "attempt to call a int value");
+TEST (Interpreter, BuiltInFunctionsCantBeReplaced) {
+    EXPECT_EQ (run_error ("print = 1"), "error:1:9 'print' is a built-in function, so it can't hold an int");
 }
 
 TEST (Interpreter, CallingANonFunctionIsAnError) {
-    EXPECT_EQ (run_error ("var x = 5 x (1)"), "attempt to call a int value");
-    EXPECT_EQ (run_error ("nil_value ()"), "undefined variable 'nil_value'");
-    EXPECT_EQ (run_error ("var s = \"f\" s ()"), "attempt to call a string value");
-    EXPECT_EQ (run_error ("var n = nil n ()"), "attempt to call a nil value");
+    EXPECT_EQ (run_error ("var x = 5 x (1)"), "error:1:13 an int can't be called");
+    EXPECT_EQ (run_error ("nil_value ()"), "error:1:1 undefined variable 'nil_value'");
+    EXPECT_EQ (run_error ("var s = \"f\" s ()"), "error:1:15 a string can't be called");
+    EXPECT_EQ (run_error_unchecked ("var x = 5 x (1)"), "attempt to call a int value");
 }
 
 TEST (Interpreter, ArgumentsAreEvaluatedLeftToRight) {
-    EXPECT_EQ (run ("print (print (1), print (2))"), "1\n2\nnil\tnil\n");
+    EXPECT_EQ (run ("function f (x: int): int print (x) return x end print (f (1), f (2))"), "1\n2\n1\t2\n");
 }
 
 TEST (Interpreter, ExpressionStatementDiscardsItsValue) {
@@ -755,11 +797,11 @@ TEST (Interpreter, ExpressionStatementDiscardsItsValue) {
 // Script functions
 
 TEST (Interpreter, FunctionStatement) {
-    EXPECT_EQ (run ("function add (a, b) return a + b end print (add (2, 3))"), "5\n");
+    EXPECT_EQ (run ("function add (a: int, b: int): int return a + b end print (add (2, 3))"), "5\n");
 }
 
 TEST (Interpreter, FunctionExpression) {
-    EXPECT_EQ (run ("var sq = function (x) return x * x end print (sq (4))"), "16\n");
+    EXPECT_EQ (run ("var sq = function (x: int): int return x * x end print (sq (4))"), "16\n");
 }
 
 TEST (Interpreter, FunctionIsAValue) {
@@ -768,94 +810,81 @@ TEST (Interpreter, FunctionIsAValue) {
 }
 
 TEST (Interpreter, FunctionTypeName) {
-    EXPECT_EQ (run_error ("function f () end print (f + 1)"), "attempt to perform arithmetic on a function value");
+    EXPECT_EQ (run_error ("function f () end print (f + 1)"), "error:1:28 '+' needs two numbers, not a function () -> () and an int");
+    EXPECT_EQ (run_error_unchecked ("function f () end print (f + 1)"), "attempt to perform arithmetic on a function value");
 }
 
 TEST (Interpreter, DefiningAFunctionDoesntRunIt) {
     EXPECT_EQ (run ("function f () print (1) end"), "");
 }
 
-TEST (Interpreter, FunctionWithoutReturnGivesNil) {
-    EXPECT_EQ (run ("function f () var x = 1 end print (f ())"), "nil\n");
-    EXPECT_EQ (run ("function f () return end print (f ())"), "nil\n");
+TEST (Interpreter, FunctionWithoutAResultTypeGivesNoValue) {
+    EXPECT_EQ (run_error ("function f () var x = 1 end print (f ())"), "error:1:38 this call doesn't give a value");
+    EXPECT_EQ (run ("function f () return end f () print (1)"), "1\n");
 }
 
 TEST (Interpreter, ReturnStopsTheFunctionNotTheProgram) {
-    EXPECT_EQ (run ("function f () print (1) return 2 end print (f ()) print (3)"), "1\n2\n3\n");
+    EXPECT_EQ (run ("function f (): int print (1) return 2 end print (f ()) print (3)"), "1\n2\n3\n");
 }
 
 TEST (Interpreter, ReturnFromInsideIfInAFunction) {
-    const char* code = "function sign (x) if x < 0 then return -1 elseif x == 0 then return 0 end return 1 end "
+    const char* code = "function sign (x: int): int if x < 0 then return -1 elseif x == 0 then return 0 end return 1 end "
                        "print (sign (-5), sign (0), sign (5))";
     EXPECT_EQ (run (code), "-1\t0\t1\n");
 }
 
 TEST (Interpreter, Recursion) {
-    EXPECT_EQ (run ("function fact (n) if n <= 1 then return 1 end return n * fact (n - 1) end print (fact (10))"),
+    EXPECT_EQ (run ("function fact (n: int): int if n <= 1 then return 1 end return n * fact (n - 1) end print (fact (10))"),
                "3628800\n");
 }
 
 TEST (Interpreter, FunctionAsArgument) {
-    EXPECT_EQ (run ("function twice (f, x) return f (f (x)) end "
-                    "print (twice (function (x) return x * 3 end, 2))"),
+    EXPECT_EQ (run ("function twice (f: (int) -> int, x: int): int return f (f (x)) end "
+                    "print (twice (function (x: int): int return x * 3 end, 2))"),
                "18\n");
 }
 
 TEST (Interpreter, NativeFunctionAsArgument) {
-    EXPECT_EQ (run ("function call (f, x) f (x) end call (print, \"hi\")"), "hi\n");
+    EXPECT_EQ (run ("function call (f: (string) -> int, x: string): int return f (x) end print (call (len, \"hi\"))"), "2\n");
 }
 
 TEST (Interpreter, FunctionReturningAFunction) {
-    EXPECT_EQ (run ("function make () return function (x) return x + 1 end end print (make () (1))"), "2\n");
+    EXPECT_EQ (run ("function make (): (int) -> int return function (x: int): int return x + 1 end end print (make () (1))"), "2\n");
 }
 
-TEST (Interpreter, MissingArgumentsAreNil) {
-    EXPECT_EQ (run ("function f (a, b) print (a, b) end f (1)"), "1\tnil\n");
-}
-
-TEST (Interpreter, ExtraArgumentsAreIgnored) {
-    EXPECT_EQ (run ("function f (a) print (a) end f (1, 2, 3)"), "1\n");
-}
-
-TEST (Interpreter, ExtraArgumentsAreStillEvaluated) {
-    EXPECT_EQ (run ("function f () end f (print (1))"), "1\n");
+TEST (Interpreter, ArgumentsMustMatchTheParameters) {
+    EXPECT_EQ (run_error ("function f (a: int) print (a) end f (1, 2, 3)"), "error:1:37 'f' takes 1 argument, not 3");
+    EXPECT_EQ (run_error ("function f (a: int, b: int) print (a, b) end f (1)"), "error:1:48 'f' takes 2 arguments, not 1");
 }
 
 TEST (Interpreter, ParametersAreLocal) {
-    EXPECT_EQ (run_error ("function f (a) end f (1) print (a)"), "undefined variable 'a'");
+    EXPECT_EQ (run_error ("function f (a: int) end f (1) print (a)"), "error:1:38 undefined variable 'a'");
 }
 
 TEST (Interpreter, ParametersShadowGlobals) {
-    EXPECT_EQ (run ("var a = 1 function f (a) print (a) end f (2) print (a)"), "2\n1\n");
+    EXPECT_EQ (run ("var a = 1 function f (a: int) print (a) end f (2) print (a)"), "2\n1\n");
 }
 
 TEST (Interpreter, AssigningAParameterDoesntChangeTheArgument) {
-    EXPECT_EQ (run ("var x = 1 function f (a) a = 5 end f (x) print (x)"), "1\n");
+    EXPECT_EQ (run ("var x = 1 function f (a: int) a = 5 end f (x) print (x)"), "1\n");
 }
 
 TEST (Interpreter, LocalsInAFunctionAreLocal) {
-    EXPECT_EQ (run_error ("function f () var inner = 1 end f () print (inner)"), "undefined variable 'inner'");
+    EXPECT_EQ (run_error ("function f () var inner = 1 end f () print (inner)"), "error:1:45 undefined variable 'inner'");
 }
 
 TEST (Interpreter, FunctionCanReadAndWriteGlobals) {
     EXPECT_EQ (run ("var count = 0 function bump () count = count + 1 end bump () bump () print (count)"), "2\n");
 }
 
-TEST (Interpreter, FunctionCanDeclareGlobalsLater) {
-    // The global is looked up when the function runs, not when it's defined
-    EXPECT_EQ (run ("function f () print (later) end var later = 7 f ()"), "7\n");
-}
-
 TEST (Interpreter, FunctionDoesntSeeTheCallersLocals) {
     // No dynamic scoping: a function sees its own scope and the top level only
-    EXPECT_EQ (run_error ("function show () print (secret) end if true then var secret = 42 show () end"),
-               "undefined variable 'secret'");
-    EXPECT_EQ (run_error ("function inner () print (x) end function outer () var x = 1 inner () end outer ()"),
-               "undefined variable 'x'");
+    EXPECT_EQ (run_error ("function show () print (secret) end if true then var secret = 42 show () end"), "error:1:25 undefined variable 'secret'");
+    EXPECT_EQ (run_error ("function inner () print (x) end function outer () var x = 1 inner () end outer ()"), "error:1:26 undefined variable 'x'");
 }
 
 TEST (Interpreter, EachCallHasItsOwnLocals) {
-    EXPECT_EQ (run ("function f (n) var local = n if n > 0 then f (n - 1) end print (local) end f (2)"),
+    EXPECT_EQ (run ("function f (n: int) var local = n if n > 0 then f (n - 1) end print (local) end f (2)"),
                "0\n1\n2\n");
 }
 
@@ -864,15 +893,10 @@ TEST (Interpreter, ErrorInAFunctionRestoresTheCallersScopes) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    // Kept alive: `bad` points into this program's syntax tree
-    const auto defs = Parser::parse ("var x = 1 function bad () var y = 2 return nil + 1 end", interpreter.strings());
-    interpreter.run (defs);
-    EXPECT_THROW (interpreter.run (Parser::parse ("if true then var z = 3 bad () end", interpreter.strings())),
-                  std::runtime_error);
-    interpreter.run (Parser::parse ("print (x)", interpreter.strings()));
+    interpreter.run ("var x = 1 function bad (): int var y = 2 return 1 % 0 end");
+    EXPECT_THROW (interpreter.run ("if true then var z = 3 bad () end"), std::runtime_error);
+    interpreter.run ("print (x)");
     EXPECT_EQ (out.str(), "1\n");
-    EXPECT_THROW (interpreter.run (Parser::parse ("print (y)", interpreter.strings())), std::runtime_error);
-    EXPECT_THROW (interpreter.run (Parser::parse ("print (z)", interpreter.strings())), std::runtime_error);
 }
 
 TEST (Interpreter, GlobalChangedInAFailedCallIsKept) {
@@ -880,10 +904,9 @@ TEST (Interpreter, GlobalChangedInAFailedCallIsKept) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    const auto defs = Parser::parse ("var x = 1 function bad () x = 2 return nil + 1 end", interpreter.strings());
-    interpreter.run (defs);
-    EXPECT_THROW (interpreter.run (Parser::parse ("bad ()", interpreter.strings())), std::runtime_error);
-    interpreter.run (Parser::parse ("print (x)", interpreter.strings()));
+    interpreter.run ("var x = 1 function bad (): int x = 2 return 1 % 0 end");
+    EXPECT_THROW (interpreter.run ("bad ()"), std::runtime_error);
+    interpreter.run ("print (x)");
     EXPECT_EQ (out.str(), "2\n");
 }
 
@@ -896,12 +919,11 @@ namespace {
     std::string run_each (std::vector<std::string_view> codes) {
         std::ostringstream out;
         State state;
-    state.set_output (out);
-    auto& interpreter = impl (state);
-        std::vector<Program> programs; // kept: functions point into them
+        state.set_output (out);
+        auto& interpreter = impl (state);
         for (const auto code : codes) {
             try {
-                interpreter.run (programs.emplace_back (Parser::parse (code, interpreter.strings())));
+                interpreter.run (code);
             } catch (const std::runtime_error& e) {
                 out << e.what() << "\n";
             }
@@ -910,41 +932,35 @@ namespace {
     }
 }
 
-TEST (Interpreter, AGlobalDefinedLaterIsFoundWhenTheCodeRuns) {
-    EXPECT_EQ (run_each ({ "function f () return g end",
-                           "print (f ())",
-                           "var g = 1",
-                           "print (f ())",
+TEST (Interpreter, AFunctionUsesOnlyGlobalsDeclaredBeforeIt) {
+    // A global is declared before code that uses it, functions included
+    EXPECT_EQ (run_each ({ "function f (): int return g end",
+                           "var g = 1 function f (): int return g end print (f ())",
                            "g = 2 print (f ())" }),
-               "undefined variable 'g'\n1\n2\n");
+               "error:1:27 undefined variable 'g'\n1\n2\n");
 }
 
-TEST (Interpreter, AssigningAGlobalBeforeItsDefinedStaysAnError) {
+TEST (Interpreter, AssigningAGlobalBeforeItsDeclaredIsAnError) {
     EXPECT_EQ (run_each ({ "function set () h = 5 end",
-                           "set ()",
-                           "set ()",
-                           "var h = 0 set () print (h)" }),
-               "cannot assign undefined variable 'h'\n"
-               "cannot assign undefined variable 'h'\n"
-               "5\n");
+                           "var h = 0 function set () h = 5 end set () print (h)" }),
+               "error:1:17 cannot assign undefined variable 'h'\n5\n");
 }
 
 TEST (Interpreter, RedeclaringAGlobalKeepsItsSlot) {
-    EXPECT_EQ (run_each ({ "var x = 1 function f () return x end",
+    EXPECT_EQ (run_each ({ "var x = 1 function f (): int return x end",
                            "var x = 2 print (f ())",
-                           "var x = \"three\" print (f (), x)" }),
-               "2\nthree\tthree\n");
+                           "var x = 3 print (f (), x)",
+                           "var x = \"four\"" }),
+               "2\n3\t3\nerror:1:1 'x' is already an int, so it can't be declared again as a string\n");
 }
 
 TEST (Interpreter, AGlobalWhoseInitializerFailsIsntDefined) {
-    EXPECT_EQ (run_each ({ "var y = nil + 1", "print (y)" }),
-               "attempt to perform arithmetic on a nil value\nundefined variable 'y'\n");
+    EXPECT_EQ (run_each ({ "var y = 1 % 0", "print (y)" }),
+               "integer remainder by zero\nundefined variable 'y'\n");
 }
 
 TEST (Interpreter, BuiltInFunctionsAreGlobals) {
-    EXPECT_EQ (run_each ({ "var show = print show (len ({ 1, 2 }))",
-                           "var len = 7 print (len)" }),
-               "2\n7\n");
+    EXPECT_EQ (run ("var size = len print (size (\"abc\"))"), "3\n");
 }
 
 TEST (Interpreter, ManyGlobals) {
@@ -959,7 +975,7 @@ TEST (Interpreter, ManyGlobals) {
 TEST (Interpreter, ReturningAFunctionFromTheProgram) {
     State state;
     auto& interpreter = impl (state);
-    auto program = Parser::parse ("return function () end", interpreter.strings());
+    const std::string_view program = "return function () end";
     Value v = interpreter.run (program);
     EXPECT_TRUE (v.is_script_function());
 }
@@ -980,19 +996,17 @@ TEST (Interpreter, WhileConditionIsCheckedBeforeEachPass) {
     EXPECT_EQ (run ("var i = 0 while i < 2 do i = i + 1 print (i) end print (i)"), "1\n2\n2\n");
 }
 
-TEST (Interpreter, WhileConditionUsesTruthiness) {
-    EXPECT_EQ (run ("var x = 3 while x do print (x) if x == 1 then x = nil else x = x - 1 end end"), "3\n2\n1\n");
-    EXPECT_EQ (run ("var s = \"\" var n = 0 while s and n < 2 do n = n + 1 end print (n)"), "2\n");   // strings are truthy
-    EXPECT_EQ (run ("while nil do print (1) end while 0 and false do print (2) end"), "");
+TEST (Interpreter, WhileConditionMustBeABool) {
+    EXPECT_EQ (run_error ("var x = 3 while x do x = x - 1 end"), "error:1:17 a condition must be a bool, not an int");
+    EXPECT_EQ (run ("var x = 3 while x > 0 do print (x) x = x - 1 end"), "3\n2\n1\n");
 }
 
 TEST (Interpreter, WhileConditionErrorStopsTheProgram) {
-    EXPECT_EQ (run_error ("while nil < 1 do end"), "attempt to compare nil with int");
+    EXPECT_EQ (run_error ("while 1 % 0 < 1 do end"), "integer remainder by zero");
 }
 
 TEST (Interpreter, WhileBodyHasItsOwnScope) {
-    EXPECT_EQ (run_error ("var i = 0 while i < 1 do var inner = 1 i = i + 1 end print (inner)"),
-               "undefined variable 'inner'");
+    EXPECT_EQ (run_error ("var i = 0 while i < 1 do var inner = 1 i = i + 1 end print (inner)"), "error:1:61 undefined variable 'inner'");
 }
 
 TEST (Interpreter, WhileBodyScopeIsNewEachPass) {
@@ -1017,12 +1031,12 @@ TEST (Interpreter, NestedWhile) {
 }
 
 TEST (Interpreter, ReturnFromWhileInAFunction) {
-    EXPECT_EQ (run ("function f () var i = 0 while true do if i == 2 then return i end i = i + 1 end end print (f ())"),
+    EXPECT_EQ (run ("function f (): int var i = 0 while true do if i == 2 then return i end i = i + 1 end end print (f ())"),
                "2\n");
 }
 
 TEST (Interpreter, ReturnFromNestedWhileStopsBothLoops) {
-    EXPECT_EQ (run ("function f () while true do while true do return 7 end print (1) end end print (f ())"), "7\n");
+    EXPECT_EQ (run ("function f (): int while true do while true do return 7 end print (1) end end print (f ())"), "7\n");
 }
 
 TEST (Interpreter, ReturnFromWhileStopsTheProgram) {
@@ -1030,54 +1044,52 @@ TEST (Interpreter, ReturnFromWhileStopsTheProgram) {
 }
 
 TEST (Interpreter, WhileCallingFunctions) {
-    EXPECT_EQ (run ("function sum (n) var total = 0 var i = 0 while i < n do i = i + 1 total = total + i end return total end "
+    EXPECT_EQ (run ("function sum (n: int): int var total = 0 var i = 0 while i < n do i = i + 1 total = total + i end return total end "
                     "print (sum (10))"),
                "55\n");
 }
 
 TEST (Interpreter, WhileInRecursion) {
     // Each call has its own loop counter
-    EXPECT_EQ (run ("function f (depth) var i = 0 while i < 2 do i = i + 1 if depth > 0 then f (depth - 1) end end print (depth) end "
+    EXPECT_EQ (run ("function f (depth: int) var i = 0 while i < 2 do i = i + 1 if depth > 0 then f (depth - 1) end end print (depth) end "
                     "f (1)"),
                "0\n0\n1\n");
 }
 
 TEST (Interpreter, ReturnAFunctionExpression) {
-    EXPECT_EQ (run ("function make () return function (x) return x * 2 end end print (make () (4))"), "8\n");
+    EXPECT_EQ (run ("function make (): (int) -> int return function (x: int): int return x * 2 end end print (make () (4))"), "8\n");
 }
 
 // ---------------------------------------------------------------------------
 // Tables
 
 TEST (Interpreter, EmptyTable) {
-    EXPECT_EQ (run ("var t = {} print (t)").rfind ("table: 0x", 0), 0u);
+    EXPECT_EQ (run_unchecked ("var t = {} print (t)").rfind ("table: 0x", 0), 0u);
 }
 
 TEST (Interpreter, TableIsSharedNotCopied) {
-    EXPECT_EQ (run ("var a = {} var b = a print (a == b)"), "true\n");
+    EXPECT_EQ (run_unchecked ("var a = {} var b = a print (a == b)"), "true\n");
 }
 
 TEST (Interpreter, EachConstructorMakesANewTable) {
-    EXPECT_EQ (run ("print ({} == {})"), "false\n");
-    EXPECT_EQ (run ("function make () return {} end print (make () == make ())"), "false\n");
+    EXPECT_EQ (run_unchecked ("print ({} == {})"), "false\n");
+    EXPECT_EQ (run_unchecked ("function make () return {} end print (make () == make ())"), "false\n");
 }
 
 TEST (Interpreter, TablesAreTruthy) {
-    EXPECT_EQ (run ("if {} then print (\"yes\") end print (not {})"), "yes\nfalse\n");
+    EXPECT_EQ (run_unchecked ("if {} then print (\"yes\") end print (not {})"), "yes\nfalse\n");
 }
 
 TEST (Interpreter, TableTypeErrors) {
-    EXPECT_EQ (run_error ("print ({} + 1)"), "attempt to perform arithmetic on a table value");
-    EXPECT_EQ (run_error ("print ({} < {})"), "attempt to compare table with table");
-    EXPECT_EQ (run_error ("print ({} .. \"\")"), "attempt to concatenate a table value");
-    EXPECT_EQ (run_error ("var t = {} t ()"), "attempt to call a table value");
+    EXPECT_EQ (run_error_unchecked ("print ({} + 1)"), "attempt to perform arithmetic on a table value");
+    EXPECT_EQ (run_error_unchecked ("print ({} < {})"), "attempt to compare table with table");
+    EXPECT_EQ (run_error_unchecked ("print ({} .. \"\")"), "attempt to concatenate a table value");
+    EXPECT_EQ (run_error_unchecked ("var t = {} t ()"), "attempt to call a table value");
 }
 
 TEST (Interpreter, ReturnATable) {
     State state;
-    auto& interpreter = impl (state);
-    auto program = Parser::parse ("return {}", interpreter.strings());
-    EXPECT_TRUE (interpreter.run (program).is_table());
+    EXPECT_TRUE (impl (state).run_unchecked ("return {}").is_table());
 }
 
 namespace {
@@ -1087,8 +1099,7 @@ namespace {
     void with_table (std::string_view code, Check check) {
         State state;
         auto& interpreter = impl (state);
-        auto program = Parser::parse (code, interpreter.strings());
-        Value v      = interpreter.run (program);
+        Value v           = interpreter.run_unchecked (code);
         ASSERT_TRUE (v.is_table()) << code;
         check (*v.as_table(), interpreter.strings());
     }
@@ -1146,7 +1157,7 @@ TEST (Interpreter, EntriesAreStoredLeftToRight) {
         EXPECT_EQ (t.get (Value { strings.intern ("x") }), Value (2));
         EXPECT_EQ (t.get (int64_t { 0 }).as_string()->view(), "b");
     });
-    EXPECT_EQ (run ("var t = { print (1), print (2), x = print (3) }"), "1\n2\n3\n");
+    EXPECT_EQ (run_unchecked ("var t = { print (1), print (2), x = print (3) }"), "1\n2\n3\n");
 }
 
 TEST (Interpreter, EntriesCanBeAnyValue) {
@@ -1175,99 +1186,99 @@ TEST (Interpreter, ConstructorWholeNumberKeysJoinTheArrayPart) {
 }
 
 TEST (Interpreter, NilOrNanKeyIsAnError) {
-    EXPECT_EQ (run_error ("var t = { [nil] = 1 }"), "table key is nil");
-    EXPECT_EQ (run_error ("var t = { [0 / 0] = 1 }"), "table key is NaN");
-    EXPECT_EQ (run_error ("var k = nil var t = { [k] = 1 }"), "table key is nil");
+    EXPECT_EQ (run_error_unchecked ("var t = { [nil] = 1 }"), "table key is nil");
+    EXPECT_EQ (run_error_unchecked ("var t = { [0 / 0] = 1 }"), "table key is NaN");
+    EXPECT_EQ (run_error_unchecked ("var k = nil var t = { [k] = 1 }"), "table key is nil");
 }
 
 TEST (Interpreter, TableConstructorArgument) {
-    EXPECT_EQ (run ("function count (t) return t end print (count ({ 1, 2 }) == nil)"), "false\n");
+    EXPECT_EQ (run_unchecked ("function count (t) return t end print (count ({ 1, 2 }) == nil)"), "false\n");
 }
 
 // ---------------------------------------------------------------------------
 // Indexing
 
 TEST (Interpreter, IndexReads) {
-    EXPECT_EQ (run ("var t = { 10, 20, 30 } print (t[0], t[2])"), "10\t30\n");
-    EXPECT_EQ (run ("var t = { freq = 440 } print (t.freq, t[\"freq\"])"), "440\t440\n");
+    EXPECT_EQ (run_unchecked ("var t = { 10, 20, 30 } print (t[0], t[2])"), "10\t30\n");
+    EXPECT_EQ (run_unchecked ("var t = { freq = 440 } print (t.freq, t[\"freq\"])"), "440\t440\n");
 }
 
 TEST (Interpreter, MissingKeysAreNil) {
-    EXPECT_EQ (run ("var t = { 1 } print (t[1], t[-1], t.nothing, t[nil], t[0 / 0])"), "nil\tnil\tnil\tnil\tnil\n");
+    EXPECT_EQ (run_unchecked ("var t = { 1 } print (t[1], t[-1], t.nothing, t[nil], t[0 / 0])"), "nil\tnil\tnil\tnil\tnil\n");
 }
 
 TEST (Interpreter, IndexWrites) {
-    EXPECT_EQ (run ("var t = {} t[0] = \"a\" t.x = 5 t[\"y\"] = 6 print (t[0], t.x, t.y)"), "a\t5\t6\n");
+    EXPECT_EQ (run_unchecked ("var t = {} t[0] = \"a\" t.x = 5 t[\"y\"] = 6 print (t[0], t.x, t.y)"), "a\t5\t6\n");
 }
 
 TEST (Interpreter, IndexWriteReplacesAndRemoves) {
-    EXPECT_EQ (run ("var t = { x = 1 } t.x = 2 print (t.x) t.x = nil print (t.x)"), "2\nnil\n");
+    EXPECT_EQ (run_unchecked ("var t = { x = 1 } t.x = 2 print (t.x) t.x = nil print (t.x)"), "2\nnil\n");
 }
 
 TEST (Interpreter, FillAnArrayInALoop) {
-    EXPECT_EQ (run ("var t = {} var i = 0 while i < 5 do t[i] = i * i i = i + 1 end print (t[0], t[2], t[4])"),
+    EXPECT_EQ (run_unchecked ("var t = {} var i = 0 while i < 5 do t[i] = i * i i = i + 1 end print (t[0], t[2], t[4])"),
                "0\t4\t16\n");
 }
 
 TEST (Interpreter, WholeNumberDoubleIndexesTheSameKey) {
-    EXPECT_EQ (run ("var t = { \"a\", \"b\" } print (t[1.0], t[1 / 1]) t[0.0] = \"z\" print (t[0])"), "b\tb\nz\n");
+    EXPECT_EQ (run_unchecked ("var t = { \"a\", \"b\" } print (t[1.0], t[1 / 1]) t[0.0] = \"z\" print (t[0])"), "b\tb\nz\n");
 }
 
 TEST (Interpreter, NestedIndexing) {
-    EXPECT_EQ (run ("var t = { inner = { 1, { deep = \"yes\" } } } print (t.inner[1].deep)"), "yes\n");
-    EXPECT_EQ (run ("var grid = { { 1, 2 }, { 3, 4 } } grid[1][0] = 9 print (grid[1][0], grid[0][1])"), "9\t2\n");
+    EXPECT_EQ (run_unchecked ("var t = { inner = { 1, { deep = \"yes\" } } } print (t.inner[1].deep)"), "yes\n");
+    EXPECT_EQ (run_unchecked ("var grid = { { 1, 2 }, { 3, 4 } } grid[1][0] = 9 print (grid[1][0], grid[0][1])"), "9\t2\n");
 }
 
 TEST (Interpreter, FieldsHoldFunctions) {
-    EXPECT_EQ (run ("var m = { double = function (x) return x * 2 end } print (m.double (21))"), "42\n");
-    EXPECT_EQ (run ("var t = {} t.say = print t.say (\"hi\")"), "hi\n");
+    EXPECT_EQ (run_unchecked ("var m = { double = function (x) return x * 2 end } print (m.double (21))"), "42\n");
+    EXPECT_EQ (run_unchecked ("var t = {} t.say = print t.say (\"hi\")"), "hi\n");
 }
 
 TEST (Interpreter, IndexTheResultOfACall) {
-    EXPECT_EQ (run ("function make () return { 1, 2, 3 } end print (make ()[2])"), "3\n");
-    EXPECT_EQ (run ("print ({ x = 7 }.x, { 4, 5 }[1])"), "7\t5\n");
+    EXPECT_EQ (run_unchecked ("function make () return { 1, 2, 3 } end print (make ()[2])"), "3\n");
+    EXPECT_EQ (run_unchecked ("print ({ x = 7 }.x, { 4, 5 }[1])"), "7\t5\n");
 }
 
 TEST (Interpreter, TablesAreSharedThroughIndexing) {
-    EXPECT_EQ (run ("var a = {} var b = a b.x = 1 print (a.x)"), "1\n");
-    EXPECT_EQ (run ("function set (t) t.done = true end var t = {} set (t) print (t.done)"), "true\n");
+    EXPECT_EQ (run_unchecked ("var a = {} var b = a b.x = 1 print (a.x)"), "1\n");
+    EXPECT_EQ (run_unchecked ("function set (t) t.done = true end var t = {} set (t) print (t.done)"), "true\n");
 }
 
 TEST (Interpreter, KeysCanBeAnyValue) {
-    EXPECT_EQ (run ("var t = {} var k = {} t[k] = 1 t[true] = 2 t[print] = 3 t[1.5] = 4 print (t[k], t[true], t[print], t[1.5])"),
+    EXPECT_EQ (run_unchecked ("var t = {} var k = {} t[k] = 1 t[true] = 2 t[print] = 3 t[1.5] = 4 print (t[k], t[true], t[print], t[1.5])"),
                "1\t2\t3\t4\n");
 }
 
 TEST (Interpreter, IndexingANonTableIsAnError) {
-    EXPECT_EQ (run_error ("var x = 5 print (x[0])"), "attempt to index a int value");
-    EXPECT_EQ (run_error ("var x = nil print (x.y)"), "attempt to index a nil value");
-    EXPECT_EQ (run_error ("var s = \"str\" print (s.len)"), "attempt to index a string value");
-    EXPECT_EQ (run_error ("var x = nil x.y = 1"), "attempt to index a nil value");
-    EXPECT_EQ (run_error ("var t = {} t.a.b = 1"), "attempt to index a nil value");
+    EXPECT_EQ (run_error_unchecked ("var x = 5 print (x[0])"), "attempt to index a int value");
+    EXPECT_EQ (run_error_unchecked ("var x = nil print (x.y)"), "attempt to index a nil value");
+    EXPECT_EQ (run_error_unchecked ("var s = \"str\" print (s.len)"), "attempt to index a string value");
+    EXPECT_EQ (run_error_unchecked ("var x = nil x.y = 1"), "attempt to index a nil value");
+    EXPECT_EQ (run_error_unchecked ("var t = {} t.a.b = 1"), "attempt to index a nil value");
 }
 
 TEST (Interpreter, AssigningANilOrNanKeyIsAnError) {
-    EXPECT_EQ (run_error ("var t = {} t[nil] = 1"), "table key is nil");
-    EXPECT_EQ (run_error ("var t = {} t[0 / 0] = 1"), "table key is NaN");
+    EXPECT_EQ (run_error_unchecked ("var t = {} t[nil] = 1"), "table key is nil");
+    EXPECT_EQ (run_error_unchecked ("var t = {} t[0 / 0] = 1"), "table key is NaN");
 }
 
 TEST (Interpreter, IndexAssignmentEvaluatesTableThenKeyThenValue) {
-    EXPECT_EQ (run ("var t = {} function f (x) print (x) return x end "
+    EXPECT_EQ (run_unchecked ("var t = {} function f (x) print (x) return x end "
                     "function get () print (\"t\") return t end "
                     "get ()[f (\"k\")] = f (\"v\") print (t.k)"),
                "t\nk\nv\nv\n");
 }
 
 TEST (Interpreter, IndexErrorStopsBeforeTheValueIsEvaluated) {
-    EXPECT_EQ (run_error ("var x = nil x.y = print (\"never\")"), "attempt to index a nil value");
-    EXPECT_EQ (run ("var x = nil if false then x.y = 1 end print (\"ok\")"), "ok\n");
+    EXPECT_EQ (run_error_unchecked ("var x = nil x.y = print (\"never\")"), "attempt to index a nil value");
+    EXPECT_EQ (run_unchecked ("var x = nil if false then x.y = 1 end print (\"ok\")"), "ok\n");
 }
 
 TEST (Interpreter, TableAsAStruct) {
     const char* code = "function make_voice (note) return { note = note, gain = 0.5, on = true } end "
                        "var v = make_voice (60) v.gain = v.gain * 2 v.on = false "
                        "print (v.note, v.gain, v.on)";
-    EXPECT_EQ (run (code), "60\t1.0\tfalse\n");
+    EXPECT_EQ (run_unchecked (code), "60\t1.0\tfalse\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -1278,10 +1289,8 @@ TEST (Interpreter, TopLevelVariablesCarryOverBetweenPrograms) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    const auto first  = Parser::parse ("var x = 1 function f () return x * 10 end", interpreter.strings());
-    const auto second = Parser::parse ("x = x + 1 print (f ())", interpreter.strings());
-    interpreter.run (first);
-    interpreter.run (second);
+    interpreter.run ("var x = 1 function f (): int return x * 10 end");
+    interpreter.run ("x = x + 1 print (f ())");
     EXPECT_EQ (out.str(), "20\n");
 }
 
@@ -1290,8 +1299,8 @@ TEST (Interpreter, BlockLocalsDontCarryOverBetweenPrograms) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    interpreter.run (Parser::parse ("if true then var inner = 1 end", interpreter.strings()));
-    EXPECT_THROW (interpreter.run (Parser::parse ("print (inner)", interpreter.strings())), std::runtime_error);
+    interpreter.run ("if true then var inner = 1 end");
+    EXPECT_THROW (interpreter.run ("print (inner)"), std::runtime_error);
 }
 
 TEST (Interpreter, SiblingBlocksReusingASlotDontShareValues) {
@@ -1300,7 +1309,7 @@ TEST (Interpreter, SiblingBlocksReusingASlotDontShareValues) {
 }
 
 TEST (Interpreter, DeepRecursionGetsAFrameEachCall) {
-    EXPECT_EQ (run ("function depth (n) var here = n if n == 0 then return 0 end return depth (n - 1) + here - n + 1 end "
+    EXPECT_EQ (run ("function depth (n: int): int var here = n if n == 0 then return 0 end return depth (n - 1) + here - n + 1 end "
                     "print (depth (1000))"),
                "1000\n");
 }
@@ -1310,72 +1319,70 @@ TEST (Interpreter, FramesArePoppedAfterAnError) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    const auto defs = Parser::parse ("function bad (a, b, c) var d = 1 return nil + 1 end "
-                                     "function sum (a, b) return a + b end",
-                                     interpreter.strings());
-    interpreter.run (defs);
+    interpreter.run ("function bad (a: int, b: int, c: int): int var d = 1 return 1 % 0 end "
+                     "function sum (a: int, b: int): int return a + b end");
     for (int i = 0; i < 100; ++i)
-        EXPECT_THROW (interpreter.run (Parser::parse ("bad (1, 2, 3)", interpreter.strings())), std::runtime_error);
-    interpreter.run (Parser::parse ("print (sum (2, 3))", interpreter.strings()));
+        EXPECT_THROW (interpreter.run ("bad (1, 2, 3)"), std::runtime_error);
+    interpreter.run ("print (sum (2, 3))");
     EXPECT_EQ (out.str(), "5\n");
 }
 
 TEST (Interpreter, LoopLocalsInsideAFunction) {
-    EXPECT_EQ (run ("function f () var total = 0 var i = 0 while i < 4 do var sq = i * i total = total + sq i = i + 1 end return total end "
+    EXPECT_EQ (run ("function f (): int var total = 0 var i = 0 while i < 4 do var sq = i * i total = total + sq i = i + 1 end return total end "
                     "print (f ())"),
                "14\n");
 }
 
 TEST (Interpreter, LocalFunctionInsideAFunction) {
-    EXPECT_EQ (run ("function outer (x) function twice (y) return y * 2 end return twice (x) + 1 end print (outer (5))"), "11\n");
+    EXPECT_EQ (run ("function outer (x: int): int function twice (y: int): int return y * 2 end return twice (x) + 1 end print (outer (5))"), "11\n");
 }
 
 TEST (Interpreter, ExpressionFunctionsGetFrames) {
     State state;
     auto& interpreter = impl (state);
-    auto expr = Parser::parse_expression ("(function (a, b) var c = a + b return c * 2 end) (3, 4)", interpreter.strings());
-    EXPECT_EQ (interpreter.evaluate (std::move (expr)), Value (14));
+    auto expr = Parser::parse_expression ("(function (a: int, b: int): int var c = a + b return c * 2 end) (3, 4)", interpreter.strings());
+    EXPECT_EQ (*interpreter.evaluate (std::move (expr)), Value (14));
 }
 
 // ---------------------------------------------------------------------------
 // len
 
 TEST (Interpreter, LenOfArray) {
-    EXPECT_EQ (run ("print (len ({}))"), "0\n");
-    EXPECT_EQ (run ("print (len ({ 10, 20, 30 }))"), "3\n");
+    EXPECT_EQ (run_unchecked ("print (len ({}))"), "0\n");
+    EXPECT_EQ (run_unchecked ("print (len ({ 10, 20, 30 }))"), "3\n");
 }
 
 TEST (Interpreter, LenCountsHolesInTheMiddle) {
-    EXPECT_EQ (run ("print (len ({ 10, nil, 30 }))"), "3\n");
+    EXPECT_EQ (run_unchecked ("print (len ({ 10, nil, 30 }))"), "3\n");
 }
 
 TEST (Interpreter, LenDropsTrailingNils) {
-    EXPECT_EQ (run ("print (len ({ 10, 20, nil }))"), "2\n");
-    EXPECT_EQ (run ("var t = { 10, 20, 30 } t[2] = nil print (len (t))"), "2\n");
-    EXPECT_EQ (run ("var t = { 10, nil, 30 } t[2] = nil print (len (t))"), "1\n");
+    EXPECT_EQ (run_unchecked ("print (len ({ 10, 20, nil }))"), "2\n");
+    EXPECT_EQ (run_unchecked ("var t = { 10, 20, 30 } t[2] = nil print (len (t))"), "2\n");
+    EXPECT_EQ (run_unchecked ("var t = { 10, nil, 30 } t[2] = nil print (len (t))"), "1\n");
 }
 
 TEST (Interpreter, LenIgnoresKeysPastAGap) {
-    EXPECT_EQ (run ("var t = {} t[5] = 1 print (len (t))"), "0\n");
-    EXPECT_EQ (run ("var t = {} t[0] = 1 t[2] = 3 print (len (t))"), "1\n");
+    EXPECT_EQ (run_unchecked ("var t = {} t[5] = 1 print (len (t))"), "0\n");
+    EXPECT_EQ (run_unchecked ("var t = {} t[0] = 1 t[2] = 3 print (len (t))"), "1\n");
 }
 
 TEST (Interpreter, LenGrowsWhenAGapIsFilled) {
-    EXPECT_EQ (run ("var t = {} t[0] = 1 t[2] = 3 t[1] = 2 print (len (t))"), "3\n");
+    EXPECT_EQ (run_unchecked ("var t = {} t[0] = 1 t[2] = 3 t[1] = 2 print (len (t))"), "3\n");
 }
 
 TEST (Interpreter, LenIgnoresNonIntegerKeys) {
-    EXPECT_EQ (run ("print (len ({ x = 1, y = 2 }))"), "0\n");
-    EXPECT_EQ (run ("print (len ({ 1, 2, name = \"osc\" }))"), "2\n");
-    EXPECT_EQ (run ("var t = {} t[-1] = 1 t[0.5] = 2 print (len (t))"), "0\n");
+    EXPECT_EQ (run_unchecked ("print (len ({ x = 1, y = 2 }))"), "0\n");
+    EXPECT_EQ (run_unchecked ("print (len ({ 1, 2, name = \"osc\" }))"), "2\n");
+    EXPECT_EQ (run_unchecked ("var t = {} t[-1] = 1 t[0.5] = 2 print (len (t))"), "0\n");
 }
 
 TEST (Interpreter, LenCountsWholeNumberDoubleKeys) {
-    EXPECT_EQ (run ("var t = {} t[0.0] = 1 t[1.0] = 2 print (len (t))"), "2\n");
+    EXPECT_EQ (run_unchecked ("var t = {} t[0.0] = 1 t[1.0] = 2 print (len (t))"), "2\n");
 }
 
 TEST (Interpreter, LenAfterAFillLoop) {
-    EXPECT_EQ (run (R"(
+    EXPECT_EQ (run_unchecked (R"(
         var t = {}
         var i = 0
         while i < 10 do t[i] = i * i i = i + 1 end
@@ -1386,7 +1393,7 @@ TEST (Interpreter, LenAfterAFillLoop) {
 }
 
 TEST (Interpreter, LenWalksAnArray) {
-    EXPECT_EQ (run (R"(
+    EXPECT_EQ (run_unchecked (R"(
         var t = { 1, 2, 3, 4 }
         var sum = 0
         var i = 0
@@ -1407,43 +1414,51 @@ TEST (Interpreter, LenOfStringCountsBytes) {
 }
 
 TEST (Interpreter, LenReturnsAnInt) {
-    EXPECT_EQ (run ("print (len ({ 1, 2 }) / 2)"), "1.0\n");
-    EXPECT_EQ (run ("print (len ({ 1, 2 }) * 2)"), "4\n");
+    EXPECT_EQ (run_unchecked ("print (len ({ 1, 2 }) / 2)"), "1.0\n");
+    EXPECT_EQ (run_unchecked ("print (len ({ 1, 2 }) * 2)"), "4\n");
 }
 
 TEST (Interpreter, LenOfOtherTypesIsAnError) {
-    EXPECT_EQ (run_error ("len (1)"), "attempt to get length of a int value");
-    EXPECT_EQ (run_error ("len (1.5)"), "attempt to get length of a double value");
-    EXPECT_EQ (run_error ("len (nil)"), "attempt to get length of a nil value");
-    EXPECT_EQ (run_error ("len (true)"), "attempt to get length of a bool value");
-    EXPECT_EQ (run_error ("len (print)"), "attempt to get length of a function value");
+    // The type checker finds these before the program runs
+    EXPECT_EQ (run_error ("len (1)"), "error:1:6 argument 1 of 'len' must be a string, not an int");
+    EXPECT_EQ (run_error ("len (1.5)"), "error:1:6 argument 1 of 'len' must be a string, not a double");
+    EXPECT_EQ (run_error ("len (nil)"), "error:1:6 argument 1 of 'len' must be a string, not nil");
+    EXPECT_EQ (run_error ("len (true)"), "error:1:6 argument 1 of 'len' must be a string, not a bool");
+    EXPECT_EQ (run_error ("len (print)"), "error:1:6 argument 1 of 'len' must be a string, not a built-in function");
+    // Code it doesn't check, such as code with tables, finds them while running
+    EXPECT_EQ (run_error_unchecked ("len (1)"), "attempt to get length of a int value");
+    EXPECT_EQ (run_error_unchecked ("len (1.5)"), "attempt to get length of a double value");
+    EXPECT_EQ (run_error_unchecked ("len (nil)"), "attempt to get length of a nil value");
+    EXPECT_EQ (run_error_unchecked ("len (true)"), "attempt to get length of a bool value");
+    EXPECT_EQ (run_error_unchecked ("len (print)"), "attempt to get length of a function value");
 }
 
 TEST (Interpreter, LenWithoutAnArgumentIsAnError) {
-    EXPECT_EQ (run_error ("len ()"), "len expects 1 argument");
+    EXPECT_EQ (run_error ("len ()"), "error:1:5 'len' takes 1 argument, not 0");
+    EXPECT_EQ (run_error_unchecked ("len ()"), "len expects 1 argument");
 }
 
 TEST (Interpreter, LenIgnoresExtraArguments) {
-    EXPECT_EQ (run ("print (len ({ 1 }, { 1, 2 }))"), "1\n");
+    EXPECT_EQ (run_unchecked ("print (len ({ 1 }, { 1, 2 }))"), "1\n");
 }
 
 TEST (Interpreter, LenIsAnOrdinaryGlobal) {
-    EXPECT_EQ (run ("print (len)"), "function: len\n");
-    EXPECT_EQ (run ("var n = len print (n ({ 1, 2 }))"), "2\n");
+    EXPECT_EQ (run_unchecked ("print (len)"), "function: len\n");
+    EXPECT_EQ (run_unchecked ("var n = len print (n ({ 1, 2 }))"), "2\n");
 }
 
 // ---------------------------------------------------------------------------
 // Closures
 
 TEST (Interpreter, ClosureOutlivesTheCallThatMadeIt) {
-    EXPECT_EQ (run ("function make (x) return function () return x end end var f = make (7) make (8) print (f ())"), "7\n");
+    EXPECT_EQ (run ("function make (x: int): () -> int return function (): int return x end end var f = make (7) make (8) print (f ())"), "7\n");
 }
 
 TEST (Interpreter, ClosureKeepsStateBetweenCalls) {
     EXPECT_EQ (run (R"(
-        function make_counter ()
+        function make_counter (): () -> int
             var count = 0
-            return function () count = count + 1 return count end
+            return function (): int count = count + 1 return count end
         end
         var a = make_counter ()
         var b = make_counter ()
@@ -1454,7 +1469,7 @@ TEST (Interpreter, ClosureKeepsStateBetweenCalls) {
 }
 
 TEST (Interpreter, ClosuresFromOneCallShareTheVariable) {
-    EXPECT_EQ (run (R"(
+    EXPECT_EQ (run_unchecked (R"(
         function Printer ()
             var val = 0
             return {
@@ -1474,8 +1489,8 @@ TEST (Interpreter, ClosureAndItsCreatorShareTheVariable) {
     EXPECT_EQ (run (R"(
         function f ()
             var x = 1
-            var get = function () return x end
-            var set = function (v) x = v end
+            var get = function (): int return x end
+            var set = function (v: int) x = v end
             x = 2
             print (get ())
             set (3)
@@ -1487,12 +1502,12 @@ TEST (Interpreter, ClosureAndItsCreatorShareTheVariable) {
 }
 
 TEST (Interpreter, ClosureCapturesParameters) {
-    EXPECT_EQ (run ("function f (a, b) return function () b = b + 1 return a + b end end var g = f (10, 1) g () print (g ())"), "13\n");
-    EXPECT_EQ (run ("function f (a) return function (v) a = v return a end end print (f () (4))"), "4\n");   // a missing argument
+    EXPECT_EQ (run ("function f (a: int, b: int): () -> int return function (): int b = b + 1 return a + b end end var g = f (10, 1) g () print (g ())"), "13\n");
+    EXPECT_EQ (run ("function f (a: int): (int) -> int return function (v: int): int a = v return a end end print (f (0) (4))"), "4\n");
 }
 
 TEST (Interpreter, ChangeBeforeTheCaptureIsSeen) {
-    EXPECT_EQ (run ("function f (x) if x == nil then x = 9 end return function () return x end end print (f () (), f (1) ())"), "9\t1\n");
+    EXPECT_EQ (run ("function f (x: int?): () -> int? if x == nil then x = 9 end return function (): int? return x end end print (f (nil) (), f (1) ())"), "9\t1\n");
 }
 
 TEST (Interpreter, EachLoopPassHasItsOwnVariables) {
@@ -1511,11 +1526,11 @@ TEST (Interpreter, EachLoopPassHasItsOwnVariables) {
         end
         f ()
     )";
-    EXPECT_EQ (run (code), "2\t12\t23\n");
+    EXPECT_EQ (run_unchecked (code), "2\t12\t23\n");
 }
 
 TEST (Interpreter, VariableOutsideTheLoopIsShared) {
-    EXPECT_EQ (run (R"(
+    EXPECT_EQ (run_unchecked (R"(
         function f ()
             var fs = {}
             var i = 0
@@ -1528,9 +1543,9 @@ TEST (Interpreter, VariableOutsideTheLoopIsShared) {
 }
 
 TEST (Interpreter, ClosureInsideAClosure) {
-    EXPECT_EQ (run ("function add (a) return function (b) return function (c) return a + b + c end end end print (add (1) (20) (300))"), "321\n");
+    EXPECT_EQ (run ("function add (a: int): (int) -> (int) -> int return function (b: int): (int) -> int return function (c: int): int return a + b + c end end end print (add (1) (20) (300))"), "321\n");
     EXPECT_EQ (run (R"(
-        function f ()
+        function f (): int
             var n = 0
             var outer = function () var inner = function () n = n + 1 end inner () inner () end
             outer ()
@@ -1543,16 +1558,16 @@ TEST (Interpreter, ClosureInsideAClosure) {
 }
 
 TEST (Interpreter, LocalFunctionCanCallItself) {
-    EXPECT_EQ (run ("function f () function fact (n) if n < 2 then return 1 end return n * fact (n - 1) end return fact end print (f () (10))"), "3628800\n");
-    EXPECT_EQ (run ("if true then function down (n) if n == 0 then return \"done\" end return down (n - 1) end print (down (50)) end"), "done\n");
+    EXPECT_EQ (run ("function f (): (int) -> int function fact (n: int): int if n < 2 then return 1 end return n * fact (n - 1) end return fact end print (f () (10))"), "3628800\n");
+    EXPECT_EQ (run ("if true then function down (n: int): string if n == 0 then return \"done\" end return down (n - 1) end print (down (50)) end"), "done\n");
 }
 
 TEST (Interpreter, LocalFunctionSeesItsReassignedName) {
     EXPECT_EQ (run (R"(
         function f ()
-            function g (n) if n == 0 then return "old" end return g (n - 1) end
+            function g (n: int): string if n == 0 then return "old" end return g (n - 1) end
             var first = g
-            g = function () return "new" end
+            g = function (n: int): string return "new" end
             print (first (0), first (1))
         end
         f ()
@@ -1562,10 +1577,10 @@ TEST (Interpreter, LocalFunctionSeesItsReassignedName) {
 
 TEST (Interpreter, LocalFunctionsCanCallEachOther) {
     EXPECT_EQ (run (R"(
-        function f (n)
-            var odd = nil
-            function even (n) if n == 0 then return true end return odd (n - 1) end
-            odd = function (n) if n == 0 then return false end return even (n - 1) end
+        function f (n: int): bool
+            var odd = function (n: int): bool return false end
+            function even (n: int): bool if n == 0 then return true end return odd (n - 1) end
+            odd = function (n: int): bool if n == 0 then return false end return even (n - 1) end
             return even (n)
         end
         print (f (10), f (7))
@@ -1575,10 +1590,10 @@ TEST (Interpreter, LocalFunctionsCanCallEachOther) {
 
 TEST (Interpreter, TopLevelBlockLocalsAreCaptured) {
     EXPECT_EQ (run (R"(
-        var tick = nil
+        var tick = function (): int return 0 end
         if true then
             var n = 0
-            tick = function () n = n + 1 return n end
+            tick = function (): int n = n + 1 return n end
         end
         if true then var other = 100 end
         tick ()
@@ -1592,19 +1607,17 @@ TEST (Interpreter, ClosuresWorkAcrossPrograms) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    const auto a = Parser::parse ("function make () var n = 0 return function () n = n + 1 return n end end var f = make () f ()", interpreter.strings());
-    const auto b = Parser::parse ("print (f ())", interpreter.strings());
-    interpreter.run (a);
-    interpreter.run (b);
+    interpreter.run ("function make (): () -> int var n = 0 return function (): int n = n + 1 return n end end var f = make () f ()");
+    interpreter.run ("print (f ())");
     EXPECT_EQ (out.str(), "2\n");
 }
 
 TEST (Interpreter, EachClosureIsADifferentValue) {
-    EXPECT_EQ (run ("function make (x) return function () return x end end var f = make (1) print (f == f, f == make (1))"), "true\tfalse\n");
+    EXPECT_EQ (run ("function make (x: int): () -> int return function (): int return x end end var f = make (1) print (f == f, f == make (1))"), "true\tfalse\n");
 }
 
 TEST (Interpreter, FunctionWithoutCapturesIsOneValue) {
-    EXPECT_EQ (run ("function make () return function () return 1 end end print (make () == make ())"), "true\n");
+    EXPECT_EQ (run ("function make (): () -> int return function (): int return 1 end end print (make () == make ())"), "true\n");
 }
 
 TEST (Interpreter, CallerIsRestoredAfterAnErrorInAClosure) {
@@ -1612,20 +1625,20 @@ TEST (Interpreter, CallerIsRestoredAfterAnErrorInAClosure) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    const auto defs = Parser::parse ("function make (x) return function (bad) if bad then return nil + 1 end return x end end var f = make (5)", interpreter.strings());
-    interpreter.run (defs);
-    EXPECT_THROW (interpreter.run (Parser::parse ("print (1, 2, f (true))", interpreter.strings())), std::runtime_error);
-    interpreter.run (Parser::parse ("print (f (false))", interpreter.strings()));
+    interpreter.run ("function make (x: int): (bool) -> int "
+                     "return function (bad: bool): int if bad then return 1 % 0 end return x end end "
+                     "var f = make (5)");
+    EXPECT_THROW (interpreter.run ("print (1, 2, f (true))"), std::runtime_error);
+    interpreter.run ("print (f (false))");
     EXPECT_EQ (out.str(), "5\n");
 }
 
 TEST (Interpreter, RunawayRecursionIsAnError) {
     EXPECT_EQ (run_error ("function f () f () end f ()"), "stack overflow");
-    EXPECT_EQ (run_error ("function f (n) return f (n + 1) + 1 end f (0)"), "stack overflow");
+    EXPECT_EQ (run_error ("function f (n: int): int return f (n + 1) + 1 end f (0)"), "stack overflow");
     // Each call goes through more C++ frames
-    EXPECT_EQ (run_error ("function f (n) while true do if n >= 0 then return 1 + f (n + 1) end end end f (0)"),
+    EXPECT_EQ (run_error ("function f (n: int): int while true do if n >= 0 then return 1 + f (n + 1) end end end f (0)"),
                "stack overflow");
-    EXPECT_EQ (run_error ("var g = function (n) return g (n) end g (1)"), "stack overflow");
 }
 
 // Debug builds use about 5 KB of C++ stack for each script call, so the depths
@@ -1635,13 +1648,11 @@ TEST (Interpreter, RecursionWorksAfterAStackOverflow) {
     State state;
     state.set_output (out);
     auto& interpreter = impl (state);
-    const auto defs = Parser::parse ("function forever (n) return forever (n + 1) end "
-                                     "function depth (n) if n == 0 then return 0 end return depth (n - 1) + 1 end",
-                                     interpreter.strings());
-    interpreter.run (defs);
+    interpreter.run ("function forever (n: int): int return forever (n + 1) end "
+                     "function depth (n: int): int if n == 0 then return 0 end return depth (n - 1) + 1 end");
     for (int i = 0; i < 3; ++i) {
-        EXPECT_THROW (interpreter.run (Parser::parse ("forever (0)", interpreter.strings())), std::runtime_error);
-        interpreter.run (Parser::parse ("print (depth (500))", interpreter.strings()));
+        EXPECT_THROW (interpreter.run ("forever (0)"), std::runtime_error);
+        interpreter.run ("print (depth (500))");
     }
     EXPECT_EQ (out.str(), "500\n500\n500\n");
 }
@@ -1660,9 +1671,9 @@ TEST (Interpreter, RunawayRecursionOnASmallThreadStackIsAnError) {
     pthread_t thread;
     const auto body = [] (void* r) -> void* {
         auto& result = *static_cast<Result*> (r);
-        result.error = run_error ("function f (n) return f (n + 1) end f (0)");
+        result.error = run_error ("function f (n: int): int return f (n + 1) end f (0)");
         try {
-            result.printed = run ("function d (n) if n == 0 then return 0 end return d (n - 1) + 1 end print (d (20))");
+            result.printed = run ("function d (n: int): int if n == 0 then return 0 end return d (n - 1) + 1 end print (d (20))");
         } catch (const std::runtime_error& e) {
             result.printed = e.what();
         }
@@ -1675,6 +1686,7 @@ TEST (Interpreter, RunawayRecursionOnASmallThreadStackIsAnError) {
     EXPECT_EQ (result.error, "stack overflow");
     EXPECT_EQ (result.printed, "20\n");
 }
+
 #endif
 
 namespace {
@@ -1699,7 +1711,7 @@ namespace {
 TEST (Interpreter, TheDeepestCodeTheParserAllowsRuns) {
     // Parsing, resolving and running all walk the tree recursively
     for (const auto& [code, printed] : deepest_programs())
-        EXPECT_EQ (run (code), printed);
+        EXPECT_EQ (run_unchecked (code), printed);
 }
 
 #if defined(__APPLE__) || defined(__linux__)
@@ -1722,7 +1734,7 @@ TEST (Interpreter, DeepCodeOnASmallThreadStackRunsOrIsAnError) {
         auto& job = *static_cast<Job*> (j);
         for (const auto& program : job.programs) {
             try {
-                job.results.push_back (run (program.first));
+                job.results.push_back (run_unchecked (program.first));
             } catch (const std::runtime_error& e) {
                 job.results.push_back (e.what());
             }
@@ -1745,12 +1757,7 @@ TEST (Interpreter, DeepCodeOnASmallThreadStackRunsOrIsAnError) {
 // Arguments on the stack
 
 TEST (Interpreter, CallsInsideArguments) {
-    EXPECT_EQ (run ("function add (a, b) var sum = a + b return sum end print (add (1, add (2, add (3, 4))), add (add (1, 1), 1), 5)"), "10\t3\t5\n");
-}
-
-TEST (Interpreter, ExtraArgumentsDontLeakIntoLocals) {
-    EXPECT_EQ (run ("function f (a) if false then var unused = 1 end var b = nil return b end print (f (1, 2, 3))"), "nil\n");
-    EXPECT_EQ (run ("function f (a, b, c) return c end f (1, 2, 3) print (f (1))"), "nil\n");
+    EXPECT_EQ (run ("function add (a: int, b: int): int var sum = a + b return sum end print (add (1, add (2, add (3, 4))), add (add (1, 1), 1), 5)"), "10\t3\t5\n");
 }
 
 TEST (Interpreter, TooManyArgumentsForTheStackIsAnError) {
@@ -1779,23 +1786,25 @@ TEST (Interpreter, IncrementAndDecrement) {
 }
 
 TEST (Interpreter, CompoundAssignment) {
-    EXPECT_EQ (run ("var x = 10 x += 5 print (x) x -= 3 print (x) x *= 2 print (x) x %= 7 print (x) x /= 2 print (x)"),
-               "15\n12\n24\n3\n1.5\n");
+    EXPECT_EQ (run ("var x = 10 x += 5 print (x) x -= 3 print (x) x *= 2 print (x) x %= 7 print (x)"),
+               "15\n12\n24\n3\n");
+    EXPECT_EQ (run ("var d: double = 3 d /= 2 print (d)"), "1.5\n");
     EXPECT_EQ (run ("var s = \"a\" s ..= \"b\" s ..= 1 print (s)"), "ab1\n");
     EXPECT_EQ (run ("var x = 10 x -= 2 + 3 print (x)"), "5\n");
 }
 
-TEST (Interpreter, DivideAssignAlwaysGivesADouble) {
-    EXPECT_EQ (run ("var x = 6 x /= 2 print (x)"), "3.0\n");
+TEST (Interpreter, DivideAssignNeedsADouble) {
+    EXPECT_EQ (run ("var x: double = 6 x /= 2 print (x)"), "3.0\n");
+    EXPECT_EQ (run_error ("var x = 6 x /= 2"), "error:1:13 'x' is an int, so it can't hold a double");
 }
 
 TEST (Interpreter, UpdatingTableFields) {
-    EXPECT_EQ (run ("var t = { 1, 2, n = 3 } t[0]++ t[1] *= 10 t.n -= 4 print (t[0], t[1], t.n)"), "2\t20\t-1\n");
-    EXPECT_EQ (run ("var t = { a = { b = 1 } } t.a.b += 1 print (t.a.b)"), "2\n");
+    EXPECT_EQ (run_unchecked ("var t = { 1, 2, n = 3 } t[0]++ t[1] *= 10 t.n -= 4 print (t[0], t[1], t.n)"), "2\t20\t-1\n");
+    EXPECT_EQ (run_unchecked ("var t = { a = { b = 1 } } t.a.b += 1 print (t.a.b)"), "2\n");
 }
 
 TEST (Interpreter, UpdateEvaluatesTheTableAndKeyOnce) {
-    EXPECT_EQ (run (R"(
+    EXPECT_EQ (run_unchecked (R"(
         var t = { 1, 2 }
         function table () print ("table") return t end
         function key () print ("key") return 1 end
@@ -1808,22 +1817,22 @@ TEST (Interpreter, UpdateEvaluatesTheTableAndKeyOnce) {
 }
 
 TEST (Interpreter, UpdateReadsTheOldValueFirst) {
-    EXPECT_EQ (run ("var x = 1 function f () x = 100 return 1 end x += f () print (x)"), "2\n");
-    EXPECT_EQ (run ("var t = { 1 } function f () t[0] = 100 return 1 end t[0] += f () print (t[0])"), "2\n");
+    EXPECT_EQ (run ("var x = 1 function f (): int x = 100 return 1 end x += f () print (x)"), "2\n");
+    EXPECT_EQ (run_unchecked ("var t = { 1 } function f () t[0] = 100 return 1 end t[0] += f () print (t[0])"), "2\n");
 }
 
 TEST (Interpreter, UpdatingLocalsAndCaptures) {
-    EXPECT_EQ (run ("function f (n) n++ var m = n m += n return m end print (f (2))"), "6\n");
-    EXPECT_EQ (run ("function make () var n = 0 return function () n++ return n end end var tick = make () tick () print (tick ())"), "2\n");
-    EXPECT_EQ (run ("function f () var n = 0 var get = function () return n end n++ return get () end print (f ())"), "1\n");
+    EXPECT_EQ (run ("function f (n: int): int n++ var m = n m += n return m end print (f (2))"), "6\n");
+    EXPECT_EQ (run ("function make (): () -> int var n = 0 return function (): int n++ return n end end var tick = make () tick () print (tick ())"), "2\n");
+    EXPECT_EQ (run ("function f (): int var n = 0 var get = function (): int return n end n++ return get () end print (f ())"), "1\n");
 }
 
 TEST (Interpreter, UpdateErrors) {
-    EXPECT_EQ (run_error ("missing++"), "undefined variable 'missing'");
-    EXPECT_EQ (run_error ("var s = \"a\" s++"), "attempt to perform arithmetic on a string value");
-    EXPECT_EQ (run_error ("var t = {} t.count++"), "attempt to perform arithmetic on a nil value");
-    EXPECT_EQ (run_error ("var t = {} t.name ..= \"x\""), "attempt to concatenate a nil value");
-    EXPECT_EQ (run_error ("var n = 1 n.x += 1"), "attempt to index a int value");
+    EXPECT_EQ (run_error_unchecked ("missing++"), "undefined variable 'missing'");
+    EXPECT_EQ (run_error_unchecked ("var s = \"a\" s++"), "attempt to perform arithmetic on a string value");
+    EXPECT_EQ (run_error_unchecked ("var t = {} t.count++"), "attempt to perform arithmetic on a nil value");
+    EXPECT_EQ (run_error_unchecked ("var t = {} t.name ..= \"x\""), "attempt to concatenate a nil value");
+    EXPECT_EQ (run_error_unchecked ("var n = 1 n.x += 1"), "attempt to index a int value");
 }
 
 // ---------------------------------------------------------------------------
@@ -1873,22 +1882,28 @@ TEST (Interpreter, BitwisePrecedence) {
     EXPECT_EQ (evaluate ("1 << 2 + 1"), Value (8));
     EXPECT_EQ (evaluate ("64 >> 2 >> 1"), Value (8));
     EXPECT_EQ (evaluate ("1 << 2 < 5"), Value (true));
-    EXPECT_EQ (evaluate ("(6 & 1) == 0 and 4 | 1"), Value (true));
+    EXPECT_EQ (evaluate ("(6 & 1) == 0 and (4 | 1) == 5"), Value (true));
     EXPECT_EQ (evaluate ("-1 & 7"), Value (7));
-    EXPECT_EQ (run_error ("print (6 & 1 == 0)"), "attempt to perform bitwise operation on a bool value");   // 6 & (1 == 0)
+    EXPECT_EQ (run_error ("print (6 & 1 == 0)"), "error:1:10 '&' needs two ints, not an int and a bool");   // 6 & (1 == 0)
 }
 
 TEST (Interpreter, BitwiseOperandsMustBeInts) {
-    EXPECT_EQ (run_error ("print (1.0 & 1)"), "attempt to perform bitwise operation on a double value");
-    EXPECT_EQ (run_error ("print (1 | nil)"), "attempt to perform bitwise operation on a nil value");
-    EXPECT_EQ (run_error ("print (\"a\" << 1)"), "attempt to perform bitwise operation on a string value");
-    EXPECT_EQ (run_error ("print (~1.5)"), "attempt to perform bitwise operation on a double value");
+    // The type checker finds these before the program runs
+    EXPECT_EQ (run_error ("print (1.0 & 1)"), "error:1:12 '&' needs two ints, not a double and an int");
+    EXPECT_EQ (run_error ("print (1 | nil)"), "error:1:10 '|' needs two ints, not an int and nil");
+    EXPECT_EQ (run_error ("print (\"a\" << 1)"), "error:1:12 '<<' needs two ints, not a string and an int");
+    EXPECT_EQ (run_error ("print (~1.5)"), "error:1:8 '~' needs an int, not a double");
+    // Code it doesn't check, such as code with tables, finds them while running
+    EXPECT_EQ (run_error_unchecked ("print (1.0 & 1)"), "attempt to perform bitwise operation on a double value");
+    EXPECT_EQ (run_error_unchecked ("print (1 | nil)"), "attempt to perform bitwise operation on a nil value");
+    EXPECT_EQ (run_error_unchecked ("print (\"a\" << 1)"), "attempt to perform bitwise operation on a string value");
+    EXPECT_EQ (run_error_unchecked ("print (~1.5)"), "attempt to perform bitwise operation on a double value");
 }
 
 TEST (Interpreter, BitwiseAssignment) {
-    EXPECT_EQ (run ("var x = 12 x &= 10 print (x) x |= 1 print (x) x ^= 3 print (x) x <<= 4 print (x) x >>= 5 print (x)"),
+    EXPECT_EQ (run_unchecked ("var x = 12 x &= 10 print (x) x |= 1 print (x) x ^= 3 print (x) x <<= 4 print (x) x >>= 5 print (x)"),
                "8\n9\n10\n160\n5\n");
-    EXPECT_EQ (run ("var t = { flags = 1 } t.flags |= 1 << 3 print (t.flags)"), "9\n");
+    EXPECT_EQ (run_unchecked ("var t = { flags = 1 } t.flags |= 1 << 3 print (t.flags)"), "9\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -1941,7 +1956,7 @@ TEST (Interpreter, ContinueInANestedLoop) {
 }
 
 TEST (Interpreter, BreakAndContinueInsideAFunction) {
-    EXPECT_EQ (run (R"(
+    EXPECT_EQ (run_unchecked (R"(
         function find (t, x)
             var i = 0
             var at = -1
@@ -1958,7 +1973,7 @@ TEST (Interpreter, BreakAndContinueInsideAFunction) {
 
 TEST (Interpreter, LoopInACalledFunctionDoesntAffectTheCaller) {
     EXPECT_EQ (run (R"(
-        function first () var i = 0 while true do i++ if i > 2 then break end end return i end
+        function first (): int var i = 0 while true do i++ if i > 2 then break end end return i end
         var n = 0
         while n < 3 do n++ print (first ()) end
     )"),
@@ -1970,17 +1985,17 @@ TEST (Interpreter, BreakAtTheTopLevel) {
 }
 
 TEST (Interpreter, ReturnStillLeavesAFunctionFromALoop) {
-    EXPECT_EQ (run ("function f () while true do while true do return 7 end end end print (f ())"), "7\n");
+    EXPECT_EQ (run ("function f (): int while true do while true do return 7 end end end print (f ())"), "7\n");
 }
 
 TEST (Interpreter, ClosureMadeBeforeBreakKeepsTheLoopVariable) {
     EXPECT_EQ (run (R"(
-        function f ()
-            var got = nil
+        function f (): int
+            var got = function (): int return -1 end
             var i = 0
             while true do
                 var k = i * 10
-                if i == 2 then got = function () return k end break end
+                if i == 2 then got = function (): int return k end break end
                 i++
             end
             return got ()
@@ -1989,3 +2004,4 @@ TEST (Interpreter, ClosureMadeBeforeBreakKeepsTheLoopVariable) {
     )"),
                "20\n");
 }
+

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <stdexcept>
 #include <string>
@@ -14,11 +15,13 @@
 #include <lui/state.hpp>
 
 #include "callstack.hpp"
+#include "checker.hpp"
 #include "closure.hpp"
 #include "heap.hpp"
 #include "stringtable.hpp"
 #include "syntaxtree.hpp"
 #include "table.hpp"
+#include "types.hpp"
 #include "value.hpp"
 
 namespace lui {
@@ -31,21 +34,29 @@ struct State::Impl {
     Impl (const Impl&)            = delete;
     Impl& operator= (const Impl&) = delete;
 
-    /** Parses and runs code, and returns its result: the value of its
-        `return`, or nil. The program is kept as long as the state, since
-        functions it defines point into it. */
+    /** Parses, type checks and runs code, and returns its result: the value
+        of its `return`, or nil. The program is kept as long as the state,
+        since functions it defines point into it. */
     Value run (std::string_view code);
 
-    /** Runs a program the caller keeps, which must outlive every function
-        value it makes. It must have been parsed with strings(). */
-    Value run (const Program& program);
+    /** Runs a program without type checking it, for tests of the engine
+        itself. The caller keeps the program, which must outlive every
+        function value it makes. It must have been parsed with strings(). */
+    Value run_unchecked (const Program& program);
 
-    /** Parses and evaluates one expression, which is kept as long as the
+    /** Parses and runs code without type checking it, for tests of parts of
+        the language the type checker doesn't cover yet, such as tables. The
+        program is kept as long as the state. */
+    Value run_unchecked (std::string_view code);
+
+    /** Parses, type checks and evaluates one expression, which is kept as
+        long as the state. Gives nothing if it's a call to a function that
+        returns no value. */
+    std::optional<Value> evaluate (std::string_view expression);
+
+    /** Type checks and evaluates an expression, and keeps it as long as the
         state. */
-    Value evaluate (std::string_view expression);
-
-    /** Evaluates an expression, and keeps it as long as the state. */
-    Value evaluate (ExprPtr expression);
+    std::optional<Value> evaluate (ExprPtr expression);
 
     /** Frees every object and string that can't be reached any more. The
         roots it starts from are the call stack, which holds every frame and
@@ -100,6 +111,11 @@ struct State::Impl {
             throw std::runtime_error (std::string (error) + name + "'");
         return it->second;
     }
+
+    // The types of the globals, and the types declared with `type`. Code is
+    // checked against them before it runs, and adds to them.
+    TypeTable types;
+    checker::Globals type_globals;
 
     // Every object, string and container below is allocated from the heap, so
     // it's declared first and destroyed last

@@ -2,7 +2,7 @@
 
 ## Execution
 
-A program is parsed into a syntax tree, and then run by one of three execution engines:
+A program is parsed into a syntax tree, which the type checker checks, and then run by one of three execution engines:
 
 | Stage | Engine | Status |
 | --- | --- | --- |
@@ -20,7 +20,8 @@ sequenceDiagram
     create participant State
     Console->>State: create
     Console->>+State: run_file(path)
-    State->>State: parse and keep the program
+    State->>State: parse and type check
+    State->>State: keep the program
     create participant Interpreter
     State->>Interpreter: create
     State->>+Interpreter: run(program)
@@ -30,6 +31,16 @@ sequenceDiagram
 ```
 
 All three engines run every program with the same results. Each later engine is another pass over the same syntax tree, so the scanner, parser and syntax tree are shared by all of them.
+
+## Type Checking
+
+The **type checker** (`src/checker.cpp`) walks the syntax tree after the resolver, and works out the type of every expression. It runs before any engine sees the program, so an engine never has to check a type: by the time a program runs, every type is known to fit.
+
+Three things make it work:
+
+- **Each type is made once.** The state's type table (`src/types.hpp`) holds every type that's been used, such as `int?` or `(double) -> double`, and asking it for one that already exists returns the same object. So two types are the same exactly when they're the same object, and comparing types is comparing two pointers.
+- **The checker leaves notes in the tree.** An `int` stored where a `double` is expected has to be converted while the program runs. The checker knows where that happens, so it marks those places in the syntax tree, such as a `var` declaration or a function's `double` parameters. The engine converts the value wherever it finds a mark, and nowhere else.
+- **A failed check changes nothing.** The checker collects what a program declares, its globals and type names, on the side. They're added to the state's types only once the whole program has checked. A program with a type error doesn't run, so it mustn't declare anything either.
 
 ## The State and the Engines
 
@@ -52,6 +63,8 @@ flowchart TB
 ```
 
 A few parts of the state are worth knowing about:
+
+- **The types.** The state keeps the type of every global, and every name declared with `type`, so a later program is checked against what earlier ones declared.
 
 - **The call stack** holds the values of every call in progress: each function's parameters and local variables, one call after another, and the values expressions are still using. The garbage collector reads it to find what's still in use. While an engine runs, it keeps its own copy of where the stack's top is, which is faster to reach, and writes it back wherever the collector can run.
 - **Kept programs.** A function value points into the syntax tree it was written in. So the state keeps every program it runs, as long as it exists. A function defined by one call to `run` can be called by a later one, even if the code was a temporary string.

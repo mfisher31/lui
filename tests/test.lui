@@ -9,16 +9,16 @@ print (name .. " " .. 2 .. " " .. 0.5)
 print ("tab:\tquote:\"\"")
 
 print ("== comparison and logic ==")
-print (1 < 2, 2 <= 1, 1 == 1.0, "a" < "b", 1 != nil)
-print (true and false, true or false, not nil, not 0)
-print (5 or 0, nil and undefined_name)
+print (1 < 2, 2 <= 1, 1 == 1.0, "a" < "b")
+print (true and false, true or false, not true, not (1 > 2))
 
 print ("== variables ==")
 var x = 100
 x = x * 2
 print (x)
-x = "now a string"
-print (x)
+var gain: double = 1    # an int becomes a double where one is expected
+gain = gain / 4
+print (gain)
 
 print ("== if ==")
 var level = 0.25
@@ -46,15 +46,15 @@ while i < 3 do
 end
 
 print ("== functions ==")
-function add (a, b)
+function add (a: int, b: int): int
     return a + b
 end
 print (add (2, 3))
 
-var square = function (n) return n * n end
+var square = function (n: int): int return n * n end
 print (square (add (1, 2)))
 
-function factorial (n)
+function factorial (n: int): int
     if n <= 1 then
         return 1
     end
@@ -62,21 +62,20 @@ function factorial (n)
 end
 print (factorial (10))
 
-function twice (f, value)
+function twice (f: (int) -> int, value: int): int
     return f (f (value))
 end
 print (twice (square, 3))
 
-function make_scaler ()
-    return function (n) return n * 10 end
+function make_scaler (): (int) -> int
+    return function (n: int): int return n * 10 end
 end
 print (make_scaler () (4))
 
-function show (a, b)
+function show (a: int, b: string)
     print (a, b)
 end
-show (1)
-show (1, 2, 3)
+show (1, "one")
 
 var count = 0
 function bump ()
@@ -86,7 +85,7 @@ bump ()
 bump ()
 print (count)
 
-function sum_to (n)
+function sum_to (n: int): int
     var total = 0
     var k = 1
     while k <= n do
@@ -97,33 +96,33 @@ function sum_to (n)
 end
 print (sum_to (100))
 
+function counter (): () -> int
+    var n = 0
+    return function (): int
+        n = n + 1
+        return n
+    end
+end
+var next = counter ()
+next ()
+print (next (), next ())
+
 print (print)
 
-
-function Printer() 
-    var val = 0;
-    return {
-        inc = function(self) val = val + 1 end,
-        value = function() 
-            return val 
-        end    
-    }
+print ("== optionals ==")
+var maybe: int? = nil
+print (maybe, maybe == nil)
+maybe = 7
+if maybe != nil then
+    print (maybe + 1)    # maybe is an int here
 end
 
-var t1 = { 1, 2, 3 }
-print (t1[2])
-
-var t2 = {
-    ["color five"] = "red",
-    opacity = 1.0
-}
-
-print (t2["color five"])
-
-var p = Printer()
-while p.value() < 10 do
-    print (p.value())
-    p.inc()
+function or_zero (value: int?): int
+    if value == nil then
+        return 0
+    end
+    return value         # the function has left if it was nil
 end
+print (or_zero (5), or_zero (nil))
 
 return "done"

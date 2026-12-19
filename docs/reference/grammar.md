@@ -3,11 +3,12 @@
 ```text
 program         → block
 block           → ";"* ( statement ";"* )* ( return ";"* )?
-statement       → varDecl | functionDecl | assignment | call
+statement       → varDecl | functionDecl | typeDecl | assignment | call
                   | if | while | "break" | "continue"
 return          → "return" expression?
-varDecl         → "var" IDENTIFIER "=" expression
+varDecl         → "var" IDENTIFIER ( ":" type )? "=" expression
 functionDecl    → "function" IDENTIFIER functionBody
+typeDecl        → "type" IDENTIFIER "=" type
 assignment      → target ( assignOp expression | "++" | "--" )
 target          → IDENTIFIER | call "[" expression "]" | call "." IDENTIFIER
 assignOp        → "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "..="
@@ -34,11 +35,23 @@ call            → primary ( "(" arguments? ")" | "[" expression "]" | "." IDEN
 arguments       → expression ( "," expression )*
 primary         → NUMBER | STRING | "true" | "false" | "nil" | IDENTIFIER
                   | "(" expression ")" | "function" functionBody | table
-functionBody    → "(" parameters? ")" block "end"
-parameters      → IDENTIFIER ( "," IDENTIFIER )*
+functionBody    → "(" parameters? ")" ( ":" type )? block "end"
+parameters      → parameter ( "," parameter )*
+parameter       → IDENTIFIER ":" type
 table           → "{" ( entry ( ( "," | ";" ) entry )* ( "," | ";" )? )? "}"
 entry           → "[" expression "]" "=" expression | IDENTIFIER "=" expression | expression
+
+type            → baseType "?"?
+baseType        → IDENTIFIER
+                  | "[" type ( ":" type )? "]"
+                  | "{" field ( "," field )* ","? "}"
+                  | "(" types? ")" "->" ( type | "(" ")" )
+                  | "(" type ")"
+field           → IDENTIFIER ":" type
+types           → type ( "," type )*
 ```
+
+In a type, `[T]` is an array, `[K: V]` a map, `{ ... }` a record, and `(A, B) -> R` a function. `-> ()` is the result of a function that returns no value. Brackets around a single type only group it. `->` groups to the right, so `(int) -> (int) -> int` is a function that returns a function.
 
 | Precedence | Operators | Associativity | Rule |
 | --- | --- | --- | --- |
