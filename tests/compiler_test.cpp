@@ -293,8 +293,45 @@ TEST (Compiler, CapturedDoublesConvertInts) {
     )");
 }
 
+TEST (Compiler, Strings) {
+    EXPECT_SAME (R"(
+        var s = "hello"
+        var empty = ""
+        print (s, empty, "tab\there", "quote \" and \\ backslash")
+        print (len (s), len (empty), len ("a\nb"))
+        print (s .. ", " .. "world", 1 .. 2, 1.5 .. "!", "x" .. 3.0, "" .. -7)
+        print ("a" == "a", "a" != "a", "a" == "b", s == "hel" .. "lo")
+    )");
+}
+
+TEST (Compiler, StringsCompareByteByByte) {
+    EXPECT_SAME (R"(
+        print ("a" < "b", "b" < "a", "a" < "ab", "ab" < "a", "" < "a", "a" <= "a", "a" >= "b", "B" < "a")
+        print ("é" > "z", "z" < "é")
+    )");
+}
+
+TEST (Compiler, StringsInFunctionsAndClosures) {
+    EXPECT_SAME (R"(
+        function greet (name: string): string
+            return "hi " .. name
+        end
+        function joiner (sep: string): (string, string) -> string
+            return function (a: string, b: string): string return a .. sep .. b end
+        end
+        var dash = joiner ("-")
+        print (greet ("lui"), dash ("a", "b"), dash (greet ("x"), "y"))
+
+        var log = ""
+        function add (line: string) log = log .. line .. ";" end
+        var i = 0
+        while i < 3 do add ("line " .. i) i++ end
+        print (log, len (log))
+    )");
+}
+
 TEST (Compiler, WhatItCantCompileYet) {
-    EXPECT_EQ (compile_error ("print (\"hi\")"), "error:1:8 the compiler can't compile a string yet");
     EXPECT_EQ (compile_error ("var f = print"), "error:1:1 the compiler can't compile a built-in function used as a value yet");
+    EXPECT_EQ (compile_error ("var f = len"), "error:1:9 the compiler can't compile a built-in function used as a value yet");
     EXPECT_EQ (compile_error ("var x: int? = nil"), "error:1:1 the compiler can't compile a value of type int? yet");
 }

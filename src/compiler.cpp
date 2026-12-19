@@ -42,25 +42,30 @@ void lui_print_int (int64_t v) {
     std::fwrite (text, 1, static_cast<size_t> (end - text), stdout);
 }
 
-// The shortest text that reads back as the same double, with ".0" added if
-// it would otherwise look like an int
-void lui_print_double (double d) {
+// Writes a double into text, which has room for 40 bytes, and returns its
+// length: the shortest text that reads back as the same double, with ".0"
+// added if it would otherwise look like an int
+static size_t double_text (double d, char* text) {
     if (std::isnan (d)) {
-        std::fputs ("nan", stdout);
-        return;
+        std::memcpy (text, "nan", 3);
+        return 3;
     }
     if (std::isinf (d)) {
-        std::fputs (d < 0 ? "-inf" : "inf", stdout);
-        return;
+        std::memcpy (text, d < 0 ? "-inf" : "inf", d < 0 ? 4 : 3);
+        return d < 0 ? 4 : 3;
     }
-    char text[40];
     char* end        = std::to_chars (text, text + 32, d).ptr;
     const size_t len = static_cast<size_t> (end - text);
     if (std::memchr (text, '.', len) == nullptr && std::memchr (text, 'e', len) == nullptr) {
         *end++ = '.';
         *end++ = '0';
     }
-    std::fwrite (text, 1, static_cast<size_t> (end - text), stdout);
+    return static_cast<size_t> (end - text);
+}
+
+void lui_print_double (double d) {
+    char text[40];
+    std::fwrite (text, 1, double_text (d, text), stdout);
 }
 
 void lui_print_bool (bool b) { std::fputs (b ? "true" : "false", stdout); }
@@ -68,13 +73,63 @@ void lui_print_nil() { std::fputs ("nil", stdout); }
 void lui_print_tab() { std::fputc ('\t', stdout); }
 void lui_print_newline() { std::fputc ('\n', stdout); }
 
-// Memory for closures and the variables they share. Compiled code doesn't
+// Memory for closures, the variables they share, and strings. Compiled code doesn't
 // free memory yet.
 void* lui_alloc (int64_t size) {
     void* block = std::malloc (static_cast<size_t> (size));
     if (block == nullptr)
         lui_error ("out of memory");
     return block;
+}
+
+// A string is a block holding its length in bytes as an int64_t, followed
+// by the bytes. Strings never change once made.
+static char* string_bytes (void* s) { return static_cast<char*> (s) + 8; }
+static const char* string_bytes (const void* s) { return static_cast<const char*> (s) + 8; }
+static int64_t string_length (const void* s) { return *static_cast<const int64_t*> (s); }
+
+static void* new_string (const char* a, size_t a_size, const char* b, size_t b_size) {
+    if (a_size + b_size > UINT32_MAX)
+        lui_error ("string too long");
+    void* s                       = lui_alloc (static_cast<int64_t> (8 + a_size + b_size));
+    *static_cast<int64_t*> (s)    = static_cast<int64_t> (a_size + b_size);
+    std::memcpy (string_bytes (s), a, a_size);
+    std::memcpy (string_bytes (s) + a_size, b, b_size);
+    return s;
+}
+
+void lui_print_string (const void* s) {
+    std::fwrite (string_bytes (s), 1, static_cast<size_t> (string_length (s)), stdout);
+}
+
+// a .. b
+void* lui_concat (const void* a, const void* b) {
+    return new_string (string_bytes (a), static_cast<size_t> (string_length (a)), string_bytes (b), static_cast<size_t> (string_length (b)));
+}
+
+// A number as text, the way print shows it, for .. to join. It's written
+// as a string into buffer, 48 bytes on the caller's stack, so it needs no
+// memory of its own.
+void lui_int_string (void* buffer, int64_t v) {
+    const auto end             = std::to_chars (string_bytes (buffer), string_bytes (buffer) + 32, v).ptr;
+    *static_cast<int64_t*> (buffer) = end - string_bytes (buffer);
+}
+
+void lui_double_string (void* buffer, double d) {
+    *static_cast<int64_t*> (buffer) = static_cast<int64_t> (double_text (d, string_bytes (buffer)));
+}
+
+// -1, 0 or 1 as a is less, equal or greater than b, byte by byte with each
+// byte unsigned. A string that another starts with is the lesser.
+int32_t lui_string_compare (const void* a, const void* b) {
+    if (a == b)
+        return 0;
+    const auto a_size = string_length (a);
+    const auto b_size = string_length (b);
+    const int order   = std::memcmp (string_bytes (a), string_bytes (b), static_cast<size_t> (a_size < b_size ? a_size : b_size));
+    if (order != 0)
+        return order < 0 ? -1 : 1;
+    return a_size < b_size ? -1 : a_size > b_size ? 1 : 0;
 }
 
 // a % b with the sign of a. The smallest int % -1 is 0.
@@ -128,6 +183,13 @@ declare i64 @lui_shift_left(i64, i64)
 declare i64 @lui_shift_right(i64, i64)
 declare i32 @lui_compare_int_double(i64, double)
 declare ptr @lui_alloc(i64)
+declare void @lui_print_string(ptr)
+declare ptr @lui_concat(ptr, ptr)
+declare void @lui_int_string(ptr, i64)
+declare void @lui_double_string(ptr, double)
+declare i32 @lui_string_compare(ptr, ptr)
+
+@lui.string.empty = private unnamed_addr constant { i64, [0 x i8] } zeroinitializer, align 8
 )";
 
 [[noreturn]] void unsupported (const SourceLocation& where, const std::string& what) {
@@ -186,11 +248,13 @@ public:
         }
         end_function ("define i32 @main() {\n");
 
-        return std::string (runtime_declarations) + "\n" + _module;
+        return std::string (runtime_declarations) + _constants + "\n" + _module;
     }
 
 private:
     std::string _module;                                // everything made so far
+    std::string _constants;                             // the string literals
+    std::map<std::string, std::string> _strings;        // each string literal's constant
     std::map<std::string, TypeRef> _globals;            // each global variable's type
     std::map<const VarAssign*, std::string> _top_level; // each top-level function statement's closure
     std::size_t _next_label { 0 };
@@ -245,6 +309,8 @@ private:
                 return "void";
             case Type::function:
                 return "ptr"; // to its closure
+            case Type::string:
+                return "ptr"; // to its length and bytes
             case Type::builtin:
                 unsupported (where, "a built-in function used as a value");
             default:
@@ -260,6 +326,8 @@ private:
                 return "false";
             case Type::function:
                 return "null";
+            case Type::string:
+                return "@lui.string.empty";
             default:
                 return "0";
         }
@@ -573,7 +641,30 @@ private:
             return { v.as_bool() ? "true" : "false", expr.type };
         if (v.is_nil())
             return { "", expr.type };
-        unsupported (expr.where, "a string");
+        return { string_constant (v.as_string()->view()), expr.type };
+    }
+
+    // A string literal, made once however many times it's written: a
+    // constant holding its length and then its bytes
+    std::string string_constant (std::string_view text) {
+        auto [it, added] = _strings.try_emplace (std::string (text));
+        if (! added)
+            return it->second;
+        it->second = "@lui.s." + std::to_string (_strings.size() - 1);
+        std::string bytes;
+        for (const unsigned char c : text) {
+            if (c >= ' ' && c <= '~' && c != '"' && c != '\\')
+                bytes += static_cast<char> (c);
+            else
+                bytes += std::format ("\\{:02X}", c);
+        }
+        _constants += std::format ("{} = private unnamed_addr constant {{ i64, [{} x i8] }} {{ i64 {}, [{} x i8] c\"{}\" }}, align 8\n",
+                                   it->second,
+                                   text.size(),
+                                   text.size(),
+                                   text.size(),
+                                   bytes);
+        return it->second;
     }
 
     Operand operator() (const Variable& node, const Expr& expr) {
@@ -640,7 +731,7 @@ private:
             case Token::greater_equal:
                 return comparison (node.op, lhs, rhs, expr);
             case Token::concat:
-                unsupported (expr.where, "a string");
+                return { emit_value (std::format ("call ptr @lui_concat(ptr {}, ptr {})", as_string (lhs), as_string (rhs))), expr.type };
             default:
                 break;
         }
@@ -679,24 +770,40 @@ private:
         }
     }
 
+    // A string, or a number as text, for .. to join. A number's text goes
+    // in a buffer on the stack, since it's only needed until it's joined.
+    std::string as_string (const Operand& value) {
+        if (value.type->kind != Type::integer && value.type->kind != Type::real)
+            return value.text;
+        const auto buffer = tmp();
+        _fn.allocas += std::format ("  {} = alloca [48 x i8], align 8\n", buffer);
+        if (value.type->kind == Type::integer)
+            emit (std::format ("call void @lui_int_string(ptr {}, i64 {})", buffer, value.text));
+        else
+            emit (std::format ("call void @lui_double_string(ptr {}, double {})", buffer, value.text));
+        return buffer;
+    }
+
     Operand comparison (Token::Type op, Operand lhs, Operand rhs, const Expr& expr) {
         const auto lk = lhs.type->kind;
         const auto rk = rhs.type->kind;
         if (lk == Type::nil || rk == Type::nil || lk == Type::optional || rk == Type::optional)
             unsupported (expr.where, "an optional");
-        if (lk == Type::string)
-            unsupported (expr.where, "a string");
+        static const std::map<Token::Type, const char*> signed_predicates {
+            { Token::equal, "eq" }, { Token::not_equal, "ne" }, { Token::less, "slt" }, { Token::less_equal, "sle" }, { Token::greater, "sgt" }, { Token::greater_equal, "sge" }
+        };
+        // Two strings, compared by the runtime: order is -1, 0 or 1
+        if (lk == Type::string) {
+            const auto order = emit_value (std::format ("call i32 @lui_string_compare(ptr {}, ptr {})", lhs.text, rhs.text));
+            return { emit_value (std::format ("icmp {} i32 {}, 0", signed_predicates.at (op), order)), expr.type };
+        }
         // Two functions are the same function value when they're the same closure
         if (lk == Type::function)
             return { emit_value (std::format ("icmp {} ptr {}, {}", op == Token::equal ? "eq" : "ne", lhs.text, rhs.text)), expr.type };
 
         // Two ints, or two bools
-        if (lk == rk && lk != Type::real) {
-            static const std::map<Token::Type, const char*> predicates {
-                { Token::equal, "eq" }, { Token::not_equal, "ne" }, { Token::less, "slt" }, { Token::less_equal, "sle" }, { Token::greater, "sgt" }, { Token::greater_equal, "sge" }
-            };
-            return { emit_value (std::format ("icmp {} {} {}, {}", predicates.at (op), lk == Type::boolean ? "i1" : "i64", lhs.text, rhs.text)), expr.type };
-        }
+        if (lk == rk && lk != Type::real)
+            return { emit_value (std::format ("icmp {} {} {}, {}", signed_predicates.at (op), lk == Type::boolean ? "i1" : "i64", lhs.text, rhs.text)), expr.type };
 
         // Two doubles. A comparison with NaN is false, except !=.
         if (lk == Type::real && rk == Type::real) {
@@ -739,6 +846,13 @@ private:
         if (node.callee->type->kind == Type::builtin)
             return print (node);
 
+        // len (s): a string's length is the first thing in it
+        if (const auto* named = std::get_if<Variable> (&node.callee->node);
+            named && named->binding.kind == Binding::global && named->name == "len" && ! _globals.contains ("len")) {
+            const auto s = expression (*node.args[0]);
+            return { emit_value ("load i64, ptr " + s.text), expr.type };
+        }
+
         // The function's code is the first thing in its closure, and takes
         // the closure first
         const TypeRef type = node.callee->type;
@@ -774,6 +888,9 @@ private:
                     break;
                 case Type::nil:
                     emit ("call void @lui_print_nil()");
+                    break;
+                case Type::string:
+                    emit ("call void @lui_print_string(ptr " + arg.text + ")");
                     break;
                 default:
                     unsupported (node.args[i]->where, "printing a value of type " + TypeTable::describe (arg.type));
