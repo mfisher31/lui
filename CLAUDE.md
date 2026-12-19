@@ -19,6 +19,7 @@ python3 scripts/format.py    # clang-format src/; run before committing
 - `include/lui/`: the public API for hosts, such as `lui::State`
 - `src/`: the implementation: scanner, parser, resolver, type checker, syntax tree, state, garbage collector, tree-walking interpreter
 - `tests/`: GoogleTest, one file per component
+- `examples/`: one folder per example, each a `main.lui` and the `expected.txt` it prints; ctest runs and compiles each
 - `docs/`: Sphinx with MyST Markdown
 - `editors/vscode/`: syntax highlighting
 

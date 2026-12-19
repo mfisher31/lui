@@ -1,0 +1,29 @@
+# filters/biquad.lui: a module. Other files import it as filters.biquad.
+# Only the names marked `export` can be used from outside this file.
+
+# A filter's settings. Exported, so other files can name the type, as
+# biquad.Coeffs
+export type Coeffs = { b0: double, a1: double }
+
+# Private: only this file can see or change it
+var made = 0
+
+# Makes the settings for a low-pass filter, which lets low sounds through and
+# softens high ones. `cutoff` is from 0 to 1: higher lets more through.
+export function make (cutoff: double): Coeffs
+    made++
+    return { b0 = cutoff, a1 = 1.0 - cutoff }
+end
+
+# Filters one sample. `previous` is what the filter gave for the sample before.
+export function process (c: Coeffs, x: double, previous: double): double
+    return c.b0 * x + c.a1 * previous
+end
+
+# How many filters have been made. Other files can't read `made` itself.
+export function count(): int
+    return made
+end
+
+# A module's top-level code runs once, the first time a file imports it
+print ("filters.biquad is ready")

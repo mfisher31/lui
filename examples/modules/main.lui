@@ -1,0 +1,29 @@
+# An example of modules. Run it from the top of the repository with:
+#     build/lui examples/modules/main.lui
+# It imports filters/biquad.lui, next to this file. See docs/reference/modules.md.
+
+# The module's exports are used through the last part of its name: biquad
+import filters.biquad
+
+# `from` brings chosen names in, here with a new name
+from filters.biquad import make as make_filter
+
+# Types are used through the module's name too
+var soft: biquad.Coeffs = biquad.make (0.2)
+var bright = make_filter (0.8)
+
+# Run a short burst of sound, a single 1.0 followed by silence, through both
+# filters. The soft one spreads it out more, so it fades out more slowly.
+var input: [double] = { 1.0, 0.0, 0.0, 0.0 }
+var a = 0.0
+var b = 0.0
+var i = 0
+while i < len (input) do
+    a = biquad.process (soft, input[i], a)
+    b = biquad.process (bright, input[i], b)
+    print (i, a, b)
+    i++
+end
+
+# Both filters were made by the same module, which ran only once
+print ("filters made:", biquad.count())

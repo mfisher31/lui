@@ -21,6 +21,8 @@ build/lui --compile script.lui -o script   # build a native binary (needs clang+
 build/lui --emit-llvm script.lui           # print the LLVM IR the binary is built from
 ```
 
+[examples/](examples/) has small programs to run and change, such as `build/lui examples/modules/main.lui`.
+
 ## Documentation
 
 The guide, the language reference and the C++ API are in [docs/](docs/index.md). To build them as HTML:

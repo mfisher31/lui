@@ -45,6 +45,26 @@ target_link_libraries(lui PRIVATE luicore lui_warnings)
 if(LUI_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+
+    # Each folder in examples/ is run, and compiled if clang++ is installed,
+    # and has to print what its expected.txt says
+    find_program(LUI_CLANGXX clang++)
+    file(GLOB examples LIST_DIRECTORIES true ${CMAKE_CURRENT_SOURCE_DIR}/examples/*)
+    foreach(example IN LISTS examples)
+        if(NOT EXISTS ${example}/main.lui)
+            continue()
+        endif()
+        get_filename_component(name ${example} NAME)
+        add_test(NAME Example.${name}
+            COMMAND ${CMAKE_COMMAND} -DLUI=$<TARGET_FILE:lui> -DEXAMPLE=${example}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/run_example.cmake)
+        if(LUI_CLANGXX)
+            add_test(NAME Example.${name}.compiled
+                COMMAND ${CMAKE_COMMAND} -DLUI=$<TARGET_FILE:lui> -DEXAMPLE=${example}
+                    -DBINARY=${CMAKE_CURRENT_BINARY_DIR}/example-${name}
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/run_example.cmake)
+        endif()
+    endforeach()
 endif()
 
 # The documentation: `cmake --build build --target docs` writes the HTML to
