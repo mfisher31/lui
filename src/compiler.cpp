@@ -167,7 +167,8 @@ void* lui_array_new (int64_t length, int64_t size) {
     lui_error (message);
 }
 
-// Where to store the element at index. At the length itself, the array
+// Where to store the element at index, when it isn't inside the array:
+// compiled code stores inside the array itself. At the length, the array
 // grows by one, with room for more made ahead of time.
 void* lui_array_store (void* a, int64_t index, int64_t size) {
     auto* array = static_cast<Array*> (a);
@@ -1250,19 +1251,33 @@ private:
         const auto ir = ir_type (element_type (table.type, key_expr), key_expr.where);
         switch (table.type->kind) {
             case Type::array: {
-                if (storing)
-                    return emit_value (std::format ("call ptr @lui_array_store(ptr {}, i64 {}, i64 {})", table.text, key.text, size_of (ir)));
                 // Compared unsigned, so a negative index is out of range too
                 const auto length = emit_value ("load i64, ptr " + table.text);
                 const auto inside = new_label ("index.inside");
                 const auto out    = new_label ("index.out");
                 end_block (std::format ("br i1 {}, label %{}, label %{}", emit_value (std::format ("icmp ult i64 {}, {}", key.text, length)), inside, out));
+
+                // Outside the array: storing at the length adds an element,
+                // which the runtime does, and anything else is an error
                 label (out);
-                emit (std::format ("call void @lui_index_error(i64 {}, i64 {})", key.text, length));
-                end_block ("unreachable");
+                std::string added;
+                if (storing)
+                    added = emit_value (std::format ("call ptr @lui_array_store(ptr {}, i64 {}, i64 {})", table.text, key.text, size_of (ir)));
+                else
+                    emit (std::format ("call void @lui_index_error(i64 {}, i64 {})", key.text, length));
+                const auto out_end = _fn.block;
+                const auto after   = new_label ("index.end");
+                end_block (storing ? "br label %" + after : std::string ("unreachable"));
+
+                // Inside it: the element's address, worked out here
                 label (inside);
-                const auto data = emit_value ("load ptr, ptr " + emit_value ("getelementptr i8, ptr " + table.text + ", i64 16"));
-                return emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, data, key.text));
+                const auto data    = emit_value ("load ptr, ptr " + emit_value ("getelementptr i8, ptr " + table.text + ", i64 16"));
+                const auto address = emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, data, key.text));
+                if (! storing)
+                    return address;
+                const auto inside_end = _fn.block;
+                label (after);
+                return emit_value (std::format ("phi ptr [ {}, %{} ], [ {}, %{} ]", address, inside_end, added, out_end));
             }
             case Type::map:
                 return emit_value (std::format ("call ptr @lui_map_store(ptr {}, i64 {})", table.text, map_key (key)));
