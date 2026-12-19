@@ -1,12 +1,12 @@
-# Embedding and Modules
+# Embedding
 
-The same C++ API is used to embed the language in a host program and to write modules. It is a header-based C++ API: templates work out argument and return types, so C++ functions and classes are bound without writing conversion code.
+A **host** is a C++ program that runs Lui scripts, such as an audio plugin. It uses Lui through one class, `lui::State`. This page shows what a host can do today, and the parts of the API that are planned, which are marked.
 
 ## No Global State
 
-Lui and its C++ API use no global or static mutable data. All state, including registered modules, bound types and interned strings, belongs to a `lui::State`. Any number of states can exist in one process, each used by one thread at a time, and they share nothing. This allows the language to be embedded in audio plugins, where a host loads several instances of the same plugin into one process.
+Lui and its C++ API use no global or static mutable data. Everything, including global variables, loaded modules and interned strings, belongs to a `lui::State`. Any number of states can exist in one process, each used by one thread at a time, and they share nothing. This allows the language to be embedded in audio plugins, where a host loads several instances of the same plugin into one process.
 
-Module code follows the same rule: a module stores its state in the `lui::State` it is registered with, never in global or static variables.
+C++ modules, once they exist, follow the same rule: a module will store its state in the `lui::State` it's registered with, never in global or static variables.
 
 ## Embedding
 
@@ -22,6 +22,8 @@ state.run ("print (gain)");   // the script's globals stay defined between runs
 
 `print` writes to `std::cout` until the host gives the state another stream with `set_output`.
 
+A script can import [modules](../reference/modules.md). `run_file` reads them from the script's directory, and `run` from the directory of the last file `run_file` ran, or the current directory before that.
+
 **Planned:** reading and writing the script's variables, and calling its functions, from C++:
 
 ```cpp
@@ -31,9 +33,11 @@ double gain = state["gain"];
 double hz = state["midi_to_hz"] (69);   // calls a script function
 ```
 
-## Modules and User Types
+## C++ Modules and User Types
 
-A module binds C++ functions and classes as script functions and types:
+**Planned:** nothing in the rest of this page is built yet.
+
+A C++ module binds C++ functions and classes as script functions and types. The API is header-based: templates work out argument and return types, so functions and classes are bound without writing conversion code.
 
 ```cpp
 class Oscillator {
@@ -62,15 +66,17 @@ state.add_module ("synth", &register_synth);
 
 Registration is explicit. Modules don't register themselves through static initializers, which would need global data.
 
-Scripts use a bound type like a built-in one:
+Scripts import a C++ module the same way as a script module, and use a bound type like a built-in one:
 
 ```
+import synth
+
 var osc = synth.Oscillator (440.0)
 osc.freq = 220.0
-print osc.process()
+print (osc.process())
 ```
 
-Calling a bound function with the wrong number or types of arguments is a runtime error, reported with the function's name.
+A bound function's type comes from its C++ signature, so calls to it are type checked before the script runs, like calls to script functions.
 
 ## Ownership of User-Type Objects
 

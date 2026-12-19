@@ -2,13 +2,13 @@
 
 ## Execution
 
-A program is parsed into a syntax tree, which the type checker checks, and then run by one of three execution engines:
+A program is parsed into a syntax tree, which the resolver and the type checker go over, and then run by one of three execution engines:
 
 | Stage | Engine | Status |
 | --- | --- | --- |
-| 1 | Tree-walking interpreter: runs the syntax tree directly | in progress |
+| 1 | Tree-walking interpreter: runs the syntax tree directly | built: runs everything the type checker allows |
 | 2 | Bytecode virtual machine: the syntax tree is compiled to bytecode, which a register-based VM runs. Instructions name their operands' registers directly, such as `ADD r1, r2, r3` | planned |
-| 3 | Native compilation: the syntax tree is translated to LLVM IR, which clang builds into a binary | started: everything the type checker covers |
+| 3 | Native compilation: the syntax tree is translated to LLVM IR, which clang builds into a binary | built: compiles everything the type checker allows, but doesn't check for stack overflow yet |
 
 ```mermaid
 ---
@@ -20,19 +20,22 @@ sequenceDiagram
     create participant State
     Console->>State: create
     Console->>+State: run_file(path)
-    State->>State: parse and type check
+    State->>State: parse
+    State->>State: load the modules it imports
+    State->>State: resolve and type check
     State->>State: keep the program
     create participant Interpreter
     State->>Interpreter: create
+    State->>Interpreter: run each module not run yet
     State->>+Interpreter: run(program)
     Interpreter-->>-State: result
     State-->>-Console: done
     deactivate Console
 ```
 
-All three engines run every program with the same results.
+Every engine has to give the same results for every program. The compiler's tests check that: each program they compile is run by the interpreter too, and both have to print the same.
 
-The native compiler (`src/compiler.cpp`) writes **LLVM IR**, the text form of the code LLVM optimizes and turns into machine code, and `clang++` builds it into a binary together with a small runtime library. The runtime prints values and reports runtime errors, and it does the few operations where LLVM's own instructions follow different rules than Lui, such as shifting by 64 or more, or comparing an `int` with a `double` exactly. A function value is a pointer to its **closure**: a small block of memory that holds the address of the function's code, followed by the variables it captured. Every compiled function takes its closure as a hidden first argument, which is how it reaches those variables. A captured variable that can change, or that more than one closure shares, lives in a **cell**, a separate block that each closure points to, so a change made through one closure is seen by all of them. A string is a pointer to a block that holds its length, followed by its bytes. A string written in the script is a constant built into the binary, and `..` makes a new block. An optional `string`, or an optional function, uses the null pointer for `nil`, since a real pointer is never null. An optional `int`, `double` or `bool` has no spare value like that, so it's a pair: a flag saying whether there's a value, then the value. A variable is stored as the type it was declared with, so where the type checker has narrowed an optional, the compiler reads the optional and takes the value out of it. An array is its length, how many elements there's room for, and a pointer to the elements, which sit one after another. Reading an element checks the index against the length and then reads memory directly, and storing at the length makes the array grow, with room for more made ahead of time. A record is its fields one after another, so reading `voice.freq` is a single read at a fixed position. A map is a hash table in the runtime library, which keeps each key's value in a slot of 16 bytes, enough for any value. Compiled programs have a garbage collector of their own, which [](garbage-collection.md#in-compiled-programs) explains. Each later engine is another pass over the same syntax tree, so the scanner, parser and syntax tree are shared by all of them.
+The native compiler (`src/compiler.cpp`) writes **LLVM IR**, the text form of the code LLVM optimizes and turns into machine code, and `clang++` builds it into a binary together with a small runtime library. The runtime prints values and reports runtime errors, and it does the few operations where LLVM's own instructions follow different rules than Lui, such as shifting by 64 or more, or comparing an `int` with a `double` exactly. A function value is a pointer to its **closure**: a small block of memory that holds the address of the function's code, followed by the variables it captured. Every compiled function takes its closure as a hidden first argument, which is how it reaches those variables. A captured variable that can change, or that more than one closure shares, lives in a **cell**, a separate block that each closure points to, so a change made through one closure is seen by all of them. A string is a pointer to a block that holds its length, followed by its bytes. A string written in the script is a constant built into the binary, and `..` makes a new block. An optional `string`, or an optional function, uses the null pointer for `nil`, since a real pointer is never null. An optional `int`, `double` or `bool` has no spare value like that, so it's a pair: a flag saying whether there's a value, then the value. A variable is stored as the type it was declared with, so where the type checker has narrowed an optional, the compiler reads the optional and takes the value out of it. An array is its length, how many elements there's room for, and a pointer to the elements, which sit one after another. Reading an element checks the index against the length and then reads memory directly, and storing at the length makes the array grow, with room for more made ahead of time. A record is its fields one after another, so reading `voice.freq` is a single read at a fixed position. A map is a hash table in the runtime library, which keeps each key's value in a slot of 16 bytes, enough for any value. Compiled programs have a garbage collector of their own, which [](garbage-collection.md#in-compiled-programs) explains. The modules a script imports are compiled into the same binary, and their top-level code runs before the script's, in the order the interpreter would run them. Each later engine is another pass over the same syntax tree, so the scanner, parser and syntax tree are shared by all of them.
 
 ## Type Checking
 
@@ -43,6 +46,16 @@ Three things make it work:
 - **Each type is made once.** The state's type table (`src/types.hpp`) holds every type that's been used, such as `int?` or `(double) -> double`, and asking it for one that already exists returns the same object. So two types are the same exactly when they're the same object, and comparing types is comparing two pointers.
 - **The checker leaves notes in the tree.** An `int` stored where a `double` is expected has to be converted while the program runs. The checker knows where that happens, so it marks those places in the syntax tree, such as a `var` declaration or a function's `double` parameters. The engine converts the value wherever it finds a mark, and nowhere else.
 - **A failed check changes nothing.** The checker collects what a program declares, its globals and type names, on the side. They're added to the state's types only once the whole program has checked. A program with a type error doesn't run, so it mustn't declare anything either.
+
+## Modules
+
+A module's names are kept apart from every other file's by renaming them. The **resolver** (`src/resolver.cpp`) renames each top-level name of a module to a global whose name starts with the module's: `lowpass`, at the top level of `filters.biquad`, becomes the global `filters.biquad.lowpass`. In a file that imports the module, `biquad.lowpass`, and a `lowpass` brought in with `from`, become that same global.
+
+After the resolver, a module's names are ordinary globals. The type checker, the interpreter and the compiler don't know modules exist, and calling a module's function costs the same as calling any other.
+
+The state loads modules (`src/state.cpp`). Before resolving a file, it loads each module the file imports: it reads the module's source, loads the modules that one imports, then resolves and type checks it. A list of the modules being loaded catches a circle: a module that's already on the list is importing itself, through the others. Loaded modules are kept by name, so each loads once, and they run in the order they finished loading, which puts each one after the modules it imports.
+
+Error messages show a name the way the file that declares it writes it: `'x'`, not `'broken.x'`.
 
 ## The State and the Engines
 
@@ -70,9 +83,9 @@ A few parts of the state are worth knowing about:
 
 - **The call stack** holds the values of every call in progress: each function's parameters and local variables, one call after another, and the values expressions are still using. The garbage collector reads it to find what's still in use. While an engine runs, it keeps its own copy of where the stack's top is, which is faster to reach, and writes it back wherever the collector can run.
 - **Kept programs.** A function value points into the syntax tree it was written in. So the state keeps every program it runs, as long as it exists. A function defined by one call to `run` can be called by a later one, even if the code was a temporary string.
-- **Only `State` is public.** A host includes `<lui/state.hpp>`, which declares `State` and nothing else from the implementation. Everything inside, including values, tables and the engines, is in `State::Impl`, which only Lui's own code can see. That's called a **d-pointer**: the public class holds a pointer to a private one. It lets the inside change without changing what hosts compile against.
+- **Only `State` is public**, along with `Allocator`, the interface a host implements to give a state its memory. A host includes `<lui/state.hpp>`, and `<lui/allocator.hpp>` if it supplies an allocator. Neither declares anything else from the implementation. Everything inside, including values, tables and the engines, is in `State::Impl`, which only Lui's own code can see. That's called a **d-pointer**: the public class holds a pointer to a private one. It lets the inside change without changing what hosts compile against.
 
-Coroutines are implemented with the bytecode virtual machine. Its call frames are stored on the heap, so suspending a coroutine only means saving its frames. The tree-walking interpreter runs on the C++ call stack, which can't be suspended in the middle of a script call.
+Coroutines are planned for the bytecode virtual machine. Its call frames will be stored on the heap, so suspending a coroutine will only mean saving its frames. The tree-walking interpreter runs on the C++ call stack, which can't be suspended in the middle of a script call.
 
 ## Implementation Notes
 

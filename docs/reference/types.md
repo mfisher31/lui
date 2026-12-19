@@ -21,7 +21,8 @@ Type errors, such as applying an operator to a type it doesn't support, are foun
 | `int` | 64-bit signed integer |
 | `double` | 64-bit floating point |
 | `string` | Immutable sequence of bytes |
-| `table` | An array, map or record: see [](static-types.md#tables) |
+| `[T]`, `[K: V]`, `{ name: T }` | Tables: an array, a map or a record. See [](static-types.md#tables) |
+| `(A) -> R` | A function. See [](static-types.md#functions) |
 
 There is no separate unsigned integer or byte type. An `int` holds any 64-bit pattern, and a byte is an `int` from 0 to 255 (see [Bitwise operations](#bitwise-operations)).
 
@@ -55,7 +56,7 @@ A number literal's type is decided by its form:
 
 Division by zero follows IEEE 754 and is never an error: `1 / 0` is infinity, and `0 / 0` is NaN. Integer remainder by zero (`7 % 0`) is a runtime error.
 
-There is no power operator. Exponentiation is the built-in function `pow (x, y)`.
+There is no power operator, and no built-in function for powers yet. See [](open-questions.md).
 
 ## Integer Overflow
 
@@ -81,8 +82,10 @@ Where signed and unsigned readings differ, the signed reading is used:
 | Operation | Behavior |
 | --- | --- |
 | `>>` | arithmetic: copies the sign bit, so `-8 >> 1` is `-4` |
-| `<` `>` `<=` `>=` | signed; a library function compares as unsigned |
-| Printing | signed; hex formatting shows the bits |
+| `<` `>` `<=` `>=` | signed |
+| Printing | signed |
+
+Comparing as unsigned and printing in hex need functions that don't exist yet. See [](open-questions.md).
 
 Shifting by 64 or more moves every bit out: `<<` gives `0`, and `>>` gives `0`, or `-1` for a negative number. Shifting by a negative amount is a runtime error.
 
@@ -144,6 +147,7 @@ At the start of a statement, `if` begins an `if` statement. Anywhere an expressi
 | two `string`s | they contain the same bytes |
 | an optional and `nil` | the optional holds no value |
 | two functions | they are the same function value |
+| two tables | they are the same table: two tables with the same contents are different tables |
 
 Comparing values of different types, such as `0 == false`, is a type error: it could never be true. So is comparing `nil` with a type that isn't optional, such as `1 != nil`.
 

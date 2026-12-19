@@ -112,7 +112,7 @@ A name is only a shorter way to write the type: any record with the same fields,
 | `+` `-` `*` `%` | at least one `double` | `double` |
 | `/` | any numbers | `double` |
 
-An `int` can be used anywhere a `double` is expected, and is converted. The opposite loses the fraction, so it's never done on its own: a `double` has to be converted with a function that says how to round, such as `floor (x)` or `round (x)`.
+An `int` can be used anywhere a `double` is expected, and is converted. The opposite loses the fraction, so it's never done on its own: a `double` has to be converted with a function that says how to round. Those functions don't exist yet: see [](open-questions.md).
 
 ```
 var gain: double = 1    # fine: 1 becomes 1.0
@@ -338,7 +338,7 @@ Since every type is known before the program runs, a value doesn't have to carry
 That's where much of the speed comes from:
 
 - **No checks while running.** Adding two `double`s is one machine instruction, because nothing has to check that they really are `double`s.
-- **Packed arrays.** An array of `double`s is laid out exactly like an array of `double`s in C++, so a buffer of audio samples can be passed between a script and its host without copying, and the processor can work on several elements at once.
+- **Packed arrays.** An array of `double`s is laid out exactly like an array of `double`s in C++, so the processor can work on several elements at once. The same layout is what would let a host hand a script a block of audio samples without copying it: see Buffers in [](open-questions.md).
 - **Fixed fields.** Reading `voice.freq` reads memory at a fixed position in the record, without looking the name up.
 
 ## Still Open
@@ -348,4 +348,4 @@ These parts of the design aren't decided yet. Each is described on [](open-quest
 - **Memory management with static types:** keeping the tracing garbage collector, or freeing memory at known points instead
 - **An `any` type**, for values whose type is only known while running
 - **Generic functions**, which work on arrays and maps of any element type
-- **Native compilation:** when and how scripts are compiled to machine code
+- **Native compilation in a host:** compiling scripts while a host runs, or into a library a host is built with

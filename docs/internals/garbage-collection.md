@@ -110,7 +110,7 @@ The interpreter doesn't push values that it only holds while allocating, because
 
 ## Strings in the Program
 
-The syntax tree holds strings too: string literals, and the field names in `t.name`. The tree isn't a root, so the parser makes these strings **fixed**, and the collector never frees them. They live as long as the interpreter.
+The syntax tree holds strings too: string literals, and the field names in `t.name`. The tree isn't a root, so the parser makes these strings **fixed**, and the collector never frees them. They live as long as the state.
 
 The same goes for the names of global variables. Strings made while the script runs, like the result of `"a" .. 1`, aren't fixed, and are freed like any other garbage.
 

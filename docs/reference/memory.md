@@ -1,6 +1,6 @@
 # Memory Management
 
-Memory is managed by a **tracing garbage collector**. A script never frees anything itself. Strings, tables and functions are freed by the collector once nothing can reach them any more, and an object that can still be reached is never freed.
+Memory is managed by a **tracing garbage collector**. A script never frees anything itself. This page describes the interpreter's collector. A compiled program has one of its own, which works the same way but collects at 4 MB rather than 256 KB, and no host controls it: see [](../internals/garbage-collection.md#in-compiled-programs). Strings, tables and functions are freed by the collector once nothing can reach them any more, and an object that can still be reached is never freed.
 
 ## What Can Be Reached
 
@@ -17,7 +17,7 @@ Everything else is garbage. Two tables that refer to each other, but that nothin
 ```lui
 var keep = { "kept" }
 
-function make()
+function make(): int
     var temp = { "made", "then dropped" }
     return len (temp)
 end

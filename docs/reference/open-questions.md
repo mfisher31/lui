@@ -1,13 +1,14 @@
 # Open Questions
 
 - **Integer division:** an operator, `//`, rounding down (`-7 // 2` is `-4`); or a function, `div (a, b)`, truncating toward zero to match `%`
+- **Math functions:** built-in functions for what the operators don't cover: powers (`pow (x, y)`), turning a `double` into an `int` with a choice of rounding (`floor`, `round`), comparing `int`s as unsigned, and writing an `int` in hex. Which ones are built in, and whether they're grouped in a module, such as `math`
 - **String literals:** more escape sequences, such as `\0`, `\r` and `\x41`; and whether single quotes are also allowed
 - **Short string length:** the cut-off for interning
 - **Coroutine syntax:** library functions (`coroutine.create`, `coroutine.resume`, `coroutine.yield`) or keywords built into the language (such as `yield`); and whether promises get an `await` keyword
-- **Native compilation:** how scripts are compiled to machine code, once they have [static types](static-types.md):
-  - a code generator such as LLVM, which turns typed code into optimized machine code, and can process several array elements at once by itself. It's a large dependency, so it would be a build option, with the interpreter always available
+- **Native compilation in a host:** `lui --compile` compiles a script, and the modules it imports, into a program of its own: Lui writes LLVM IR, and `clang++` builds it. A host can't run compiled code yet. Open:
   - **just in time:** compiling inside the host when a script loads, on a thread other than the audio thread, while the interpreter runs the script until the compiled code is ready. Some platforms don't allow it: iOS never does, and on macOS the host app needs permission, which a plugin gets only if the app it runs in has it
   - **ahead of time:** compiling scripts to a library when the host is built, so the host doesn't contain the code generator. It works everywhere, but scripts can't be changed while the host runs
+  - linking the LLVM libraries instead of running `clang++`, which compiling just in time would need. They're a large dependency, so they would be a build option, with the interpreter always available
   - whether a bytecode virtual machine is still needed alongside the interpreter and compiled code
 - **Variable arguments:** a `...` parameter that collects extra arguments, expands into a call's argument list to forward them, and is read with count and index functions, without allocating; a named rest parameter (`...rest`) holding the extra arguments as a table, which allocates on every call; or both. Also whether `...` and multiple return values (`return a, b`) come together
 - **Methods and `self`:** how a function called through a table, as in `c.add (5)`, gets that table:

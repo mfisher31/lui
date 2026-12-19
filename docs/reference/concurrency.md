@@ -1,6 +1,6 @@
 # Concurrency
 
-**Status:** planned. Coroutines, threads and promises all depend on functions, which don't exist yet.
+**Status:** planned. Nothing on this page is built yet, apart from states themselves: any number of `lui::State`s can exist, each used by one thread at a time.
 
 ## Coroutines
 
