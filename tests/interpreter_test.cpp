@@ -804,8 +804,13 @@ TEST (Interpreter, ArgumentsAreEvaluatedLeftToRight) {
     EXPECT_EQ (run ("function f (x: int): int print (x) return x end print (f (1), f (2))"), "1\n2\n1\t2\n");
 }
 
-TEST (Interpreter, ExpressionStatementDiscardsItsValue) {
-    EXPECT_EQ (run ("var x = 1 x + 2"), "");
+TEST (Interpreter, ACallStatementDiscardsItsValue) {
+    EXPECT_EQ (run ("function f(): int return 1 end f()"), "");
+}
+
+TEST (Interpreter, AStatementThatsOnlyAnExpressionHasToBeACall) {
+    EXPECT_EQ (run_error ("var x = 1 x + 2"), "error:1:11 a statement that's only an expression has to be a call, as in print (x)");
+    EXPECT_EQ (run_error ("var x = 1\nprint x"), "error:2:1 a statement that's only an expression has to be a call, as in print (x)");
 }
 
 // ---------------------------------------------------------------------------

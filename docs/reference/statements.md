@@ -6,13 +6,15 @@ A semicolon after a statement is optional, and any number of them may appear bet
 
 ```
 var x = 1
-print x
-var y = 2; print y
+print (x)
+var y = 2; print (y)
 ```
 
 Newlines have no meaning, so a statement can span several lines.
 
 A semicolon separates statements that could otherwise read as one, such as a statement followed by one that starts with `(`.
+
+A statement that's only an expression has to be a call, such as `print (x)`. Any other expression on its own, such as `x + 1`, is an error, since its value would be thrown away.
 
 ## Comments
 
@@ -44,7 +46,7 @@ type Filter = (double) -> double
 var halve: Filter = function (x: double): double return x / 2 end
 ```
 
-A `type` declaration has to be at the top level of the script.
+A `type` declaration has to be at the top level of a file.
 
 ## Assignment
 
@@ -75,11 +77,11 @@ A `type` declaration has to be at the top level of the script.
 
 ```
 if x < 0 then
-    print "negative"
+    print ("negative")
 elseif x == 0 then
-    print "zero"
+    print ("zero")
 else
-    print "positive"
+    print ("positive")
 end
 ```
 
@@ -108,6 +110,8 @@ end
 ## Recursion
 
 A function can call itself, directly or through other functions. Calls nested too deeply are a runtime error, `stack overflow`, and the script stops instead of crashing the program running it. How deep calls can go depends on the stack of the thread running the script. A thread with a smaller stack allows fewer nested calls.
+
+A compiled program doesn't check yet: calls nested too deeply crash it.
 
 ## Nesting
 

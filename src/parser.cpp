@@ -395,9 +395,14 @@ StmtPtr Parser::statement_node() {
     // statement such as a call. Parse the expression first; an assignment
     // operator after it decides which, and what it assigns to.
     if (_current.type == Token::identifier) {
-        auto expr = expression();
+        const uint32_t at = _current.position;
+        auto expr         = expression();
         if (assignment_operator (_current.type))
             return assignment (std::move (expr));
+        // Any other expression would be worked out and thrown away. `print x`
+        // is two of them, `print` and `x`, and does nothing.
+        if (! std::holds_alternative<Call> (expr->node))
+            fail_at (at, "a statement that's only an expression has to be a call, as in print (x)");
         return make_stmt<ExprStmt> (std::move (expr));
     }
 
