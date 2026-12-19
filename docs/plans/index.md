@@ -6,4 +6,5 @@ Designs for parts of Lui that aren't built yet. Each plan says what the part is 
 :maxdepth: 1
 
 ffi
+editor-support
 ```
