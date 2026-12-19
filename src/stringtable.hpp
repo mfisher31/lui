@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Fisher
+// SPDX-License-Identifier: ISC
+
 #pragma once
 
 // Not named string.hpp: with src/ on the include path, that name would hide <string>.

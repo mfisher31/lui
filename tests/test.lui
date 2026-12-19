@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
 # A tour of everything Lui can do so far. Run it with the interpreter:
 #     build/lui tests/test.lui
 # or compile it and run the binary, which prints the same:

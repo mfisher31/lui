@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Fisher
+// SPDX-License-Identifier: ISC
+
 #include <compare>
 #include <cstdint>
 #include <cstddef>

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Fisher
+// SPDX-License-Identifier: ISC
+
 // Uses only the public API: this file is built with include/ and not src/ on
 // its include path, so it can't reach anything a host can't.
 

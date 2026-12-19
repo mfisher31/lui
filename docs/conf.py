@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
 # Sphinx configuration for the Lui documentation.
 # Build: pip install -r docs/requirements.txt && sphinx-build -b html docs docs/_build/html
 

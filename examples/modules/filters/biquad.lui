@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
 # filters/biquad.lui: a module. Other files import it as filters.biquad.
 # Only the names marked `export` can be used from outside this file.
 

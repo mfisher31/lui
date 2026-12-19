@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
 sphinx>=7
 myst-parser>=2
 furo

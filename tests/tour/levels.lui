@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
 # A module for the tour in tests/test.lui, which imports it as tour.levels
 
 export type Level = { name: string, gain: double }

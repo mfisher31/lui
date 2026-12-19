@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
 # Runs an example and checks it prints what its expected.txt says.
 #
 #   cmake -DLUI=<lui> -DEXAMPLE=<folder> [-DBINARY=<path>] -P run_example.cmake

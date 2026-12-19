@@ -2,13 +2,22 @@
 
 A small, statically typed scripting language for realtime audio and user interfaces, written in C++20. Unreleased: there are no old versions to stay compatible with.
 
+## Production
+
+Lui is a professional, production code base. It's built to be installed, packaged by Linux distributions, and embedded in other projects as a CMake subproject, so everything has to hold up in all three.
+
+- Every CMake target, option and cache variable starts with `lui` so it can't clash with a parent project's: targets are `lui-core`, `lui-docs`; options and variables are `LUI_BUILD_TESTS`, `LUI_SPHINX_BUILD`.
+- Never change CMake state a parent project shares, such as global compile flags. Tests, examples and docs build by default only when Lui is the top-level project.
+- Every file states its copyright and license for REUSE: a two-line SPDX header (`SPDX-FileCopyrightText: 2026 Michael Fisher`, `SPDX-License-Identifier: ISC`) where the file can hold a comment, otherwise an entry in `REUSE.toml`. `reuse lint` passes.
+- Lui is ISC. `src/runtime/` is 0BSD, because every compiled program contains it, so distributing one needs no notice. Keep code that ends up in compiled programs there.
+
 ## Build and Test
 
 ```sh
 cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build -j8
-cmake --build build --target docs   # HTML in build/docs/html; needs docs/.venv
+cmake --build build --target lui-docs   # HTML in build/docs/html; needs docs/.venv
 python3 scripts/format.py    # clang-format src/; run before committing
 ```
 
@@ -17,7 +26,8 @@ python3 scripts/format.py    # clang-format src/; run before committing
 ## Layout
 
 - `include/lui/`: the public API for hosts, such as `lui::State`
-- `src/`: the implementation: scanner, parser, resolver, type checker, syntax tree, state, garbage collector, tree-walking interpreter
+- `src/`: the implementation: scanner, parser, resolver, type checker, syntax tree, state, garbage collector, tree-walking interpreter, compiler
+- `src/runtime/`: the runtime library built into every compiled program
 - `tests/`: GoogleTest, one file per component
 - `examples/`: one folder per example, each a `main.lui` and the `expected.txt` it prints; ctest runs and compiles each
 - `docs/`: Sphinx with MyST Markdown

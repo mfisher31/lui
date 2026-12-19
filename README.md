@@ -30,7 +30,7 @@ The guide, the language reference and the C++ API are in [docs/](docs/index.md).
 ```sh
 python3 -m venv docs/.venv
 docs/.venv/bin/pip install -r docs/requirements.txt
-cmake --build build --target docs
+cmake --build build --target lui-docs
 ```
 
 The first two lines set up Sphinx, the tool that builds the docs, and only need to run once. Then open `build/docs/html/index.html`.
@@ -38,3 +38,11 @@ The first two lines set up Sphinx, the tool that builds the docs, and only need 
 ## Editor Support
 
 [editors/vscode/](editors/vscode/) has syntax highlighting for VSCode.
+
+## License
+
+Lui is under the [ISC license](LICENSE): use it, change it and share it for any purpose. Scripts written in Lui, and what they make, are your own, and owe Lui nothing. A copy of Lui's own code, such as an app that embeds Lui, keeps the copyright notice.
+
+Programs built with `lui --compile` contain Lui's runtime library, from `src/runtime/`. It's under the [0BSD license](LICENSES/0BSD.txt), which needs no notice, so a compiled program can be shared with no notice at all.
+
+Each file states its license in the [REUSE](https://reuse.software) format: `reuse lint` checks them.

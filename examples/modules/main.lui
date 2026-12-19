@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
 # An example of modules. Run it from the top of the repository with:
 #     build/lui examples/modules/main.lui
 # It imports filters/biquad.lui, next to this file. See docs/reference/modules.md.
