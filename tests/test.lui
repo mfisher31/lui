@@ -52,6 +52,11 @@ elseif level > 0.1 then
 else
     print ("quiet")
 end
+var loudness = if level > 0.5 then "loud" elseif level > 0.1 then "medium" else "quiet"
+print (loudness)
+var muted = true
+var gain: double = if muted then 0 else level   # the 0 becomes a double
+print (gain)
 
 print ("== scope ==")
 var shadowed = "outer"
@@ -158,6 +163,7 @@ if maybe != nil then
     print (maybe + 1)                           # maybe is an int here
 end
 print (maybe != nil and maybe > 5)              # and the right side of `and`
+print (if maybe != nil then maybe * 2 else 0)   # and the branches of a conditional
 
 function or_zero (value: int?): int
     if value == nil then

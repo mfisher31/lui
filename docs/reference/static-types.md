@@ -140,6 +140,7 @@ Working out that an optional holds a value is called **narrowing**: inside the `
 
 - inside `if x != nil then`, and in the `else` of `if x == nil then`
 - on the right of `and` and `or`: `x != nil and x > 3` is fine, and so is `x == nil or x > 3`
+- in the branches of a conditional expression: `if x != nil then x * 2 else 0`
 - after an `if` that leaves when the value is missing, with `return`, `break` or `continue`:
 
 ```

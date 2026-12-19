@@ -458,11 +458,14 @@ private:
     // Expressions
 
     // `expected` is the type the value is going to be stored as, if that's
-    // known. Only a table constructor uses it: `{}` has no type of its own,
-    // and `{ 1, 2 }` stored as a [double] makes doubles.
+    // known. A table constructor uses it, since `{}` has no type of its own,
+    // and `{ 1, 2 }` stored as a [double] makes doubles. So does a
+    // conditional, whose branches only have to fit it.
     TypeRef check (const Expr& expr, TypeRef expected = nullptr) {
         if (const auto* table = std::get_if<TableConstructor> (&expr.node))
             expr.type = table_constructor (*table, expr, expected != nullptr ? base (expected) : nullptr);
+        else if (const auto* node = std::get_if<Conditional> (&expr.node))
+            expr.type = conditional (*node, expr, expected);
         else
             expr.type = std::visit ([&] (const auto& node) { return (*this) (node, expr); }, expr.node);
         return expr.type;
@@ -602,6 +605,36 @@ private:
         if (l->kind != Type::boolean || r->kind != Type::boolean)
             fail (expr.where, which + " needs two bools, not " + a (l) + " and " + a (r));
         return _types.boolean();
+    }
+
+    TypeRef operator() (const Conditional& node, const Expr& expr) { return conditional (node, expr, nullptr); }
+
+    // `if c then a else b`. Each branch knows what the condition being true,
+    // or false, says about its variables. The branches give the same type,
+    // or both fit the type the value is stored as: `if c then 0 else 0.5`
+    // stored as a double, or `if c then name else nil` as a string?.
+    TypeRef conditional (const Conditional& node, const Expr& expr, TypeRef expected) {
+        condition (*node.condition);
+        TypeRef then;
+        {
+            const Narrowing narrowed { *this, non_nil (*node.condition, true) };
+            then = value (*node.then, expected);
+        }
+        TypeRef otherwise;
+        {
+            const Narrowing narrowed { *this, non_nil (*node.condition, false) };
+            otherwise = value (*node.otherwise, expected);
+        }
+        node.then_to_double      = false;
+        node.otherwise_to_double = false;
+        if (then == otherwise)
+            return then;
+        if (expected != nullptr && assignable (then, expected) && assignable (otherwise, expected)) {
+            node.then_to_double      = to_double (then, expected);
+            node.otherwise_to_double = to_double (otherwise, expected);
+            return expected;
+        }
+        fail (expr.where, "both branches have to give the same type, not " + a (then) + " and " + a (otherwise));
     }
 
     TypeRef operator() (const Function& node, const Expr&) {

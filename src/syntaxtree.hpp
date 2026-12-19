@@ -113,6 +113,17 @@ struct Logical {
     ExprPtr rhs;
 };
 
+// `if c then a else b`: gives a when the condition is true and b when it's
+// false, working out only that one. `elseif` is a Conditional in `otherwise`.
+struct Conditional {
+    ExprPtr condition;
+    ExprPtr then;
+    ExprPtr otherwise;
+    // An int branch is converted to double (set by the type checker)
+    mutable bool then_to_double { false };
+    mutable bool otherwise_to_double { false };
+};
+
 // `function (a: A, b: B): R ... end`: makes a function value
 struct Function {
     std::vector<std::string> args;      // the parameter names, in order
@@ -157,7 +168,7 @@ struct Call {
     std::vector<ExprPtr> args;
 };
 
-using ExprNode = std::variant<Literal, Unary, Binary, Logical, Function, TableConstructor, Call, Index, Variable>;
+using ExprNode = std::variant<Literal, Unary, Binary, Logical, Conditional, Function, TableConstructor, Call, Index, Variable>;
 
 struct Expr {
     ExprNode node;

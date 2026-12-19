@@ -38,6 +38,7 @@ struct ChildHeight {
     uint32_t operator() (const Unary& u) const { return height (u.operand); }
     uint32_t operator() (const Binary& b) const { return tallest (b.lhs, b.rhs); }
     uint32_t operator() (const Logical& l) const { return tallest (l.lhs, l.rhs); }
+    uint32_t operator() (const Conditional& c) const { return tallest (c.condition, c.then, c.otherwise); }
     uint32_t operator() (const Index& i) const { return tallest (i.object, i.key); }
     uint32_t operator() (const Function& f) const { return height (f.body); }
     uint32_t operator() (const Call& c) const {
@@ -144,6 +145,7 @@ bool starts_expression (Token::Type type) {
         case Token::kw_false:
         case Token::kw_nil:
         case Token::kw_function:
+        case Token::kw_if:
         case Token::lbrace:
         case Token::lparen:
         case Token::subtract:
@@ -789,6 +791,24 @@ ExprPtr Parser::call() {
     }
 }
 
+// if c then a (elseif c then b)* else d. There's no `end`: the `else` branch
+// is a whole expression, so it reaches as far right as it can.
+ExprPtr Parser::conditional() {
+    const uint32_t at = _current.position;
+    advance(); // `if` or `elseif`
+    auto condition = expression();
+    expect (Token::kw_then, "'then' after the condition");
+    auto then = expression();
+    ExprPtr otherwise;
+    if (_current.type == Token::kw_elseif) {
+        otherwise = conditional();
+    } else {
+        expect (Token::kw_else, "'else': a conditional expression needs one, so it always has a value");
+        otherwise = expression();
+    }
+    return make_expr<Conditional> (at, std::move (condition), std::move (then), std::move (otherwise));
+}
+
 ExprPtr Parser::primary() {
     const uint32_t at = _current.position;
     if (_current.type == Token::number) {
@@ -822,6 +842,9 @@ ExprPtr Parser::primary() {
         expect (Token::rparen, "closing ')'");
         return expr;
     }
+
+    if (_current.type == Token::kw_if)
+        return conditional();
 
     if (_current.type == Token::identifier) {
         std::string name { _current.lexeme };

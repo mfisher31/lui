@@ -286,6 +286,13 @@ public:
         return static_cast<bool> (evaluate (*l.rhs));
     }
 
+    // Only the chosen branch is evaluated
+    Value operator() (const Conditional& node) {
+        if (static_cast<bool> (evaluate (*node.condition)))
+            return node.then_to_double ? as_double (evaluate (*node.then)) : evaluate (*node.then);
+        return node.otherwise_to_double ? as_double (evaluate (*node.otherwise)) : evaluate (*node.otherwise);
+    }
+
     // The left side stays on the stack while the right is evaluated. Rooting
     // every value, objects or not, is faster than checking which it is.
     Value operator() (const Binary& b) {

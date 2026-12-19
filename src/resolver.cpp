@@ -125,6 +125,12 @@ public:
         expression (*node.rhs);
     }
 
+    void operator() (Conditional& node) {
+        expression (*node.condition);
+        expression (*node.then);
+        expression (*node.otherwise);
+    }
+
     void operator() (Call& node) {
         expression (*node.callee);
         for (auto& arg : node.args)

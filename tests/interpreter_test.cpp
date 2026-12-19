@@ -533,6 +533,21 @@ TEST (Interpreter, OrShortCircuits) {
     EXPECT_EQ (run_error ("print (false or 1 % 0 == 0)"), "integer remainder by zero");
 }
 
+TEST (Interpreter, AConditionalGivesTheChosenBranch) {
+    EXPECT_EQ (run ("var muted = false var gain = if muted then 0.0 else 0.75 print (gain)"), "0.75\n");
+    EXPECT_EQ (run ("function sign (x: int): int return if x < 0 then -1 elseif x > 0 then 1 else 0 end print (sign (-5), sign (0), sign (9))"),
+               "-1\t0\t1\n");
+    EXPECT_EQ (run ("print (if true then 1 else 2 + 10, (if false then 1 else 2) + 10)"), "1\t12\n");
+    EXPECT_EQ (run ("print (\"n is \" .. if 3 % 2 == 0 then \"even\" else \"odd\")"), "n is odd\n");
+}
+
+TEST (Interpreter, AConditionalEvaluatesOnlyOneBranch) {
+    // The other branch would be an error if it were evaluated
+    EXPECT_EQ (run ("print (if true then 1 else 1 % 0)"), "1\n");
+    EXPECT_EQ (run ("print (if false then 1 % 0 else 2)"), "2\n");
+    EXPECT_EQ (run ("print (if false then 1 elseif true then 2 else 1 % 0)"), "2\n");
+}
+
 TEST (Interpreter, AndOrPrecedence) {
     EXPECT_EQ (run ("print (true or false and false)"), "true\n");     // true or (false and false)
     EXPECT_EQ (run ("print ((true or false) and false)"), "false\n");

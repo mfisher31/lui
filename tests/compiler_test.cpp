@@ -111,6 +111,32 @@ TEST (Compiler, AndOrShortCircuit) {
     EXPECT_SAME ("print (true and false, false or true, not true, false and 1 % 0 == 0, true or 1 % 0 == 0)");
 }
 
+TEST (Compiler, Conditionals) {
+    EXPECT_SAME (R"(
+        var muted = false
+        var level = 0.75
+        print (if muted then 0.0 else level)
+        function sign (x: int): int
+            return if x < 0 then -1 elseif x > 0 then 1 else 0
+        end
+        print (sign (-5), sign (0), sign (9))
+        print (if true then 1 else 1 % 0, if false then 1 % 0 else 2)
+        var g: double = if muted then 0 else 0.5
+        print (g)
+        var name: string? = nil
+        print (if name != nil then name else "none")
+        name = "lui"
+        var shown: string? = if muted then nil else name
+        print (shown)
+        function parity (n: int): string
+            return "n is " .. if n % 2 == 0 then "even" else "odd"
+        end
+        print (parity (3), parity (4))
+        var t: [int] = if muted then {} else { 1, 2, 3 }
+        print (len (t))
+    )");
+}
+
 TEST (Compiler, RuntimeErrors) {
     EXPECT_SAME ("print (1) print (1 % 0) print (2)");
     EXPECT_SAME ("print (1 << -1)");

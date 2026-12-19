@@ -21,7 +21,6 @@ Type errors, such as applying an operator to a type it doesn't support, are foun
 | `int` | 64-bit signed integer |
 | `double` | 64-bit floating point |
 | `string` | Immutable sequence of bytes |
-| `buffer` | Mutable, growable sequence of bytes |
 | `table` | An array, map or record: see [](static-types.md#tables) |
 
 There is no separate unsigned integer or byte type. An `int` holds any 64-bit pattern, and a byte is an `int` from 0 to 255 (see [Bitwise operations](#bitwise-operations)).
@@ -128,6 +127,8 @@ var sign = if x < 0 then -1 elseif x > 0 then 1 else 0
 - `elseif` chains further conditions.
 - Only the chosen branch is evaluated.
 - The condition has to be a `bool`, and both branches have to give values of the same type.
+- When the value is stored where its type is already known, such as a variable with a written type, a function's result or an argument, each branch only has to fit that type. In `var gain: double = if muted then 0 else level`, the `0` is an `int`, and it's stored as `0.0`. In `var name: string? = if found then key else nil`, one branch is a `string` and the other is `nil`, and both fit a `string?`.
+- The condition narrows optionals in each branch, the same way an `if` statement does: `if name != nil then name else "none"` is a `string`. See [](static-types.md#optional-types-and-nil).
 - There is no `end`. The `else` branch extends as far right as possible, so `if c then a else b + 1` means `if c then a else (b + 1)`. Use brackets to end it sooner: `(if c then a else b) + 1`.
 
 At the start of a statement, `if` begins an `if` statement. Anywhere an expression is expected, it begins a conditional expression.
@@ -183,8 +184,3 @@ A number on either side is converted to text, written the same way `print` write
 
 `+` never concatenates: `"a" + "b"` is a type error.
 
-## Buffers
-
-A buffer is a **mutable**, growable sequence of bytes, used for building strings and for binary data. Appending writes into spare capacity, and a buffer can be converted to a string.
-
-A buffer can reserve capacity ahead of time, and can be cleared without freeing its memory. Appending within reserved capacity, and clearing, never allocate.

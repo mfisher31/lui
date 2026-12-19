@@ -503,6 +503,8 @@ bool makes_objects (const Expr& expr) {
                 return node.op == Token::concat || makes_objects (node.lhs) || makes_objects (node.rhs);
             else if constexpr (std::is_same_v<Node, Logical>)
                 return makes_objects (node.lhs) || makes_objects (node.rhs);
+            else if constexpr (std::is_same_v<Node, Conditional>)
+                return makes_objects (node.condition) || makes_objects (node.then) || makes_objects (node.otherwise);
             else if constexpr (std::is_same_v<Node, Unary>)
                 return makes_objects (node.operand);
             else if constexpr (std::is_same_v<Node, Function>)
@@ -513,8 +515,10 @@ bool makes_objects (const Expr& expr) {
                 return makes_objects (node.callee) || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return makes_objects (arg); });
             else if constexpr (std::is_same_v<Node, Index>)
                 return makes_objects (node.object) || makes_objects (node.key);
-            else
-                return false; // a literal, or a variable
+            else {
+                static_assert (std::is_same_v<Node, Literal> || std::is_same_v<Node, Variable>);
+                return false;
+            }
         },
         expr.node);
 }
@@ -559,14 +563,19 @@ bool calls (const Expr& expr) {
                 return node.callee->type->kind != Type::builtin || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return calls (arg); });
             else if constexpr (std::is_same_v<Node, Binary> || std::is_same_v<Node, Logical>)
                 return calls (node.lhs) || calls (node.rhs);
+            else if constexpr (std::is_same_v<Node, Conditional>)
+                return calls (node.condition) || calls (node.then) || calls (node.otherwise);
             else if constexpr (std::is_same_v<Node, Unary>)
                 return calls (node.operand);
             else if constexpr (std::is_same_v<Node, Index>)
                 return calls (node.object) || calls (node.key);
             else if constexpr (std::is_same_v<Node, TableConstructor>)
                 return std::ranges::any_of (node.entries, [] (const TableConstructor::Entry& entry) { return calls (entry.key) || calls (entry.value); });
-            else
-                return false; // a literal, a variable, or a function, whose body doesn't run yet
+            else {
+                // A function's body doesn't run until it's called
+                static_assert (std::is_same_v<Node, Literal> || std::is_same_v<Node, Variable> || std::is_same_v<Node, Function>);
+                return false;
+            }
         },
         expr.node);
 }
@@ -616,6 +625,10 @@ void assigned_globals (const ExprPtr& expr, std::set<std::string>& names) {
             } else if constexpr (std::is_same_v<Node, Binary> || std::is_same_v<Node, Logical>) {
                 assigned_globals (node.lhs, names);
                 assigned_globals (node.rhs, names);
+            } else if constexpr (std::is_same_v<Node, Conditional>) {
+                assigned_globals (node.condition, names);
+                assigned_globals (node.then, names);
+                assigned_globals (node.otherwise, names);
             } else if constexpr (std::is_same_v<Node, Unary>) {
                 assigned_globals (node.operand, names);
             } else if constexpr (std::is_same_v<Node, Index>) {
@@ -626,6 +639,8 @@ void assigned_globals (const ExprPtr& expr, std::set<std::string>& names) {
                     assigned_globals (entry.key, names);
                     assigned_globals (entry.value, names);
                 }
+            } else {
+                static_assert (std::is_same_v<Node, Literal> || std::is_same_v<Node, Variable>);
             }
         },
         expr->node);
@@ -1557,6 +1572,26 @@ private:
         end_block ("br label %" + after);
         label (after);
         return { emit_value (std::format ("phi i1 [ {}, %{} ], [ {}, %{} ]", is_and ? "false" : "true", lhs_from, rhs.text, rhs_from)), expr.type };
+    }
+
+    // Only the chosen branch is worked out. Each gives its value as the
+    // conditional's type: an int as a double, or a string as a string?.
+    Operand operator() (const Conditional& node, const Expr& expr) {
+        const auto then_label      = new_label ("if.then");
+        const auto otherwise_label = new_label ("if.else");
+        const auto after           = new_label ("if.end");
+        const auto test            = expression (*node.condition);
+        end_block (std::format ("br i1 {}, label %{}, label %{}", test.text, then_label, otherwise_label));
+        label (then_label);
+        const auto then      = convert (expression (*node.then), expr.type);
+        const auto then_from = _fn.block;
+        end_block ("br label %" + after);
+        label (otherwise_label);
+        const auto otherwise      = convert (expression (*node.otherwise), expr.type);
+        const auto otherwise_from = _fn.block;
+        end_block ("br label %" + after);
+        label (after);
+        return { emit_value (std::format ("phi {} [ {}, %{} ], [ {}, %{} ]", ir_type (expr.type, expr.where), then.text, then_from, otherwise.text, otherwise_from)), expr.type };
     }
 
     Operand operator() (const Binary& node, const Expr& expr) {

@@ -133,6 +133,31 @@ TEST (Parser, UnaryWithoutOperandIsAnError) {
 // ---------------------------------------------------------------------------
 // String literals
 
+TEST (Parser, AConditionalsElseReachesAsFarRightAsItCan) {
+    // if c then 1 else 2 + 3 is if c then 1 else (2 + 3)
+    auto expr          = parse ("if c then 1 else 2 + 3");
+    const auto& node   = std::get<Conditional> (expr->node);
+    const auto& branch = std::get<Binary> (node.otherwise->node);
+    EXPECT_EQ (branch.op, Token::add);
+
+    // Brackets end it sooner
+    auto grouped = parse ("(if c then 1 else 2) + 3");
+    EXPECT_TRUE (std::holds_alternative<Conditional> (std::get<Binary> (grouped->node).lhs->node));
+}
+
+TEST (Parser, ElseifIsAConditionalInTheElse) {
+    auto expr        = parse ("if a then 1 elseif b then 2 else 3");
+    const auto& node = std::get<Conditional> (expr->node);
+    const auto& rest = std::get<Conditional> (node.otherwise->node);
+    EXPECT_EQ (std::get<Literal> (rest.then->node).value.as_int(), 2);
+    EXPECT_EQ (std::get<Literal> (rest.otherwise->node).value.as_int(), 3);
+}
+
+TEST (Parser, AConditionalNeedsAnElse) {
+    EXPECT_EQ (parse_error ("if c then 1"), "error:1:12 expected 'else': a conditional expression needs one, so it always has a value, found end of input");
+    EXPECT_EQ (parse_error ("if c then 1 elseif d then 2"), "error:1:28 expected 'else': a conditional expression needs one, so it always has a value, found end of input");
+}
+
 TEST (Parser, StringLiteral) {
     Value v = literal ("\"hi\"");
     ASSERT_TRUE (v.is_string());
@@ -316,7 +341,8 @@ TEST (Parser, AnyStatementAfterReturnIsAnError) {
     EXPECT_EQ (program_error ("return 1 if x then end"), "error:1:10 'return' must be the last statement in its block");
     EXPECT_EQ (program_error ("return 1 function f() end"), "error:1:10 'return' must be the last statement in its block");
     EXPECT_EQ (program_error ("return while true do end"), "error:1:8 'return' must be the last statement in its block");
-    EXPECT_EQ (program_error ("return if x then end"), "error:1:8 'return' must be the last statement in its block");
+    // `if` after `return` begins a conditional expression: the value
+    EXPECT_EQ (program_error ("return if x then end"), "error:1:18 expected an expression, found 'end'");
     EXPECT_EQ (program_error ("while x do return 1 x = 2 end"), "error:1:21 'return' must be the last statement in its block");
 }
 

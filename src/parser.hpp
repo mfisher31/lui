@@ -85,6 +85,7 @@ private:
 
     ExprPtr expression();
     ExprPtr binary (int min_precedence);
+    ExprPtr conditional();
     ExprPtr unary();
     ExprPtr call();
     ExprPtr primary();

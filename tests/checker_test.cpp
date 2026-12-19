@@ -133,6 +133,26 @@ TEST (Checker, AnIntBecomesADoubleWhereOneIsExpected) {
     EXPECT_EQ (run ("var n: int? = 3 var d: double? = n print (d)"), "3.0\n");
 }
 
+TEST (Checker, AConditionalsBranchesGiveOneType) {
+    EXPECT_EQ (type_of ("if true then 1 else 2"), "int");
+    EXPECT_EQ (type_of ("if true then \"a\" elseif false then \"b\" else \"c\""), "string");
+    EXPECT_EQ (run ("print (if true then 1 else \"a\")"), "error:1:8 both branches have to give the same type, not an int and a string\n");
+    EXPECT_EQ (run ("print (if true then 1 else 0.5)"), "error:1:8 both branches have to give the same type, not an int and a double\n");
+    EXPECT_EQ (run ("var n: int? = 3 print (if n then 1 else 2)"), "error:1:27 a condition must be a bool, not an int?: compare it with nil, as in x != nil\n");
+}
+
+TEST (Checker, AConditionalsBranchesFitTheTypeItsStoredAs) {
+    EXPECT_EQ (run ("var g: double = if true then 0 else 0.5 print (g)"), "0.0\n");
+    EXPECT_EQ (run ("function f (c: bool): double return if c then 1 else 0.5 end print (f (true), f (false))"), "1.0\t0.5\n");
+    EXPECT_EQ (run ("var s: string? = if false then \"a\" else nil print (s)"), "nil\n");
+    EXPECT_EQ (run ("var t: [int] = if true then {} else { 1, 2 } print (len (t))"), "0\n");
+}
+
+TEST (Checker, AConditionNarrowsEachBranch) {
+    EXPECT_EQ (run ("function f (x: int?): int return if x != nil then x + 1 else 0 end print (f (4), f (nil))"), "5\t0\n");
+    EXPECT_EQ (run ("function f (x: int?): int return if x == nil then 0 else x * 2 end print (f (4), f (nil))"), "8\t0\n");
+}
+
 TEST (Checker, ADoubleNeverBecomesAnInt) {
     EXPECT_EQ (run ("var steps: int = 2.5"), "error:1:18 'steps' is an int, so it can't hold a double\n");
     EXPECT_EQ (run ("function f(): int return 1.0 end"), "error:1:26 'f' returns an int, not a double\n");

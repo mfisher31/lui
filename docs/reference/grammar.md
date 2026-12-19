@@ -35,6 +35,10 @@ call            → primary ( "(" arguments? ")" | "[" expression "]" | "." IDEN
 arguments       → expression ( "," expression )*
 primary         → NUMBER | STRING | "true" | "false" | "nil" | IDENTIFIER
                   | "(" expression ")" | "function" functionBody | table
+                  | conditional
+conditional     → "if" expression "then" expression
+                  ( "elseif" expression "then" expression )*
+                  "else" expression
 functionBody    → "(" parameters? ")" ( ":" type )? block "end"
 parameters      → parameter ( "," parameter )*
 parameter       → IDENTIFIER ":" type
@@ -68,5 +72,7 @@ In a type, `[T]` is an array, `[K: V]` a map, `{ ... }` a record, and `(A, B) ->
 | 11 | `*` `/` `%` | left | `multiplicative` |
 | 12 | unary `-` `~` `not` | right | `unary` |
 | 13 (highest) | calls `f (x)`, indexing `t[k]` and `t.name` | left | `call` |
+
+A conditional's last branch is a whole `expression`, so it reaches as far right as it can: `if c then a else b + 1` is `if c then a else (b + 1)`.
 
 A statement that's only an expression has to be a call, such as `print (x)`. `break` and `continue` have to be inside a loop in the same function. Comments, which run from `#` to the end of a line, can appear between any two tokens.
