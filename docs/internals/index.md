@@ -8,7 +8,7 @@ A program is parsed into a syntax tree, which the resolver and the type checker 
 | --- | --- | --- |
 | 1 | Tree-walking interpreter: runs the syntax tree directly | built: runs everything the type checker allows |
 | 2 | Bytecode virtual machine: the syntax tree is compiled to bytecode, which a register-based VM runs. Instructions name their operands' registers directly, such as `ADD r1, r2, r3` | planned |
-| 3 | Native compilation: the syntax tree is translated to LLVM IR, which clang builds into a binary | built: compiles everything the type checker allows, but doesn't check for stack overflow yet |
+| 3 | Native compilation: the syntax tree is translated to LLVM IR, which clang builds into a binary | built: compiles everything the type checker allows except calls to built-in modules' functions, and doesn't check for stack overflow yet |
 
 ```mermaid
 ---
@@ -56,6 +56,45 @@ After the resolver, a module's names are ordinary globals. The type checker, the
 The state loads modules (`src/state.cpp`). Before resolving a file, it loads each module the file imports: it reads the module's source, loads the modules that one imports, then resolves and type checks it. A list of the modules being loaded catches a circle: a module that's already on the list is importing itself, through the others. Loaded modules are kept by name, so each loads once, and they run in the order they finished loading, which puts each one after the modules it imports.
 
 Error messages show a name the way the file that declares it writes it: `'x'`, not `'broken.x'`.
+
+## Built-in Modules
+
+A built-in module is a module written in C++. Its parts are described in `src/builtins.hpp`, and the modules every state has are listed in `standard_library()`, in `src/library.cpp`.
+
+### Writing One
+
+A `BuiltinModule` is a name, a list of functions and a list of constants. Each function, a `BuiltinFunction`, has three parts:
+
+- **Its name** within the module: `twice` for `demo.twice`.
+- **Its type**, written as it is in Lui: `"(double) -> double"`. The state parses it with the parser and works out what it means with the type checker, so it's written the way scripts write types.
+- **The C++ the interpreter runs.** It gets the arguments as `Value`s of the types the type says, and returns the result. An `int` argument for a `double` parameter has already been converted.
+
+Put together, a module with one function:
+
+```cpp
+BuiltinModule demo_module() {
+    return { "demo", {
+        { "twice", "(double) -> double",
+          +[] (State::Impl&, std::span<const Value> args) -> Value { return args[0].as_double() * 2; } },
+    }, {} };
+}
+```
+
+Listing it in `standard_library()` gives it to every state. The `+` before the lambda turns it into a plain function pointer, which is what `call` holds.
+
+To **overload** a function, list its name again with another type. To add a **constant**, list a `BuiltinConstant`: a name and a `Value`, which has to be a `bool`, an `int` or a `double`.
+
+The state checks a module as it's added, and throws `std::logic_error` if a type doesn't parse or isn't a function type, if a name is both a function and a constant, or if a function is listed twice with the same type. These are mistakes in Lui's own C++, not in a script, so they're found the first time any state is made.
+
+### How Calls Work
+
+Adding a module loads it the way a module file is loaded, except that there's no code to check or run. The resolver sees it as one more loaded module, so `import`, `from` and renaming work as they do for files: `demo.twice` is a global named `demo.twice`.
+
+The type checker gives that global the type `builtin`, and keeps the list of its forms. A call to it is checked by choosing a form for its arguments, and the checker records the choice in the `Call` node, along with which arguments are `int`s to convert to `double`s. The interpreter sees the recorded function and calls it straight away, without looking anything up.
+
+A constant is a global holding its value in the interpreter. The compiler writes the value itself wherever the constant is used.
+
+Compiled programs can't call built-in functions yet, since the C++ is part of `lui`, not of the program. Once the compiler's runtime is a library that compiled programs link, each built-in function will also have a C symbol for compiled code to call.
 
 ## The State and the Engines
 

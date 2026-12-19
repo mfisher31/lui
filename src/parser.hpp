@@ -30,6 +30,9 @@ public:
     /** Parses a single expression without resolving its variables. */
     static ExprPtr expression_syntax (std::string_view code, StringTable& strings);
 
+    /** Parses a type on its own, such as "(double) -> int". */
+    static TypeExpr type_syntax (std::string_view code, StringTable& strings);
+
 private:
     Parser (std::string_view code, StringTable& strings);
     std::string_view _code;

@@ -26,6 +26,7 @@ add_library(luicore STATIC
     src/state.cpp
     src/checker.cpp
     src/compiler.cpp
+    src/library.cpp
 )
 # Hosts see only include/: src/ is the implementation
 target_include_directories(luicore PUBLIC include PRIVATE src)

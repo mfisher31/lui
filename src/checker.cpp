@@ -229,6 +229,10 @@ public:
         return check (expr);
     }
 
+    TypeRef type (const TypeExpr& written) {
+        return resolve (written);
+    }
+
 private:
     TypeTable& _types;
     const Globals& _globals;
@@ -517,6 +521,10 @@ private:
             return narrowed != nullptr ? narrowed : var->type;
         }
         if (const TypeRef type = find_global (node.name)) {
+            if (type->kind == Type::builtin && _globals.functions.contains (node.name))
+                fail (expr.where, "'" + shown (node.name) + "' is a built-in module's function, so it can only be called, as in " + shown (node.name) + " (x)");
+            if (const auto it = _globals.constants.find (node.name); it != _globals.constants.end())
+                node.constant = it->second;
             const auto it          = _narrowed_globals.find (node.name);
             const TypeRef narrowed = it != _narrowed_globals.end() ? known (it->second, true) : nullptr;
             return narrowed != nullptr ? narrowed : type;
@@ -677,12 +685,17 @@ private:
     }
 
     TypeRef operator() (const Call& node, const Expr& expr) {
+        const auto* named = std::get_if<lui::Variable> (&node.callee->node);
+        // A built-in function isn't a value, so its name is only looked up
+        if (named != nullptr && find_local (named->name) == nullptr) {
+            if (const TypeRef type = find_global (named->name); type != nullptr && type->kind == Type::builtin) {
+                node.callee->type = type;
+                return builtin (type->name, node, expr);
+            }
+        }
         const TypeRef callee = value (*node.callee);
-        const auto* named    = std::get_if<lui::Variable> (&node.callee->node);
         const auto name      = named != nullptr ? "'" + shown (named->name) + "'" : std::string ("this function");
 
-        if (callee->kind == Type::builtin)
-            return builtin (callee->name, node, expr);
         if (callee->kind != Type::function)
             fail (expr.where, a (callee) + " can't be called");
 
@@ -870,7 +883,76 @@ private:
                 fail (node.args[0]->where, "'len' takes a string or an array, not " + a (type) + (type->kind == Type::optional ? ": it might be nil, so check that it isn't first" : ""));
             return _types.integer();
         }
-        fail (expr.where, "the built-in function '" + name + "' has no type");
+        const auto it = _globals.functions.find (name);
+        if (it == _globals.functions.end())
+            fail (expr.where, "the built-in function '" + name + "' has no type");
+        return module_builtin (name, it->second, node, expr);
+    }
+
+    // A call to a built-in module's function: picks the overload the
+    // arguments fit, preferring one they fit exactly
+    TypeRef module_builtin (const std::string& name, const std::vector<Globals::Overload>& overloads, const Call& node, const Expr& expr) {
+        const Globals::Overload* chosen = nullptr;
+        if (overloads.size() == 1) {
+            // Only one: its parameters are the types the arguments are
+            // expected to have, as for any function
+            chosen             = &overloads.front();
+            const auto& params = chosen->type->items;
+            if (node.args.size() != params.size())
+                fail (expr.where, "'" + shown (name) + "' takes " + std::to_string (params.size()) + (params.size() == 1 ? " argument" : " arguments") + ", not " + std::to_string (node.args.size()));
+            for (std::size_t i = 0; i < params.size(); ++i) {
+                const TypeRef type = value (*node.args[i], params[i]);
+                if (! assignable (type, params[i]))
+                    fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of '" + shown (name) + "' must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
+            }
+        } else {
+            std::vector<TypeRef> args;
+            for (const auto& arg : node.args)
+                args.push_back (value (*arg));
+            const auto fits = [&] (const Globals::Overload& overload, bool exactly) {
+                const auto& params = overload.type->items;
+                if (params.size() != args.size())
+                    return false;
+                for (std::size_t i = 0; i < args.size(); ++i) {
+                    if (exactly ? args[i] != params[i] : ! assignable (args[i], params[i]))
+                        return false;
+                }
+                return true;
+            };
+            for (const bool exactly : { true, false }) {
+                for (const auto& overload : overloads) {
+                    if (! fits (overload, exactly))
+                        continue;
+                    if (chosen != nullptr)
+                        fail (expr.where, "'" + shown (name) + "' could be called as " + TypeTable::describe (chosen->type) + " or as " + TypeTable::describe (overload.type) + " with " + described (args) + ", so convert an argument to say which");
+                    chosen = &overload;
+                }
+                if (chosen != nullptr)
+                    break;
+            }
+            if (chosen == nullptr) {
+                std::string forms;
+                for (const auto& overload : overloads)
+                    forms += "\n    " + TypeTable::describe (overload.type);
+                fail (expr.where, "'" + shown (name) + "' can't be called with " + described (args) + ". It can be called as:" + forms);
+            }
+        }
+        node.builtin      = chosen->function;
+        node.builtin_type = chosen->type;
+        node.to_double.assign (node.args.size(), false);
+        for (std::size_t i = 0; i < node.args.size(); ++i)
+            node.to_double[i] = to_double (node.args[i]->type, chosen->type->items[i]);
+        return chosen->type->result;
+    }
+
+    // Argument types in a sentence: "(int, string)", or "no arguments"
+    static std::string described (const std::vector<TypeRef>& args) {
+        if (args.empty())
+            return "no arguments";
+        std::string text = "(";
+        for (std::size_t i = 0; i < args.size(); ++i)
+            text += (i > 0 ? ", " : "") + TypeTable::describe (args[i]);
+        return text + ")";
     }
 
     // Variables
@@ -1121,6 +1203,11 @@ void check (const Program& program, TypeTable& types, Globals& globals) {
 TypeRef check (const Expr& expr, TypeTable& types, const Globals& globals) {
     Checker checker { types, globals };
     return checker.expression (expr);
+}
+
+TypeRef resolve_type (const TypeExpr& written, TypeTable& types, const Globals& globals) {
+    Checker checker { types, globals };
+    return checker.type (written);
 }
 
 } // namespace checker

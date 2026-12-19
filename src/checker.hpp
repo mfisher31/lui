@@ -3,6 +3,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "builtins.hpp"
 #include "syntaxtree.hpp"
 #include "types.hpp"
 
@@ -23,6 +24,16 @@ namespace checker {
 struct Globals {
     std::unordered_map<std::string, TypeRef> variables;
     std::unordered_map<std::string, TypeRef> names;
+
+    // Built-in modules' functions and constants, by global name, such as
+    // math.floor. A function has one overload for each type it's listed
+    // with, and its variable's type is Type::builtin.
+    struct Overload {
+        const BuiltinFunction* function;
+        TypeRef type;
+    };
+    std::unordered_map<std::string, std::vector<Overload>> functions;
+    std::unordered_map<std::string, const Value*> constants;
 };
 
 /** Checks a whole program. */
@@ -31,6 +42,9 @@ void check (const Program& program, TypeTable& types, Globals& globals);
 /** Checks an expression run on its own, at the top level, and returns its
     type: TypeTable::none() if it's a call that gives no value. */
 TypeRef check (const Expr& expr, TypeTable& types, const Globals& globals);
+
+/** The type a written type means, with the type names in `globals`. */
+TypeRef resolve_type (const TypeExpr& written, TypeTable& types, const Globals& globals);
 
 } // namespace checker
 

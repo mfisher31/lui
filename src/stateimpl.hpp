@@ -16,6 +16,7 @@
 
 #include <lui/state.hpp>
 
+#include "builtins.hpp"
 #include "callstack.hpp"
 #include "checker.hpp"
 #include "closure.hpp"
@@ -168,6 +169,14 @@ struct State::Impl {
     std::vector<std::string> loading;                          // the modules being loaded, each imported by the one before
     std::unordered_set<std::string> builtins;                  // the names every file sees, such as print
     resolver::Imports script_imports;                          // what the code run directly has imported, kept between runs
+
+    /** Adds a module written in C++, which code can then import. It's
+        loaded straight away, so no file can have its name. Throws
+        std::logic_error if the module is malformed: a type that doesn't
+        parse or isn't a function type, a constant that isn't a bool, int or
+        double, or a name that's taken. */
+    void add_builtin_module (BuiltinModule module);
+    std::vector<std::unique_ptr<BuiltinModule>> builtin_modules; // each allocated on its own, since calls point into it
 
     // The last result of a run, kept from the collector until the next one
     Value result;

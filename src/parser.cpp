@@ -258,6 +258,14 @@ ExprPtr Parser::expression_syntax (std::string_view code, StringTable& strings) 
     return expr;
 }
 
+TypeExpr Parser::type_syntax (std::string_view code, StringTable& strings) {
+    Parser p { code, strings };
+    auto type = p.type_expression();
+    if (p._current.type != Token::end)
+        p.error ("end of type");
+    return type;
+}
+
 void Parser::advance() {
     _current = _scanner.next();
 }

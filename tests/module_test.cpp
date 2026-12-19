@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include "stateimpl.hpp"
+#include "testlib.hpp"
 
 using namespace lui;
 
@@ -35,6 +36,7 @@ namespace {
         { "broken", "export var x: int = \"no\"" },
         { "lonely", "export function f(): int return secret end" },
         { "same", "export var name = \"same\"" },
+        { "testlib", "print (\"the file runs\")" }, // the built-in module of this name is imported instead
     };
 
     // Runs each program in turn on one state, and returns what they printed,
@@ -43,6 +45,7 @@ namespace {
         std::ostringstream out;
         State state;
         state.set_output (out);
+        impl (state).add_builtin_module (test_builtin_module());
         impl (state).find_module = [] (const std::string& name) -> std::optional<std::string> {
             const auto it = sources.find (name);
             if (it == sources.end())
@@ -154,4 +157,85 @@ TEST (Module, AFailedModuleCanBeImportedAgainLater) {
     EXPECT_EQ (run ({ "import broken", "import broken" }),
                "error:1:1 in module broken: error:1:21 'x' is an int, so it can't hold a string\n"
                "error:1:1 in module broken: error:1:21 'x' is an int, so it can't hold a string\n");
+}
+
+// ---------------------------------------------------------------------------
+// Built-in modules
+
+TEST (Module, ABuiltInModuleIsImportedLikeAnyOther) {
+    EXPECT_EQ (run ("import testlib print (testlib.twice (3), testlib.half (3.0))"), "6\t1.5\n");
+    EXPECT_EQ (run ("import testlib as t print (t.twice (3))"), "6\n");
+    EXPECT_EQ (run ("from testlib import twice, size print (twice (size))"), "128\n");
+    EXPECT_EQ (run ("from testlib import half as h print (h (1.0))"), "0.5\n");
+}
+
+TEST (Module, ABuiltInModuleIsntInScopeWithoutAnImport) {
+    EXPECT_EQ (run ("print (twice (3))"), "error:1:8 undefined variable 'twice'\n");
+    EXPECT_EQ (run ("print (testlib.twice (3))"), "error:1:8 undefined variable 'testlib'\n");
+}
+
+TEST (Module, NoFileCanHaveABuiltInModulesName) {
+    EXPECT_EQ (run ("import testlib print (testlib.size)"), "64\n");
+}
+
+TEST (Module, TheOverloadTheArgumentsFitExactlyIsCalled) {
+    EXPECT_EQ (run ("from testlib import twice print (twice (3), twice (3.0))"), "6\t6.0\n");
+    EXPECT_EQ (run ("from testlib import twice var x: int = twice (3)"), "");
+    EXPECT_EQ (run ("from testlib import twice var x: int = twice (3.0)"), "error:1:46 'x' is an int, so it can't hold a double\n");
+}
+
+TEST (Module, AnIntIsGivenAsADoubleWhereThatsTheOnlyFit) {
+    EXPECT_EQ (run ("from testlib import half print (half (3))"), "1.5\n");
+    EXPECT_EQ (run ("from testlib import floor print (floor (7))"), "7.0\n");
+}
+
+TEST (Module, AnOverloadedCallThatFitsTwoWaysIsAnError) {
+    EXPECT_EQ (run ("from testlib import pick print (pick (1, 2.0), pick (1.0, 2))"), "1\t2\n");
+    EXPECT_EQ (run ("from testlib import pick print (pick (1, 2))"),
+               "error:1:38 'pick' could be called as (int, double) -> int or as (double, int) -> int with (int, int), so convert an argument to say which\n");
+}
+
+TEST (Module, ACallNoOverloadFitsListsThem) {
+    EXPECT_EQ (run ("from testlib import twice twice (\"a\")"),
+               "error:1:33 'twice' can't be called with (string). It can be called as:\n    (int) -> int\n    (double) -> double\n");
+    EXPECT_EQ (run ("from testlib import half half (\"a\")"), "error:1:32 argument 1 of 'half' must be a double, not a string\n");
+    EXPECT_EQ (run ("from testlib import half half (1.0, 2.0)"), "error:1:31 'half' takes 1 argument, not 2\n");
+}
+
+TEST (Module, ABuiltInModulesFunctionCanOnlyBeCalled) {
+    EXPECT_EQ (run ("from testlib import half var f = half"), "error:1:34 'half' is a built-in module's function, so it can only be called, as in half (x)\n");
+    EXPECT_EQ (run ("import testlib print (testlib.twice)"), "error:1:30 'twice' is a built-in module's function, so it can only be called, as in twice (x)\n");
+}
+
+TEST (Module, AFunctionWithNoResultIsAStatement) {
+    EXPECT_EQ (run ("from testlib import note note (5)"), "5\n");
+    EXPECT_EQ (run ("from testlib import note var x = note (5)"), "error:1:39 this call doesn't give a value\n");
+}
+
+TEST (Module, ABuiltInModulesConstants) {
+    EXPECT_EQ (run ("import testlib print (testlib.size, testlib.rate, testlib.on)"), "64\t48000.0\ttrue\n");
+    EXPECT_EQ (run ("from testlib import rate var r: double = rate / 2 print (r)"), "24000.0\n");
+    EXPECT_EQ (run ("from testlib import size size = 1"), "error:1:26 'size' belongs to module testlib, so only its own code can assign it\n");
+}
+
+TEST (Module, AMalformedBuiltInModuleIsRefused) {
+    const auto refused = [] (BuiltinModule module) -> std::string {
+        State state;
+        try {
+            impl (state).add_builtin_module (std::move (module));
+        } catch (const std::logic_error& e) {
+            return e.what();
+        }
+        return "";
+    };
+    const auto none = +[] (State::Impl&, std::span<const Value>) -> Value { return Value(); };
+    EXPECT_EQ (refused ({ "m", { { "f", "(int ->", none } }, {} }).substr (0, 34), "built-in module m: the type of 'f'");
+    EXPECT_EQ (refused ({ "m", { { "f", "int", none } }, {} }), "built-in module m: the type of 'f' has to be a function type, not int");
+    EXPECT_EQ (refused ({ "m", { { "f", "(int) -> ()", none }, { "f", "(int) -> ()", none } }, {} }), "built-in module m: 'f' is listed twice as (int) -> ()");
+    EXPECT_EQ (refused ({ "m", {}, { { "s", Value() } } }), "built-in module m: the constant 's' has to be a bool, an int or a double");
+    EXPECT_EQ (refused ({ "m", { { "c", "() -> ()", none } }, { { "c", Value (true) } } }), "built-in module m: 'c' is a function and a constant");
+    EXPECT_EQ (refused (test_builtin_module()), "");
+    State state;
+    impl (state).add_builtin_module (test_builtin_module());
+    EXPECT_THROW (impl (state).add_builtin_module (test_builtin_module()), std::logic_error);
 }

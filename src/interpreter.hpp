@@ -405,6 +405,8 @@ public:
     }
 
     Value operator() (const Call& c) {
+        if (c.builtin != nullptr)
+            return call_builtin (c);
         const Value f = evaluate (*c.callee);
         if (! f.is_function()) {
             throw std::runtime_error (
@@ -505,6 +507,18 @@ private:
     // which becomes its frame: parameters in slots 0 .. n-1, then its locals.
     // A missing argument is nil, and extra arguments are ignored. The caller
     // restores the stack.
+    // A built-in module's function, which the type checker has picked
+    Value call_builtin (const Call& c) {
+        Scope scope { *this };
+        Value* const args = _top;
+        for (std::size_t i = 0; i < c.args.size(); ++i) {
+            const Value value = evaluate (*c.args[i]);
+            push (c.to_double[i] ? as_double (value) : value);
+        }
+        _stack.top = _top; // a built-in function can collect
+        return c.builtin->call (_state, { args, c.args.size() });
+    }
+
     Value call_script (const Closure& closure, Value* args, std::size_t count) {
         if (_stack.limit.reached())
             throw std::runtime_error ("stack overflow");

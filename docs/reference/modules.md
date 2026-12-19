@@ -111,6 +111,20 @@ import gain                   # gain imports filters.biquad too, and calls make
 print (biquad.count())
 ```
 
+## Built-in Modules
+
+A **built-in module** is written in C++ and comes with Lui, instead of being a `.lui` file. Code imports it the same way, with `import` or `from`, and it follows the same rules. Its name is taken: no file can be a module with that name, since the built-in module is always the one imported. Lui comes with no built-in modules yet.
+
+A built-in module's function can be **overloaded**: the same name can have more than one form, each taking different types. A call uses the form its arguments fit:
+
+1. If the arguments have exactly a form's parameter types, that form is used.
+2. Otherwise, a form is used if the arguments fit once an `int` is turned into a `double`.
+3. If two forms fit equally well, the call is an error, since it isn't clear which is meant. Converting an argument, such as writing `2.0` instead of `2`, says which.
+
+A built-in module's function can only be called. It isn't a value, so it can't be stored in a variable or passed to another function. To pass it, wrap it in a function: `function (x: double): double return floor (x) end`.
+
+A built-in module can also have **constants**: values, such as a `double` or an `int`, that never change.
+
 ## Rules
 
 - **Imports are only at the top level of a file**, and each applies to the whole file. A function written above an import can still use what it brings in.
@@ -122,4 +136,4 @@ print (biquad.count())
 
 ## Compiled Programs
 
-`build/lui --compile main.lui -o main` builds the modules a script imports into the same binary. Their top-level code runs first, in the same order as when the script is run directly.
+`build/lui --compile main.lui -o main` builds the modules a script imports into the same binary. Their top-level code runs first, in the same order as when the script is run directly. A built-in module's constants can be used in a compiled program, but its functions can't be called yet.

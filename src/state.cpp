@@ -76,6 +76,62 @@ State::Impl::Impl (Allocator& allocator)
     // their calls itself
     type_globals.variables["print"] = types.builtin ("print");
     type_globals.variables["len"]   = types.builtin ("len");
+
+    for (auto& module : standard_library())
+        add_builtin_module (std::move (module));
+}
+
+void State::Impl::add_builtin_module (BuiltinModule given) {
+    const auto error = [name = given.name] (const std::string& message) {
+        return std::logic_error ("built-in module " + name + ": " + message);
+    };
+    if (modules.contains (given.name))
+        throw error ("a module with this name is already loaded");
+
+    const BuiltinModule& module = *builtin_modules.emplace_back (std::make_unique<BuiltinModule> (std::move (given)));
+    resolver::Module names { module.name, {}, {} };
+    const auto add_name = [&] (const std::string& name) {
+        const auto global = module.name + "." + name;
+        if (! names.values.try_emplace (name, global).second)
+            throw error ("'" + name + "' is a function and a constant");
+        return global;
+    };
+
+    for (const auto& constant : module.constants) {
+        const auto global = add_name (constant.name);
+        const Value& v    = constant.value;
+        if (! v.is_bool() && ! v.is_int() && ! v.is_double())
+            throw error ("the constant '" + constant.name + "' has to be a bool, an int or a double");
+        type_globals.variables[global]        = v.is_bool() ? types.boolean() : v.is_int() ? types.integer()
+                                                                                           : types.real();
+        type_globals.constants[global]        = &v;
+        global_values[define_global (global)] = v;
+    }
+
+    for (const auto& function : module.functions) {
+        const auto global = module.name + "." + function.name;
+        if (names.values.contains (function.name) && ! type_globals.functions.contains (global))
+            throw error ("'" + function.name + "' is a function and a constant");
+        names.values[function.name] = global;
+
+        TypeRef type = nullptr;
+        try {
+            type = checker::resolve_type (Parser::type_syntax (function.type, strings()), types, type_globals);
+        } catch (const std::runtime_error& e) {
+            throw error ("the type of '" + function.name + "', " + function.type + ": " + e.what());
+        }
+        if (type->kind != Type::function)
+            throw error ("the type of '" + function.name + "' has to be a function type, not " + function.type);
+        auto& overloads = type_globals.functions[global];
+        for (const auto& overload : overloads) {
+            if (overload.type == type)
+                throw error ("'" + function.name + "' is listed twice as " + function.type);
+        }
+        overloads.push_back ({ &function, type });
+        type_globals.variables[global] = types.builtin (global);
+    }
+
+    modules.emplace (module.name, std::move (names));
 }
 
 Value State::Impl::run (std::string_view code) {

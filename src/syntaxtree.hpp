@@ -27,6 +27,8 @@ using StmtPtr = std::unique_ptr<Stmt>;
 // A sequence of statements with its own scope
 using Block = std::vector<StmtPtr>;
 
+struct BuiltinFunction;
+
 struct TypeExpr;
 using TypeExprPtr = std::unique_ptr<TypeExpr>;
 
@@ -103,6 +105,7 @@ struct Capture {
 struct Variable {
     std::string name;
     mutable Binding binding {};
+    mutable const Value* constant { nullptr }; // a built-in module's constant, such as math.pi (set by the type checker)
 };
 
 // `and` / `or`. Separate from Binary because the right side is only evaluated
@@ -166,6 +169,13 @@ struct Index {
 struct Call {
     ExprPtr callee;
     std::vector<ExprPtr> args;
+
+    // A call to a built-in module's function (set by the type checker): the
+    // overload it calls, its type, and which arguments are ints that it
+    // takes as doubles
+    mutable const BuiltinFunction* builtin { nullptr };
+    mutable const Type* builtin_type { nullptr };
+    mutable std::vector<bool> to_double {};
 };
 
 using ExprNode = std::variant<Literal, Unary, Binary, Logical, Conditional, Function, TableConstructor, Call, Index, Variable>;

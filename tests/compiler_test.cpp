@@ -14,6 +14,7 @@
 
 #include "compiler.hpp"
 #include "stateimpl.hpp"
+#include "testlib.hpp"
 
 using namespace lui;
 namespace fs = std::filesystem;
@@ -27,7 +28,9 @@ namespace {
     // Modules a test's code can import: each one's source, by name
     using Modules = std::map<std::string, std::string>;
 
+    // Gives a state the modules, and the test-only built-in module testlib
     void give_modules (State& state, const Modules& modules) {
+        impl (state).add_builtin_module (test_builtin_module());
         impl (state).find_module = [modules] (const std::string& name) -> std::optional<std::string> {
             const auto it = modules.find (name);
             if (it == modules.end())
@@ -91,6 +94,7 @@ namespace {
     // The message compiling `code` fails with
     std::string compile_error (std::string_view code) {
         State state;
+        give_modules (state, {});
         try {
             ir_of (state, code);
         } catch (const std::runtime_error& e) {
@@ -767,4 +771,10 @@ TEST (Compiler, CapturedPointersAndCellsSurvive) {
 TEST (Compiler, WhatItCantCompileYet) {
     EXPECT_EQ (compile_error ("var f = print"), "error:1:1 the compiler can't compile a built-in function used as a value yet");
     EXPECT_EQ (compile_error ("var f = len"), "error:1:1 the compiler can't compile a built-in function used as a value yet");
+    EXPECT_EQ (compile_error ("from testlib import half print (half (1.0))"), "error:1:38 the compiler can't compile 'half', a built-in module's function, yet");
+}
+
+TEST (Compiler, BuiltInModuleConstants) {
+    EXPECT_SAME ("import testlib print (testlib.size, testlib.rate, testlib.on, testlib.size * 2)");
+    EXPECT_SAME ("from testlib import rate var r: double = rate / 2 print (r)");
 }

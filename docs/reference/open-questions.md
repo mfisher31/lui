@@ -1,7 +1,7 @@
 # Open Questions
 
 - **Integer division:** an operator, `//`, rounding down (`-7 // 2` is `-4`); or a function, `div (a, b)`, truncating toward zero to match `%`
-- **Math functions:** built-in functions for what the operators don't cover: powers (`pow (x, y)`), turning a `double` into an `int` with a choice of rounding (`floor`, `round`), comparing `int`s as unsigned, and writing an `int` in hex. Which ones are built in, and whether they're grouped in a module, such as `math`
+- **Math functions:** built-in functions for what the operators don't cover: powers (`pow (x, y)`), turning a `double` into an `int` with a choice of rounding (`floor`, `round`), comparing `int`s as unsigned, and writing an `int` in hex. They'll be a module, `math`, that code imports. Which functions it has is open.
 - **String literals:** more escape sequences, such as `\0`, `\r` and `\x41`; and whether single quotes are also allowed
 - **Short string length:** the cut-off for interning
 - **Coroutine syntax:** library functions (`coroutine.create`, `coroutine.resume`, `coroutine.yield`) or keywords built into the language (such as `yield`); and whether promises get an `await` keyword

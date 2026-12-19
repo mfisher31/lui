@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include "builtins.hpp"
 #include "compiler.hpp"
 #include "types.hpp"
 
@@ -1483,16 +1484,19 @@ private:
     }
 
     Operand operator() (const Literal& node, const Expr& expr) {
-        const Value& v = node.value;
+        return literal (node.value, expr.type);
+    }
+
+    Operand literal (const Value& v, TypeRef type) {
         if (v.is_int())
-            return { std::to_string (v.as_int()), expr.type };
+            return { std::to_string (v.as_int()), type };
         if (v.is_double())
-            return { double_constant (v.as_double()), expr.type };
+            return { double_constant (v.as_double()), type };
         if (v.is_bool())
-            return { v.as_bool() ? "true" : "false", expr.type };
+            return { v.as_bool() ? "true" : "false", type };
         if (v.is_nil())
-            return { "", expr.type };
-        return { string_constant (v.as_string()->view()), expr.type };
+            return { "", type };
+        return { string_constant (v.as_string()->view()), type };
     }
 
     // A string literal, made once however many times it's written: a
@@ -1523,6 +1527,8 @@ private:
     }
 
     Operand operator() (const Variable& node, const Expr& expr) {
+        if (node.constant != nullptr) // a built-in module's constant
+            return literal (*node.constant, expr.type);
         switch (node.binding.kind) {
             case Binding::local:
             case Binding::local_cell:
@@ -1772,6 +1778,8 @@ private:
     }
 
     Operand operator() (const Call& node, const Expr& expr) {
+        if (node.builtin != nullptr)
+            unsupported (expr.where, "'" + node.builtin->name + "', a built-in module's function,");
         if (node.callee->type->kind == Type::builtin) {
             if (node.callee->type->name == "print")
                 return print (node);
