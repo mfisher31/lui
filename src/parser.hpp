@@ -94,6 +94,7 @@ private:
     ExprPtr function (uint32_t position);
     ExprPtr table_constructor();
 
+    StmtPtr extern_block();
     TypeExpr type_expression();
     TypeExpr base_type();
 

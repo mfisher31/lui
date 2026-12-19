@@ -5,12 +5,16 @@ program         → block
 block           → ";"* ( statement ";"* )* ( return ";"* )?
 statement       → varDecl | functionDecl | typeDecl | assignment | call
                   | if | while | "break" | "continue"
-                  | import | export
+                  | import | export | extern
 import          → "import" moduleName ( "as" IDENTIFIER )?
                   | "from" moduleName "import" importName ( "," importName )*
 importName      → IDENTIFIER ( "as" IDENTIFIER )?
 moduleName      → IDENTIFIER ( "." IDENTIFIER )*
 export          → "export" ( varDecl | functionDecl | typeDecl )
+extern          → "extern" externFunction* "end"
+externFunction  → "export"? "function" IDENTIFIER
+                  "(" ( IDENTIFIER ":" type ( "," IDENTIFIER ":" type )* )? ")"
+                  ( ":" type )?
 return          → "return" expression?
 varDecl         → "var" IDENTIFIER ( ":" type )? "=" expression
 functionDecl    → "function" IDENTIFIER functionBody
@@ -61,7 +65,7 @@ field           → IDENTIFIER ":" type
 types           → type ( "," type )*
 ```
 
-`import` and `export` are only allowed at the top level of a file. In a type, `module.Name` is a type a module exports: see [](modules.md).
+`import`, `export` and `extern` are only allowed at the top level of a file. In a type, `module.Name` is a type a module exports: see [](modules.md).
 
 In a type, `[T]` is an array, `[K: V]` a map, `{ ... }` a record, and `(A, B) -> R` a function. `-> ()` is the result of a function that returns no value. Brackets around a single type only group it. `->` groups to the right, so `(int) -> (int) -> int` is a function that returns a function.
 

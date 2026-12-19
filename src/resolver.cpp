@@ -58,6 +58,10 @@ public:
                     _top.values.insert (node->name);
                 else if (auto* node = std::get_if<TypeDecl> (&stmt->node))
                     _top.types.insert (node->name);
+                else if (auto* node = std::get_if<Extern> (&stmt->node)) {
+                    for (const auto& function : node->functions)
+                        _top.values.insert (function.name);
+                }
             }
         }
         for (auto& stmt : program)
@@ -102,6 +106,16 @@ public:
 
     void operator() (For&) {}
     void operator() (Import&) {}
+
+    void operator() (Extern& node) {
+        for (auto& function : node.functions) {
+            for (auto& type : function.param_types)
+                this->type (type);
+            if (function.result)
+                type (*function.result);
+            function.name = top_level_declaration (function.name, function.where);
+        }
+    }
 
     void operator() (TypeDecl& node) {
         const auto where = _where;
@@ -549,6 +563,12 @@ Module resolve_module (Program& program, const std::string& name, const Context&
             module.values[node->name.substr (name.size() + 1)] = node->name;
         else if (const auto* node = std::get_if<TypeDecl> (&stmt->node); node && node->exported)
             module.types[node->name.substr (name.size() + 1)] = node->name;
+        else if (const auto* node = std::get_if<Extern> (&stmt->node)) {
+            for (const auto& function : node->functions) {
+                if (function.exported)
+                    module.values[function.name.substr (name.size() + 1)] = function.name;
+            }
+        }
     }
     return module;
 }

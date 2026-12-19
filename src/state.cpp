@@ -9,6 +9,7 @@
 
 #include <lui/state.hpp>
 
+#include "ffi.hpp"
 #include "interpreter.hpp"
 #include "parser.hpp"
 #include "stateimpl.hpp"
@@ -143,6 +144,7 @@ Value State::Impl::run (std::string_view code) {
 
 const Program& State::Impl::load (std::string_view code) {
     auto program = std::make_unique<Program> (Parser::syntax (code, strings()));
+    find_externs (*program);
     load_imports (*program);
     // Imports are kept only if the code checks
     auto imports = script_imports;
@@ -162,6 +164,25 @@ void State::Impl::load_imports (const Program& program) {
     for (const auto& stmt : program) {
         if (const auto* node = std::get_if<Import> (&stmt->node))
             load_module (node->module, stmt->where);
+    }
+}
+
+// Finds the address of every C function the program declares, so a
+// missing one is an error before anything runs, and a call never looks
+// one up
+void State::Impl::find_externs (const Program& program) {
+    for (const auto& stmt : program) {
+        const auto* node = std::get_if<Extern> (&stmt->node);
+        if (node == nullptr)
+            continue;
+        for (const auto& function : node->functions) {
+            function.address = ffi::find (function.symbol.c_str());
+            if (function.address == nullptr) {
+                std::ostringstream text;
+                text << "error:" << function.where << " there's no C function named '" << function.symbol << "' in this program";
+                throw std::runtime_error (text.str());
+            }
+        }
     }
 }
 
@@ -187,6 +208,7 @@ void State::Impl::load_module (const std::string& name, const SourceLocation& wh
     loading.push_back (name);
     try {
         auto program = std::make_unique<Program> (Parser::syntax (*source, strings()));
+        find_externs (*program);
         load_imports (*program);
         auto module = resolver::resolve_module (*program, name, context());
         checker::check (*program, types, type_globals);

@@ -27,6 +27,7 @@ add_library(luicore STATIC
     src/checker.cpp
     src/compiler.cpp
     src/library.cpp
+    src/ffi.cpp
 )
 # Hosts see only include/: src/ is the implementation
 target_include_directories(luicore PUBLIC include PRIVATE src)
@@ -37,7 +38,7 @@ option(LUI_GC_STRESS "Collect garbage at every safe point" OFF)
 if(LUI_GC_STRESS)
     target_compile_definitions(luicore PUBLIC LUI_GC_STRESS)
 endif()
-target_link_libraries(luicore PRIVATE lui_warnings)
+target_link_libraries(luicore PRIVATE lui_warnings PUBLIC ${CMAKE_DL_LIBS}) # dlsym, for C functions
 
 add_executable(lui src/main.cpp)
 target_include_directories(lui PRIVATE src) # the console prints values, which are internal

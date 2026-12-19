@@ -191,6 +191,7 @@ struct State::Impl {
 
 private:
     void load_imports (const Program& program);
+    void find_externs (const Program& program);
     void load_module (const std::string& name, const SourceLocation& where);
     resolver::Context context() const { return { modules, builtins }; }
 

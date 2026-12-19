@@ -774,6 +774,46 @@ TEST (Compiler, WhatItCantCompileYet) {
     EXPECT_EQ (compile_error ("from testlib import half print (half (1.0))"), "error:1:38 the compiler can't compile 'half', a built-in module's function, yet");
 }
 
+TEST (Compiler, CFunctions) {
+    constexpr std::string_view libm = R"(
+        extern
+            function floor (x: double): double
+            function pow (x: double, y: double): double
+            function ldexp (x: double, e: int): double
+            function llabs (x: int): int
+            function fmax (a: double, b: double): double
+        end
+    )";
+    EXPECT_SAME (std::string (libm) + "print (floor (2.75), pow (2, 10), ldexp (1.5, 4), llabs (-42), fmax (1, 2.5))");
+    EXPECT_SAME (std::string (libm) + R"(
+        var total = 0.0
+        var i = 0
+        while i < 1000 do
+            total += floor (i * 0.5)
+            i++
+        end
+        print (total)
+    )");
+    EXPECT_SAME ("extern export function floor (x: double): double end import m print (m.f (2.5), floor (3.5))", Modules { { "m", "extern export function floor (x: double): double end export function f (x: double): double return floor (x) end" } });
+}
+
+TEST (Compiler, ACFunctionIsDeclaredOnceWhereItsCalled) {
+    State state;
+    // lui_test_and is in ffi_test.cpp, so it's found while compiling
+    const std::string ir = ir_of (state, "extern function floor (x: double): double function lui_test_and (a: bool, b: bool): bool function llabs (x: int): int end "
+                                         "print (floor (1.0), floor (2.0), lui_test_and (true, false))");
+    const auto count = [&] (std::string_view text) {
+        std::size_t n = 0;
+        for (auto at = ir.find (text); at != std::string::npos; at = ir.find (text, at + 1))
+            ++n;
+        return n;
+    };
+    EXPECT_EQ (count ("declare double @\"floor\"(double)\n"), 1u);
+    // C sees a bool as a byte holding 0 or 1
+    EXPECT_EQ (count ("declare zeroext i1 @\"lui_test_and\"(i1 zeroext, i1 zeroext)\n"), 1u);
+    EXPECT_EQ (count ("llabs"), 0u);
+}
+
 TEST (Compiler, BuiltInModuleConstants) {
     EXPECT_SAME ("import testlib print (testlib.size, testlib.rate, testlib.on, testlib.size * 2)");
     EXPECT_SAME ("from testlib import rate var r: double = rate / 2 print (r)");

@@ -561,7 +561,8 @@ bool calls (const Expr& expr) {
         [] (const auto& node) -> bool {
             using Node = std::decay_t<decltype (node)>;
             if constexpr (std::is_same_v<Node, Call>)
-                return node.callee->type->kind != Type::builtin || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return calls (arg); });
+                // Built-in and C functions can't call Lui functions
+                return (node.callee->type->kind != Type::builtin && node.external == nullptr) || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return calls (arg); });
             else if constexpr (std::is_same_v<Node, Binary> || std::is_same_v<Node, Logical>)
                 return calls (node.lhs) || calls (node.rhs);
             else if constexpr (std::is_same_v<Node, Conditional>)
@@ -770,7 +771,7 @@ public:
         }
         end_function ("define i32 @main() {\n");
 
-        return std::string (runtime_declarations) + _constants + "\n" + _module + type_metadata;
+        return std::string (runtime_declarations) + _extern_declarations + _constants + "\n" + _module + type_metadata;
     }
 
     // Type-based alias information. Memory that's only ever used as one
@@ -806,8 +807,10 @@ public:
     }
 
 private:
-    std::string _module;                                  // everything made so far
-    std::string _constants;                               // the string literals
+    std::string _module;              // everything made so far
+    std::string _constants;           // the string literals
+    std::string _extern_declarations; // the C functions called
+    std::set<std::string> _externs_declared;
     std::map<std::string, std::string> _strings;          // each string literal's constant
     std::map<std::string, TypeRef> _globals;              // each global variable's type
     std::map<const VarAssign*, std::string> _top_level;   // each top-level function statement's closure
@@ -1356,6 +1359,7 @@ private:
     void operator() (const Continue&, const Stmt&) { end_block ("br label %" + _fn.loops.back().next); }
     void operator() (const TypeDecl&, const Stmt&) {}
     void operator() (const Import&, const Stmt&) {} // the module's code comes before the file's
+    void operator() (const Extern&, const Stmt&) {} // each function is declared where it's first called
     void operator() (const For&, const Stmt& stmt) { unsupported (stmt.where, "a for loop"); }
     void operator() (const IndexAssign& node, const Stmt&) {
         const auto table = expression (*node.object);
@@ -1780,6 +1784,8 @@ private:
     Operand operator() (const Call& node, const Expr& expr) {
         if (node.builtin != nullptr)
             unsupported (expr.where, "'" + node.builtin->name + "', a built-in module's function,");
+        if (node.external != nullptr)
+            return call_external (node, expr);
         if (node.callee->type->kind == Type::builtin) {
             if (node.callee->type->name == "print")
                 return print (node);
@@ -1808,6 +1814,35 @@ private:
             args += std::format (", {} {}", ir_type (type->items[i], node.args[i]->where), arg.text);
         }
         const auto call = std::format ("call {} {}({})", ir_type (type->result, expr.where), code, args);
+        if (type->result->kind == Type::none) {
+            emit (call);
+            return { "", type->result };
+        }
+        return { emit_value (call), type->result };
+    }
+
+    // A C function: a direct call, as C makes it. A bool is passed as an i1
+    // that C sees as a byte holding 0 or 1, which zeroext says.
+    Operand call_external (const Call& node, const Expr& expr) {
+        const ExternFunction& function = *node.external;
+        const TypeRef type             = function.type;
+        const auto c_type              = [&] (TypeRef t) { return t->kind == Type::boolean ? std::string ("i1 zeroext") : ir_type (t, expr.where); };
+        const auto result              = type->result->kind == Type::boolean ? std::string ("zeroext i1") : ir_type (type->result, expr.where);
+
+        const auto symbol = std::format ("@\"{}\"", function.symbol);
+        if (_externs_declared.insert (function.symbol).second) {
+            std::string params;
+            for (std::size_t i = 0; i < type->items.size(); ++i)
+                params += (i > 0 ? ", " : "") + c_type (type->items[i]);
+            _extern_declarations += std::format ("declare {} {}({})\n", result, symbol, params);
+        }
+
+        std::string args;
+        for (std::size_t i = 0; i < node.args.size(); ++i) {
+            const auto arg = convert (expression (*node.args[i]), type->items[i]);
+            args += std::format ("{}{} {}", i > 0 ? ", " : "", c_type (type->items[i]), arg.text);
+        }
+        const auto call = std::format ("call {} {}({})", result, symbol, args);
         if (type->result->kind == Type::none) {
             emit (call);
             return { "", type->result };

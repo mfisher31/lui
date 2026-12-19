@@ -100,7 +100,7 @@
                 },
                 {
                     "name": "storage.type.lui",
-                    "match": "\\b(var|function|type|export)\\b"
+                    "match": "\\b(var|function|type|export|extern)\\b"
                 },
                 {
                     "name": "constant.language.lui",

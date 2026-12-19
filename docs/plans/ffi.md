@@ -1,13 +1,17 @@
 # Calling C Libraries
 
-This plan is for letting Lui code call functions in C libraries directly: the system's math library, audio libraries such as lilv, and C++ code through a thin C layer. Nothing here is built yet.
+This plan is for letting Lui code call functions in C libraries directly: the system's math library, audio libraries such as lilv, and C++ code through a thin C layer.
+
+The first step is built: `extern` blocks that declare C functions taking and returning `int`, `double` and `bool`, found among the functions already in the program. [](../reference/c-functions.md) describes it. The rest of this plan isn't built yet.
 
 ## What It's For
 
 A **foreign function interface**, or **FFI**, is a way for code in one language to call functions written in another. With it, a Lui file can declare a C function and call it, with no C++ written to connect the two:
 
 ```
-extern function floor (x: double): double
+extern
+    function floor (x: double): double
+end
 
 print (floor (2.75))   # 2.0
 ```
@@ -23,12 +27,16 @@ Without an FFI, every C function a script uses has to be wrapped by hand in C++ 
 
 ## Declaring C Functions
 
-`extern function` declares a function that's written in C. It has a name, typed parameters and a result type, the same as a Lui function, but no body:
+An `extern` block declares functions that are written in C. Each has a name, typed parameters and a result type, the same as a Lui function, but no body:
 
 ```
-extern function pow (x: double, y: double): double
-extern function llabs (x: int): int
+extern
+    function pow (x: double, y: double): double
+    function llabs (x: int): int
+end
 ```
+
+`extern` is always a block, ended with `end`. Lui doesn't use line breaks to end statements, so a one-line form, `extern function f ...`, couldn't be told apart from the start of a block.
 
 The name is the C symbol. The type checker checks calls to it like calls to any function, so a wrong argument is an error before anything runs.
 
@@ -243,7 +251,7 @@ Built-in modules, written in C++ inside Lui, stay for what C functions can't do:
 - functions a host gives scripts that are tied to one instance of the host, such as reading a plugin's parameters, since `dlsym` only finds global symbols
 - functions for scripts that can't use the FFI
 
-Functions that only take and return numbers, such as math, are C functions, so they're declared with `extern`. The `math` module is a Lui file of `extern` declarations.
+Functions that only take and return numbers, such as math, are C functions, so they're declared with `extern`. The `math` module will be a Lui file of `extern` declarations.
 
 ## Example: LV2 Plugins with Lilv
 
@@ -316,7 +324,7 @@ This needs C-only types, buffers, structs and function pointers:
 
 Each step works on its own, in both the interpreter and compiled programs:
 
-1. **`extern function` with numbers:** the syntax, type checking, symbols in the running program, the interpreter's call shape, and direct calls in compiled programs. The `math` module is written with it.
+1. **`extern` blocks with numbers** *(built)*: the syntax, type checking, symbols in the running program, the interpreter's call shape, and direct calls in compiled programs. The `math` module can be written with it.
 2. **`extern "library"` blocks:** loading with `dlopen`, looking up every symbol at load time, linking with pkg-config, and renaming with `=`.
 3. **Opaque types and strings:** distinct pointer types, `NULL` as `nil`, strings in both directions, and a `\0` after compiled strings. *Milestone: list the installed LV2 plugins.*
 4. **Freeing:** a function the collector calls for values a C function gives the caller to free.

@@ -166,6 +166,20 @@ struct Index {
     mutable bool array { false }; // the object is an array, so the key is checked against its length (set by the type checker)
 };
 
+// A function written in C, declared in an `extern` block
+struct ExternFunction {
+    std::string name;   // what Lui code calls it (renamed by the resolver in a module)
+    std::string symbol; // the C function's name
+    std::vector<std::string> params;
+    std::vector<TypeExpr> param_types;
+    TypeExprPtr result;      // null if it returns no value
+    bool exported { false }; // `export function`: other files can import it
+    SourceLocation where {};
+
+    mutable const Type* type { nullptr }; // its function type (set by the type checker)
+    mutable void* address { nullptr };    // where the function is (set when its file is loaded)
+};
+
 struct Call {
     ExprPtr callee;
     std::vector<ExprPtr> args;
@@ -175,7 +189,10 @@ struct Call {
     // takes as doubles
     mutable const BuiltinFunction* builtin { nullptr };
     mutable const Type* builtin_type { nullptr };
-    mutable std::vector<bool> to_double {};
+    mutable std::vector<bool> to_double {}; // also for a C function's arguments
+
+    // A call to a C function (set by the type checker)
+    mutable const ExternFunction* external { nullptr };
 };
 
 using ExprNode = std::variant<Literal, Unary, Binary, Logical, Conditional, Function, TableConstructor, Call, Index, Variable>;
@@ -246,6 +263,13 @@ struct Import {
     std::vector<Name> names; // for `from`: the names brought in
 };
 
+// `extern ... end`: declares functions written in C, with their types but
+// no bodies. Only at the top level of a file. It has no effect while
+// running: each function is found when the file is loaded.
+struct Extern {
+    std::vector<ExternFunction> functions;
+};
+
 struct Assign {
     std::string name;
     ExprPtr expr;
@@ -284,7 +308,7 @@ struct Break {};
 // Skips the rest of the innermost loop's body, to its next test
 struct Continue {};
 
-using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt, TypeDecl, Import>;
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt, TypeDecl, Import, Extern>;
 
 struct Stmt {
     StmtNode node;

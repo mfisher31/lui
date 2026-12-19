@@ -1,0 +1,24 @@
+# Calling functions from the C math library
+
+extern
+    function pow (x: double, y: double): double
+    function sin (x: double): double
+    function floor (x: double): double
+end
+
+# A level in decibels as a gain: 0 dB is 1.0, and every -6 dB about halves it
+function gain (db: double): double
+    return pow (10, db / 20)
+end
+
+print ("-6 dB is a gain of", floor (gain (-6) * 1000) / 1000)
+print ("-20 dB is a gain of", gain (-20))
+
+# Eight samples of a sine wave, one cycle long, rounded down to a step of 1/100
+var pi = 3.141592653589793
+var i = 0
+while i < 8 do
+    var sample = sin (2 * pi * i / 8)
+    print (i, floor (sample * 100) / 100)
+    i++
+end

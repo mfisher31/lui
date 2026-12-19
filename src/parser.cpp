@@ -58,6 +58,7 @@ struct ChildHeight {
     uint32_t operator() (const For&) const { return 0; }
     uint32_t operator() (const TypeDecl&) const { return 0; }
     uint32_t operator() (const Import&) const { return 0; }
+    uint32_t operator() (const Extern&) const { return 0; }
     uint32_t operator() (const Break&) const { return 0; }
     uint32_t operator() (const Continue&) const { return 0; }
     uint32_t operator() (const Return& r) const { return height (r.value); }
@@ -364,6 +365,9 @@ StmtPtr Parser::statement_node() {
     if (_current.type == Token::kw_export)
         return export_statement();
 
+    if (_current.type == Token::kw_extern)
+        return extern_block();
+
     if (_current.type == Token::kw_if)
         return if_statement();
 
@@ -458,6 +462,48 @@ StmtPtr Parser::import_statement() {
         advance();
     }
     return make_stmt<Import> (std::move (node));
+}
+
+// extern (export? function name (params): result)* end
+StmtPtr Parser::extern_block() {
+    if (_blocks > 1)
+        fail ("'extern' only at the top level of a file");
+    advance();
+    if (_current.type == Token::string)
+        fail ("loading a library isn't supported yet: leave the library out to use C functions already in the program, such as the math library's");
+
+    Extern node;
+    while (_current.type != Token::kw_end) {
+        ExternFunction function;
+        function.where = location (_current.position);
+        if (_current.type == Token::kw_export) {
+            function.exported = true;
+            advance();
+        }
+        if (_current.type != Token::kw_function)
+            error ("'function' or 'end' in an extern block");
+        advance();
+        function.name   = expect (Token::identifier, "a function name").lexeme;
+        function.symbol = function.name;
+
+        // Every parameter needs a type: it says how the value is given to C
+        expect (Token::lparen, "'(' after the function name");
+        while (_current.type != Token::rparen) {
+            if (! function.params.empty())
+                expect (Token::comma, "',' or ')' after a parameter");
+            function.params.emplace_back (expect (Token::identifier, "a parameter name").lexeme);
+            expect (Token::colon, "':' and a type after the parameter name: a C function's parameters need types");
+            function.param_types.push_back (type_expression());
+        }
+        advance();
+        if (_current.type == Token::colon) {
+            advance();
+            function.result = std::make_unique<TypeExpr> (type_expression());
+        }
+        node.functions.push_back (std::move (function));
+    }
+    advance();
+    return make_stmt<Extern> (std::move (node));
 }
 
 // A module's name: names joined by dots, such as filters.biquad

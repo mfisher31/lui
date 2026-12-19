@@ -34,6 +34,9 @@ struct Globals {
     };
     std::unordered_map<std::string, std::vector<Overload>> functions;
     std::unordered_map<std::string, const Value*> constants;
+
+    // Functions written in C, declared with `extern`, by global name
+    std::unordered_map<std::string, const ExternFunction*> externs;
 };
 
 /** Checks a whole program. */

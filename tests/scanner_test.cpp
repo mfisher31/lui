@@ -353,6 +353,13 @@ TEST (Scanner, FunctionKeyword) {
     EXPECT_EQ (tokens[1].type, Token::identifier);   // only the whole word is the keyword
 }
 
+TEST (Scanner, ExternKeyword) {
+    auto tokens = scan ("extern externs");
+    ASSERT_EQ (tokens.size(), 2u);
+    EXPECT_EQ (tokens[0].type, Token::kw_extern);
+    EXPECT_EQ (tokens[1].type, Token::identifier);
+}
+
 TEST (Scanner, PrintIsAnIdentifier) {
     auto tokens = scan ("print");
     ASSERT_EQ (tokens.size(), 1u);

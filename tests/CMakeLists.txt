@@ -19,10 +19,14 @@ add_executable(lui_tests
     checker_test.cpp
     compiler_test.cpp
     module_test.cpp
+    ffi_test.cpp
 )
 # The tests check internals too
 target_include_directories(lui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lui_tests PRIVATE luicore lui_warnings GTest::gtest_main)
+# ffi_test.cpp defines C functions that scripts in the tests call, which
+# have to be visible to dlsym
+set_target_properties(lui_tests PROPERTIES ENABLE_EXPORTS ON)
 
 include(GoogleTest)
 gtest_discover_tests(lui_tests)

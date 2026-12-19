@@ -22,6 +22,7 @@
 
 #include "callstack.hpp"
 #include "closure.hpp"
+#include "ffi.hpp"
 #include "heap.hpp"
 #include "stateimpl.hpp"
 #include "stringtable.hpp"
@@ -124,6 +125,7 @@ public:
 
     Outcome operator() (const TypeDecl&) { return {}; }
     Outcome operator() (const Import&) { return {}; } // the module has run already
+    Outcome operator() (const Extern&) { return {}; } // its functions were found when it was loaded
 
     Outcome operator() (const Break&) { return { Outcome::broke }; }
     Outcome operator() (const Continue&) { return { Outcome::continued }; }
@@ -407,6 +409,8 @@ public:
     Value operator() (const Call& c) {
         if (c.builtin != nullptr)
             return call_builtin (c);
+        if (c.external != nullptr)
+            return call_external (c);
         const Value f = evaluate (*c.callee);
         if (! f.is_function()) {
             throw std::runtime_error (
@@ -517,6 +521,40 @@ private:
         }
         _stack.top = _top; // a built-in function can collect
         return c.builtin->call (_state, { args, c.args.size() });
+    }
+
+    // A C function. Its ints and bools go in one array and its doubles in
+    // another, in order, and the call fills a register from each slot.
+    Value call_external (const Call& c) {
+        int64_t ints[ffi::max_ints] {};
+        double doubles[ffi::max_doubles] {};
+        std::size_t int_count = 0, double_count = 0;
+        for (std::size_t i = 0; i < c.args.size(); ++i) {
+            const Value value = evaluate (*c.args[i]);
+            if (c.to_double[i])
+                doubles[double_count++] = static_cast<double> (value.as_int());
+            else if (value.is_double())
+                doubles[double_count++] = value.as_double();
+            else if (value.is_int())
+                ints[int_count++] = value.as_int();
+            else
+                ints[int_count++] = value.as_bool() ? 1 : 0;
+        }
+
+        const ExternFunction& function = *c.external;
+        if constexpr (! ffi::supported)
+            throw std::runtime_error ("calling C functions isn't supported on this platform yet");
+        switch (function.type->result->kind) {
+            case Type::real:
+                return ffi::call_double (function.address, ints, doubles);
+            case Type::integer:
+                return ffi::call_int (function.address, ints, doubles);
+            case Type::boolean: // only its lowest byte is set
+                return (ffi::call_int (function.address, ints, doubles) & 0xff) != 0;
+            default:
+                ffi::call_int (function.address, ints, doubles);
+                return Value();
+        }
     }
 
     Value call_script (const Closure& closure, Value* args, std::size_t count) {

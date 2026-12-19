@@ -355,6 +355,31 @@ TEST (Parser, ImportsAndExportsAreOnlyAtTheTopLevel) {
     EXPECT_EQ (syntax_error ("from a b"), "error:1:8 expected 'import' after the module name, found 'b'");
 }
 
+TEST (Parser, ExternDeclaresCFunctions) {
+    const auto program = Parser::syntax ("extern function floor (x: double): double export function tick() end", strings);
+    const auto& node   = std::get<Extern> (program[0]->node);
+    ASSERT_EQ (node.functions.size(), 2u);
+    EXPECT_EQ (node.functions[0].name, "floor");
+    EXPECT_EQ (node.functions[0].symbol, "floor");
+    EXPECT_EQ (node.functions[0].params, std::vector<std::string> { "x" });
+    EXPECT_EQ (node.functions[0].param_types[0].name, "double");
+    EXPECT_EQ (node.functions[0].result->name, "double");
+    EXPECT_FALSE (node.functions[0].exported);
+    EXPECT_TRUE (node.functions[1].params.empty());
+    EXPECT_EQ (node.functions[1].result, nullptr);
+    EXPECT_TRUE (node.functions[1].exported);
+    EXPECT_TRUE (std::get<Extern> (Parser::syntax ("extern end", strings)[0]->node).functions.empty());
+}
+
+TEST (Parser, ExternErrors) {
+    EXPECT_EQ (syntax_error ("extern function f (x) end"), "error:1:21 expected ':' and a type after the parameter name: a C function's parameters need types, found ')'");
+    EXPECT_EQ (syntax_error ("extern function f (x: int y: int) end"), "error:1:27 expected ',' or ')' after a parameter, found 'y'");
+    EXPECT_EQ (syntax_error ("extern var x = 1 end"), "error:1:8 expected 'function' or 'end' in an extern block, found 'var'");
+    EXPECT_EQ (syntax_error ("extern function f() return 1 end"), "error:1:21 expected 'function' or 'end' in an extern block, found 'return'");
+    EXPECT_EQ (syntax_error ("extern function f()"), "error:1:20 expected 'function' or 'end' in an extern block, found end of input");
+    EXPECT_EQ (syntax_error ("function g() extern end end"), "error:1:14 'extern' only at the top level of a file");
+}
+
 TEST (Parser, ATypeNameCanBeAModulesType) {
     const auto program = Parser::syntax ("var c: biquad.Coeffs? = nil", strings);
     EXPECT_EQ (std::get<VarAssign> (program[0]->node).type->items[0].name, "biquad.Coeffs");

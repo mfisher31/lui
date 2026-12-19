@@ -221,6 +221,10 @@ public:
                 declare_global (node->name, function_type (std::get<Function> (node->init->node)), stmt->where);
             else if (const auto* type = std::get_if<TypeDecl> (&stmt->node))
                 (*this) (*type, *stmt);
+            else if (const auto* node = std::get_if<Extern> (&stmt->node)) {
+                for (const auto& function : node->functions)
+                    declare_extern (function);
+            }
         }
         block_statements (program);
     }
@@ -429,6 +433,8 @@ private:
             target = find_global (node.name);
         if (target == nullptr)
             fail (stmt.where, "cannot assign undefined variable '" + shown (node.name) + "'");
+        if (find_local (node.name) == nullptr && find_extern (node.name) != nullptr)
+            fail (stmt.where, "'" + shown (node.name) + "' is a C function, so it can't be changed");
 
         const TypeRef type = value (*node.expr, target);
         if (! assignable (type, target))
@@ -455,6 +461,71 @@ private:
     }
 
     void operator() (const Import&, const Stmt&) {} // the resolver has renamed what it brings in
+    void operator() (const Extern&, const Stmt&) {} // declared before the program is checked
+
+    // The types a C function can take and return: how each is given to C
+    // is fixed, and the interpreter can call any mix of them
+    static bool c_type (TypeRef type) {
+        return type->kind == Type::integer || type->kind == Type::real || type->kind == Type::boolean;
+    }
+
+    // The interpreter gives a C function its ints and bools in one set of
+    // registers, and its doubles in another, and fills this many of each
+    static constexpr std::size_t max_c_arguments = 8;
+
+    void declare_extern (const ExternFunction& function) {
+        std::vector<TypeRef> params;
+        std::size_t ints = 0, doubles = 0;
+        for (const auto& written : function.param_types) {
+            const TypeRef type = resolve (written);
+            if (! c_type (type))
+                fail (written.where, "a C function's parameter can only be an int, a double or a bool, not " + a (type));
+            ++(type->kind == Type::real ? doubles : ints);
+            params.push_back (type);
+        }
+        if (ints > max_c_arguments || doubles > max_c_arguments)
+            fail (function.where, "'" + shown (function.name) + "' has too many parameters for a C function: it can have up to " + std::to_string (max_c_arguments) + " ints and bools, and " + std::to_string (max_c_arguments) + " doubles");
+        const TypeRef result = function.result ? resolve (*function.result) : _types.none();
+        if (result->kind != Type::none && ! c_type (result))
+            fail (function.result->where, "a C function can only return an int, a double or a bool, not " + a (result));
+
+        const TypeRef type = _types.function (std::move (params), result);
+        if (const TypeRef existing = find_global (function.name)) {
+            if (find_extern (function.name) == nullptr)
+                fail (function.where, "'" + shown (function.name) + "' is already a variable, so it can't be declared as a C function");
+            if (existing != type)
+                fail (function.where, "'" + shown (function.name) + "' is already a C function " + TypeTable::describe (existing) + ", so it can't be declared again as " + TypeTable::describe (type));
+        }
+        added.variables[function.name] = type;
+        added.externs[function.name]   = &function;
+        function.type                  = type;
+    }
+
+    const ExternFunction* find_extern (const std::string& name) const {
+        if (const auto it = added.externs.find (name); it != added.externs.end())
+            return it->second;
+        if (const auto it = _globals.externs.find (name); it != _globals.externs.end())
+            return it->second;
+        return nullptr;
+    }
+
+    // A call to a C function: its arguments are checked as for any function
+    TypeRef call_extern (const ExternFunction& function, const Call& node, const Expr& expr) {
+        const auto& params = function.type->items;
+        const auto name    = "'" + shown (function.name) + "'";
+        if (node.args.size() != params.size())
+            fail (expr.where, name + " takes " + std::to_string (params.size()) + (params.size() == 1 ? " argument" : " arguments") + ", not " + std::to_string (node.args.size()));
+        node.to_double.assign (params.size(), false);
+        for (std::size_t i = 0; i < params.size(); ++i) {
+            const TypeRef type = value (*node.args[i], params[i]);
+            if (! assignable (type, params[i]))
+                fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
+            node.to_double[i] = to_double (type, params[i]);
+        }
+        node.external = &function;
+        // Not counted as a call for narrowing: C code can't change Lui's variables
+        return function.type->result;
+    }
 
     void operator() (const TypeDecl& node, const Stmt& stmt) {
         if (! _scopes.empty())
@@ -523,6 +594,8 @@ private:
         if (const TypeRef type = find_global (node.name)) {
             if (type->kind == Type::builtin && _globals.functions.contains (node.name))
                 fail (expr.where, "'" + shown (node.name) + "' is a built-in module's function, so it can only be called, as in " + shown (node.name) + " (x)");
+            if (find_extern (node.name) != nullptr)
+                fail (expr.where, "'" + shown (node.name) + "' is a C function, so it can only be called, as in " + shown (node.name) + " (x)");
             if (const auto it = _globals.constants.find (node.name); it != _globals.constants.end())
                 node.constant = it->second;
             const auto it          = _narrowed_globals.find (node.name);
@@ -686,11 +759,15 @@ private:
 
     TypeRef operator() (const Call& node, const Expr& expr) {
         const auto* named = std::get_if<lui::Variable> (&node.callee->node);
-        // A built-in function isn't a value, so its name is only looked up
+        // Built-in and C functions aren't values, so their names are only looked up
         if (named != nullptr && find_local (named->name) == nullptr) {
             if (const TypeRef type = find_global (named->name); type != nullptr && type->kind == Type::builtin) {
                 node.callee->type = type;
                 return builtin (type->name, node, expr);
+            }
+            if (const ExternFunction* function = find_extern (named->name)) {
+                node.callee->type = function->type;
+                return call_extern (*function, node, expr);
             }
         }
         const TypeRef callee = value (*node.callee);
@@ -981,6 +1058,8 @@ private:
 
     // A global keeps its type: declaring it again has to give the same one
     void declare_global (const std::string& name, TypeRef type, const SourceLocation& where) {
+        if (find_extern (name) != nullptr)
+            fail (where, "'" + shown (name) + "' is a C function, so it can't be declared again");
         if (const TypeRef existing = find_global (name); existing != nullptr && existing != type)
             fail (where, "'" + shown (name) + "' is already " + a (existing) + ", so it can't be declared again as " + a (type));
         added.variables[name] = type;
@@ -1198,6 +1277,8 @@ void check (const Program& program, TypeTable& types, Globals& globals) {
         globals.variables[name] = type;
     for (auto& [name, type] : checker.added.names)
         globals.names[name] = type;
+    for (auto& [name, function] : checker.added.externs)
+        globals.externs[name] = function;
 }
 
 TypeRef check (const Expr& expr, TypeTable& types, const Globals& globals) {

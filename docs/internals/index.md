@@ -96,6 +96,20 @@ A constant is a global holding its value in the interpreter. The compiler writes
 
 Compiled programs can't call built-in functions yet, since the C++ is part of `lui`, not of the program. Once the compiler's runtime is a library that compiled programs link, each built-in function will also have a C symbol for compiled code to call.
 
+## C Functions
+
+An `extern` block declares C functions (see [](../reference/c-functions.md)). Each one goes through the stages like this:
+
+- **The resolver** treats each function's name as a top-level name of its file, so a module's C functions are renamed like its other names, and can be exported.
+- **The state** looks up each function's address with `dlsym` when the file is loaded, before the file is checked, and keeps it in the declaration. A missing function is an error before anything runs.
+- **The type checker** gives each function a function type, and checks calls to it like calls to any function. It records the declaration in each `Call` node that calls it, along with which `int` arguments become `double`s.
+- **The interpreter** calls the address it finds in the `Call` node.
+- **The compiler** declares the function in its LLVM IR, by its C name, and calls it directly.
+
+The interpreter knows a C function's type only from its declaration, so it can't call it through a function pointer type written for that type. `src/ffi.cpp` has one pointer type that fits every C function with up to 8 `int` or `bool` parameters and 8 `double` ones. On arm64, and on x86-64 outside Windows, ints and doubles are passed in two separate sets of registers, each filled in order. The interpreter puts each argument in the next slot of one of two arrays, then calls through a pointer type that takes all 16, so every register is filled and the function reads the ones it uses. There are two such types, one for each kind of result: an `int` or `bool`, or a `double`. A function with no result is called through the first.
+
+Calling a function through a pointer of another type is undefined behaviour in C++. This works because the compiler building Lui can't see the function being called, since its address only comes from `dlsym` while the program runs, and so it follows the calling rules exactly. That's why it's in a file of its own.
+
 ## The State and the Engines
 
 An **engine** is the part that runs a program. Running a program also needs a lot that has nothing to do with how it's run: the global variables, the memory, the garbage collector, the string table, and the values of the calls in progress. All of that lives in a **state**, `lui::State`. An engine holds nothing of its own: it's made for one run, works on the state it's given, and is thrown away afterwards.

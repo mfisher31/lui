@@ -36,6 +36,13 @@ namespace {
         { "broken", "export var x: int = \"no\"" },
         { "lonely", "export function f(): int return secret end" },
         { "same", "export var name = \"same\"" },
+        { "cmath", R"(
+            extern
+                export function floor (x: double): double
+                function pow (x: double, y: double): double
+            end
+            export function cube (x: double): double return pow (x, 3.0) end
+        )" },
         { "testlib", "print (\"the file runs\")" }, // the built-in module of this name is imported instead
     };
 
@@ -161,6 +168,14 @@ TEST (Module, AFailedModuleCanBeImportedAgainLater) {
 
 // ---------------------------------------------------------------------------
 // Built-in modules
+
+TEST (Module, AModuleCanExportCFunctions) {
+    EXPECT_EQ (run ("import cmath print (cmath.floor (2.5), cmath.cube (2.0))"), "2.0\t8.0\n");
+    EXPECT_EQ (run ("from cmath import floor print (floor (2.5))"), "2.0\n");
+    EXPECT_EQ (run ("import cmath print (cmath.pow (2.0, 2.0))"), "error:1:26 module cmath doesn't export 'pow'\n");
+    // The script's own floor and the module's are the same C function under two names
+    EXPECT_EQ (run ("extern function floor (x: double): double end import cmath print (floor (1.5), cmath.floor (2.5))"), "1.0\t2.0\n");
+}
 
 TEST (Module, ABuiltInModuleIsImportedLikeAnyOther) {
     EXPECT_EQ (run ("import testlib print (testlib.twice (3), testlib.half (3.0))"), "6\t1.5\n");
