@@ -24,6 +24,12 @@ namespace {
     throw std::runtime_error (text.str());
 }
 
+// A name as the code that declares it writes it. A module's top-level names
+// have the module's name in front (see resolver.hpp), which is left out.
+std::string shown (const std::string& name) {
+    return name.substr (name.rfind ('.') + 1);
+}
+
 // A type as it reads in a sentence: "an int", "a string", "nil"
 std::string a (TypeRef type) {
     switch (type->kind) {
@@ -397,11 +403,11 @@ private:
         TypeRef type           = value (*node.init, declared);
         if (declared) {
             if (! assignable (type, declared))
-                fail (node.init->where, "'" + node.name + "' is " + a (declared) + ", so it can't hold " + a (type) + might_be_nil (type, declared));
+                fail (node.init->where, "'" + shown (node.name) + "' is " + a (declared) + ", so it can't hold " + a (type) + might_be_nil (type, declared));
             node.to_double = to_double (type, declared);
             type           = declared;
         } else if (type->kind == Type::nil) {
-            fail (node.init->where, "the type of '" + node.name + "' can't be worked out from nil: write it, as in var " + node.name + ": string? = nil");
+            fail (node.init->where, "the type of '" + shown (node.name) + "' can't be worked out from nil: write it, as in var " + shown (node.name) + ": string? = nil");
         }
         node.var_type = type;
 
@@ -418,11 +424,11 @@ private:
         else
             target = find_global (node.name);
         if (target == nullptr)
-            fail (stmt.where, "cannot assign undefined variable '" + node.name + "'");
+            fail (stmt.where, "cannot assign undefined variable '" + shown (node.name) + "'");
 
         const TypeRef type = value (*node.expr, target);
         if (! assignable (type, target))
-            fail (node.expr->where, "'" + node.name + "' is " + a (target) + ", so it can't hold " + a (type) + might_be_nil (type, target));
+            fail (node.expr->where, "'" + shown (node.name) + "' is " + a (target) + ", so it can't hold " + a (type) + might_be_nil (type, target));
         node.to_double = to_double (type, target);
     }
 
@@ -444,6 +450,8 @@ private:
             fail (stmt.where, "this element is " + a (target) + ", so it can't hold the " + TypeTable::describe (node.result) + " that '" + op_text (node.op) + "' gives");
     }
 
+    void operator() (const Import&, const Stmt&) {} // the resolver has renamed what it brings in
+
     void operator() (const TypeDecl& node, const Stmt& stmt) {
         if (! _scopes.empty())
             fail (stmt.where, "a type can only be declared at the top level of a program");
@@ -451,7 +459,7 @@ private:
             fail (stmt.where, "'" + node.name + "' is a built-in type, and can't be declared again");
         const TypeRef type = resolve (node.type);
         if (const TypeRef existing = find_name (node.name); existing != nullptr && existing != type)
-            fail (stmt.where, "the type '" + node.name + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as " + TypeTable::describe (type));
+            fail (stmt.where, "the type '" + shown (node.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as " + TypeTable::describe (type));
         added.names[node.name] = type;
     }
 
@@ -513,7 +521,7 @@ private:
             const TypeRef narrowed = it != _narrowed_globals.end() ? known (it->second, true) : nullptr;
             return narrowed != nullptr ? narrowed : type;
         }
-        fail (expr.where, "undefined variable '" + node.name + "'");
+        fail (expr.where, "undefined variable '" + shown (node.name) + "'");
     }
 
     TypeRef operator() (const Unary& node, const Expr& expr) {
@@ -639,7 +647,7 @@ private:
 
     TypeRef operator() (const Function& node, const Expr&) {
         const TypeRef type = function_type (node);
-        const auto name    = _naming.empty() ? std::string ("this function") : "'" + std::exchange (_naming, {}) + "'";
+        const auto name    = _naming.empty() ? std::string ("this function") : "'" + shown (std::exchange (_naming, {})) + "'";
 
         node.double_params.clear();
         for (std::size_t i = 0; i < type->items.size(); ++i) {
@@ -671,7 +679,7 @@ private:
     TypeRef operator() (const Call& node, const Expr& expr) {
         const TypeRef callee = value (*node.callee);
         const auto* named    = std::get_if<lui::Variable> (&node.callee->node);
-        const auto name      = named != nullptr ? "'" + named->name + "'" : std::string ("this function");
+        const auto name      = named != nullptr ? "'" + shown (named->name) + "'" : std::string ("this function");
 
         if (callee->kind == Type::builtin)
             return builtin (callee->name, node, expr);
@@ -892,7 +900,7 @@ private:
     // A global keeps its type: declaring it again has to give the same one
     void declare_global (const std::string& name, TypeRef type, const SourceLocation& where) {
         if (const TypeRef existing = find_global (name); existing != nullptr && existing != type)
-            fail (where, "'" + name + "' is already " + a (existing) + ", so it can't be declared again as " + a (type));
+            fail (where, "'" + shown (name) + "' is already " + a (existing) + ", so it can't be declared again as " + a (type));
         added.variables[name] = type;
     }
 
@@ -1062,7 +1070,7 @@ private:
                     return type;
                 if (const TypeRef type = find_name (written.name))
                     return type;
-                fail (written.where, "unknown type '" + written.name + "'");
+                fail (written.where, "unknown type '" + shown (written.name) + "'");
             case TypeExpr::optional:
                 return _types.optional (resolve (written.items[0]));
             case TypeExpr::array:

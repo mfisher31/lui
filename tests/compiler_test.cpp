@@ -2,6 +2,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <map>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -22,12 +24,34 @@ namespace {
         return found;
     }
 
+    // Modules a test's code can import: each one's source, by name
+    using Modules = std::map<std::string, std::string>;
+
+    void give_modules (State& state, const Modules& modules) {
+        impl (state).find_module = [modules] (const std::string& name) -> std::optional<std::string> {
+            const auto it = modules.find (name);
+            if (it == modules.end())
+                return std::nullopt;
+            return it->second;
+        };
+    }
+
+    // The LLVM IR for `code` and the modules it imports
+    std::string ir_of (State& state, std::string_view code) {
+        auto& contents        = impl (state);
+        const Program& script = contents.load (code);
+        auto programs         = contents.module_programs;
+        programs.push_back (&script);
+        return compiler::llvm_ir (programs);
+    }
+
     // What the interpreter prints for `code`, with an error's message on a
     // line of its own at the end
-    std::string interpreted (std::string_view code) {
+    std::string interpreted (std::string_view code, const Modules& modules = {}) {
         std::ostringstream out;
         State state;
         state.set_output (out);
+        give_modules (state, modules);
         try {
             impl (state).run (code);
         } catch (const std::runtime_error& e) {
@@ -51,9 +75,10 @@ namespace {
     // What a binary compiled from `code` prints. It's run twice: normally,
     // and collecting garbage at every safe point, which frees anything the
     // compiled code didn't keep in its frame. Both have to print the same.
-    std::string compiled (std::string_view code) {
+    std::string compiled (std::string_view code, const Modules& modules = {}) {
         State state;
-        const std::string ir = compiler::llvm_ir (impl (state).load (code));
+        give_modules (state, modules);
+        const std::string ir = ir_of (state, code);
         const auto binary    = fs::temp_directory_path() / std::format ("lui-test-{:x}", std::random_device {}());
         compiler::build_binary (ir, binary);
         const auto printed  = output_of ("'" + binary.string() + "'");
@@ -67,7 +92,7 @@ namespace {
     std::string compile_error (std::string_view code) {
         State state;
         try {
-            compiler::llvm_ir (impl (state).load (code));
+            ir_of (state, code);
         } catch (const std::runtime_error& e) {
             return e.what();
         }
@@ -75,12 +100,13 @@ namespace {
     }
 }
 
-// A compiled program prints exactly what the interpreter does
-#define EXPECT_SAME(code)                                  \
-    do {                                                   \
-        if (! have_clang())                                \
-            GTEST_SKIP() << "clang++ isn't installed";     \
-        EXPECT_EQ (compiled (code), interpreted (code));   \
+// A compiled program prints exactly what the interpreter does. The code can
+// be followed by the Modules it imports.
+#define EXPECT_SAME(...)                                             \
+    do {                                                             \
+        if (! have_clang())                                          \
+            GTEST_SKIP() << "clang++ isn't installed";               \
+        EXPECT_EQ (compiled (__VA_ARGS__), interpreted (__VA_ARGS__)); \
     } while (false)
 
 TEST (Compiler, Arithmetic) {
@@ -135,6 +161,36 @@ TEST (Compiler, Conditionals) {
         var t: [int] = if muted then {} else { 1, 2, 3 }
         print (len (t))
     )");
+}
+
+TEST (Compiler, Modules) {
+    const Modules modules {
+        { "filters.biquad", R"(
+            export type Coeffs = { b0: double, a1: double }
+            var made = 0
+            export function lowpass (cutoff: double): Coeffs
+                made++
+                return { b0 = cutoff, a1 = 0.5 }
+            end
+            export function count(): int return made end
+            export var name = "biquad"
+            print ("biquad runs first")
+        )" },
+        { "gain", R"(
+            from filters.biquad import lowpass
+            export function scaled (x: double): double return lowpass (x).b0 * 2 end
+        )" },
+    };
+    EXPECT_SAME (R"(
+        import filters.biquad
+        import filters.biquad as bq
+        from filters.biquad import Coeffs as C
+        from gain import scaled
+        var c: C = biquad.lowpass (0.25)
+        var d: bq.Coeffs = bq.lowpass (0.5)
+        print (c.b0, d.a1, bq.count(), biquad.name, scaled (0.5), bq.count())
+    )",
+                 modules);
 }
 
 TEST (Compiler, RuntimeErrors) {

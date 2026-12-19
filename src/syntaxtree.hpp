@@ -212,12 +212,28 @@ struct VarAssign {
     mutable Binding binding {};       // what the declaration creates (set by the resolver)
     mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
     mutable const Type* var_type {};  // the variable's type (set by the type checker)
+    bool exported { false };          // `export var` or `export function`: other files can import it
 };
 
 // `type Name = T`: gives a type a name. It has no effect while running.
 struct TypeDecl {
     std::string name;
     TypeExpr type;
+    bool exported { false }; // `export type`: other files can import it
+};
+
+// `import a.b`, `import a.b as c`, or `from a.b import x, y as z`. Only at
+// the top level of a file, and it applies to the whole file. It has no
+// effect while running: the module runs before the file that imports it.
+struct Import {
+    struct Name {
+        std::string name;  // as the module exports it
+        std::string alias; // what the importing file calls it
+        SourceLocation where {};
+    };
+    std::string module;      // the module's dotted name, such as filters.biquad
+    std::string alias;       // for `import`: the name its exports are used through, as in biquad.lowpass. Empty for `from`.
+    std::vector<Name> names; // for `from`: the names brought in
 };
 
 struct Assign {
@@ -258,7 +274,7 @@ struct Break {};
 // Skips the rest of the innermost loop's body, to its next test
 struct Continue {};
 
-using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt, TypeDecl>;
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt, TypeDecl, Import>;
 
 struct Stmt {
     StmtNode node;

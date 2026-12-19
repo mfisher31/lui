@@ -689,11 +689,19 @@ struct Operand {
 
 class Compiler {
 public:
-    std::string program (const Program& program) {
+    std::string program (std::span<const Program* const> programs) {
+        // The top-level code of every program, as one: each module's before
+        // the code that imports it
+        std::vector<const Stmt*> program;
+        for (const Program* part : programs) {
+            for (const auto& stmt : *part)
+                program.push_back (stmt.get());
+        }
+
         // Every global's type is known before anything is compiled, since a
         // function can use globals declared after it
         std::map<std::string, int> declarations;
-        for (const auto& stmt : program) {
+        for (const Stmt* stmt : program) {
             if (const auto* node = std::get_if<VarAssign> (&stmt->node)) {
                 ++declarations[node->name];
                 _globals.emplace (node->name, node->var_type);
@@ -709,9 +717,10 @@ public:
         // directly. Its code's name is chosen before any function is
         // compiled, so a function can call one declared after it that way.
         std::set<std::string> assigned;
-        assigned_globals (program, assigned);
+        for (const Program* part : programs)
+            assigned_globals (*part, assigned);
         std::map<const VarAssign*, std::string> codes;
-        for (const auto& stmt : program) {
+        for (const Stmt* stmt : program) {
             if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->is_function) {
                 const auto code = std::format ("lui.f.{}.{}", _next_function++, node->name);
                 codes.emplace (node, code);
@@ -720,7 +729,7 @@ public:
             }
         }
         std::map<std::string, std::string> initial;
-        for (const auto& stmt : program) {
+        for (const Stmt* stmt : program) {
             if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->is_function) {
                 const auto closure = function_value (std::get<Function> (node->init->node), *node->init, node->name, codes.at (node));
                 _top_level.emplace (node, closure.text);
@@ -748,7 +757,7 @@ public:
         _module += std::format ("@lui.gc.globals = private constant [{} x ptr] [{}]\n\n", count, addresses);
         emit (std::format ("call void @lui_gc_start(ptr @lui.gc.globals, i64 {})", count));
         safe_point();
-        for (const auto& stmt : program) {
+        for (const Stmt* stmt : program) {
             const auto* node = std::get_if<VarAssign> (&stmt->node);
             if (node && node->is_function) {
                 // Declared more than once: each declaration replaces the one before
@@ -1345,6 +1354,7 @@ private:
     void operator() (const Break&, const Stmt&) { end_block ("br label %" + _fn.loops.back().after); }
     void operator() (const Continue&, const Stmt&) { end_block ("br label %" + _fn.loops.back().next); }
     void operator() (const TypeDecl&, const Stmt&) {}
+    void operator() (const Import&, const Stmt&) {} // the module's code comes before the file's
     void operator() (const For&, const Stmt& stmt) { unsupported (stmt.where, "a for loop"); }
     void operator() (const IndexAssign& node, const Stmt&) {
         const auto table = expression (*node.object);
@@ -2037,8 +2047,8 @@ std::string quoted (const std::filesystem::path& path) {
 
 } // namespace
 
-std::string llvm_ir (const Program& program) {
-    return Compiler {}.program (program);
+std::string llvm_ir (std::span<const Program* const> programs) {
+    return Compiler {}.program (programs);
 }
 
 void build_binary (const std::string& ir, const std::filesystem::path& output) {

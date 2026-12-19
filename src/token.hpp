@@ -80,6 +80,10 @@ struct Token {
         kw_break,
         kw_continue,
         kw_type,
+        kw_import,
+        kw_from,
+        kw_export,
+        kw_as,
 
         end,
         error

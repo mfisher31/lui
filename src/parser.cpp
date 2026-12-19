@@ -57,6 +57,7 @@ struct ChildHeight {
     // Statements
     uint32_t operator() (const For&) const { return 0; }
     uint32_t operator() (const TypeDecl&) const { return 0; }
+    uint32_t operator() (const Import&) const { return 0; }
     uint32_t operator() (const Break&) const { return 0; }
     uint32_t operator() (const Continue&) const { return 0; }
     uint32_t operator() (const Return& r) const { return height (r.value); }
@@ -214,34 +215,46 @@ SourceLocation Parser::location (uint32_t position) const {
 Parser::~Parser() {}
 
 Program Parser::parse (std::string_view code, StringTable& strings) {
+    Program program = syntax (code, strings);
+    resolver::resolve (program);
+    return program;
+}
+
+Program Parser::syntax (std::string_view code, StringTable& strings) {
     Parser p { code, strings };
     Program program { p.block() };
     // block() stops at a keyword that ends a block; at the top level there's
     // no block for it to end
     if (p._current.type != Token::end)
         p.error ("a statement");
-    resolver::resolve (program);
     return program;
 }
 
 // Statements up to the end of the block: `end`, `else`, `elseif` or the end of the input
 Block Parser::block() {
     const Nesting level { *this };
+    ++_blocks;
     Block statements;
     skip_semicolons();
     while (! at_block_end()) {
         statements.push_back (statement());
         skip_semicolons();
     }
+    --_blocks;
     return statements;
 }
 
 ExprPtr Parser::parse_expression (std::string_view code, StringTable& strings) {
+    auto expr = expression_syntax (code, strings);
+    resolver::resolve (*expr);
+    return expr;
+}
+
+ExprPtr Parser::expression_syntax (std::string_view code, StringTable& strings) {
     Parser p { code, strings };
     auto expr = p.expression();
     if (p._current.type != Token::end)
         p.error ("end of expression");
-    resolver::resolve (*expr);
     return expr;
 }
 
@@ -337,6 +350,12 @@ StmtPtr Parser::statement_node() {
     if (_current.type == Token::kw_return)
         return return_statement();
 
+    if (_current.type == Token::kw_import || _current.type == Token::kw_from)
+        return import_statement();
+
+    if (_current.type == Token::kw_export)
+        return export_statement();
+
     if (_current.type == Token::kw_if)
         return if_statement();
 
@@ -390,6 +409,68 @@ StmtPtr Parser::statement_node() {
     }
 
     error ("a statement");
+}
+
+// import a.b (as c)?, or from a.b import x (as y)? (, z (as w)?)*
+StmtPtr Parser::import_statement() {
+    const bool from = _current.type == Token::kw_from;
+    if (_blocks > 1)
+        fail (std::string ("'") + (from ? "from" : "import") + "' only at the top level of a file");
+    advance();
+    Import node;
+    node.module = module_name();
+    if (! from) {
+        // The last part of the name, unless `as` gives another
+        node.alias = node.module.substr (node.module.rfind ('.') + 1);
+        if (_current.type == Token::kw_as) {
+            advance();
+            node.alias = expect (Token::identifier, "a name after 'as'").lexeme;
+        }
+        return make_stmt<Import> (std::move (node));
+    }
+
+    expect (Token::kw_import, "'import' after the module name");
+    while (true) {
+        Import::Name name;
+        name.where = location (_current.position);
+        name.name  = expect (Token::identifier, "a name to import").lexeme;
+        name.alias = name.name;
+        if (_current.type == Token::kw_as) {
+            advance();
+            name.alias = expect (Token::identifier, "a name after 'as'").lexeme;
+        }
+        node.names.push_back (std::move (name));
+        if (_current.type != Token::comma)
+            break;
+        advance();
+    }
+    return make_stmt<Import> (std::move (node));
+}
+
+// A module's name: names joined by dots, such as filters.biquad
+std::string Parser::module_name() {
+    std::string name { expect (Token::identifier, "a module name").lexeme };
+    while (_current.type == Token::dot) {
+        advance();
+        name += ".";
+        name += expect (Token::identifier, "a name after '.'").lexeme;
+    }
+    return name;
+}
+
+// export var ..., export function ..., or export type ...
+StmtPtr Parser::export_statement() {
+    if (_blocks > 1)
+        fail ("'export' only at the top level of a file");
+    advance();
+    if (_current.type != Token::kw_var && _current.type != Token::kw_function && _current.type != Token::kw_type)
+        error ("'var', 'function' or 'type' after 'export'");
+    auto stmt = statement_node();
+    if (auto* var = std::get_if<VarAssign> (&stmt->node))
+        var->exported = true;
+    else
+        std::get<TypeDecl> (stmt->node).exported = true;
+    return stmt;
 }
 
 // `target = value`, `target += value` and the like, or `target++` / `target--`,
@@ -554,9 +635,15 @@ TypeExpr Parser::base_type() {
     type.where = location (_current.position);
 
     switch (_current.type) {
+        // A name, or a module's type, as in biquad.Coeffs
         case Token::identifier:
             type.name = _current.lexeme;
             advance();
+            if (_current.type == Token::dot) {
+                advance();
+                type.name += ".";
+                type.name += expect (Token::identifier, "a type name after '.'").lexeme;
+            }
             return type;
 
         // [T] or [K: V]

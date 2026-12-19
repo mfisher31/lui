@@ -36,12 +36,16 @@ public:
     void set_output (std::ostream& out);
 
     /** Runs Lui code. Its top-level variables and functions stay defined for
-        later runs. Throws std::runtime_error for a syntax error, or an error
-        while running. */
+        later runs. A module it imports, such as `import filters.biquad`, is
+        read from filters/biquad.lui in the current directory, or in the
+        directory of the last file run_file() ran. Each module runs once, the
+        first time code imports it. Throws std::runtime_error for a syntax
+        error, or an error while running. */
     void run (std::string_view code);
 
-    /** Runs the Lui code in a file. Throws std::runtime_error if the file
-        can't be read, or as run() does. */
+    /** Runs the Lui code in a file, as run() does. A module it imports is read
+        from the file's directory. Throws std::runtime_error if the file can't
+        be read, or as run() does. */
     void run_file (const std::filesystem::path& path);
 
     /** Frees every string, table and function that can't be reached any more. */

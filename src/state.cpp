@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <format>
 #include <fstream>
@@ -39,19 +40,37 @@ Value native_len (State::Impl&, std::span<const Value> args) {
     throw std::runtime_error (std::format ("attempt to get length of a {} value", v.type_name()));
 }
 
-constexpr std::array<NativeFunction, 2> builtins { {
+constexpr std::array<NativeFunction, 2> native_builtins { {
     { "print", &native_print },
     { "len", &native_len },
 } };
+
+// The source of a module from a file: filters.biquad is filters/biquad.lui
+// in `directory`
+std::optional<std::string> read_module (const std::filesystem::path& directory, const std::string& name) {
+    std::string relative = name;
+    std::ranges::replace (relative, '.', '/');
+    const auto path = directory / (relative + ".lui");
+    std::ifstream input { path };
+    if (! std::filesystem::is_regular_file (path) || ! input)
+        return std::nullopt;
+    std::ostringstream code;
+    code << input.rdbuf();
+    return code.str();
+}
 } // namespace
 
 // ---------------------------------------------------------------------------
 // State::Impl
 
 State::Impl::Impl (Allocator& allocator)
-    : heap (allocator), output (std::cout) {
-    for (const auto& f : builtins)
+    : heap (allocator),
+      find_module ([this] (const std::string& name) { return read_module (module_directory, name); }),
+      output (std::cout) {
+    for (const auto& f : native_builtins) {
         global_values[define_global (f.name)] = &f;
+        builtins.insert (f.name);
+    }
     // print takes any number of values of any type, and len a string or an
     // array, which no function type describes, so the type checker checks
     // their calls itself
@@ -61,13 +80,67 @@ State::Impl::Impl (Allocator& allocator)
 
 Value State::Impl::run (std::string_view code) {
     // Kept before it runs: a function it defines can outlive an error
-    return run_unchecked (load (code));
+    const Program& program = load (code);
+    run_modules();
+    return run_unchecked (program);
 }
 
 const Program& State::Impl::load (std::string_view code) {
-    auto program = std::make_unique<Program> (Parser::parse (code, strings()));
+    auto program = std::make_unique<Program> (Parser::syntax (code, strings()));
+    load_imports (*program);
+    // Imports are kept only if the code checks
+    auto imports = script_imports;
+    resolver::resolve (*program, imports, context());
     checker::check (*program, types, type_globals);
+    script_imports = std::move (imports);
     return *programs.emplace_back (std::move (program));
+}
+
+void State::Impl::run_modules() {
+    // Counted before each runs, so one that fails isn't run again
+    while (modules_run < module_programs.size())
+        run_unchecked (*module_programs[modules_run++]);
+}
+
+void State::Impl::load_imports (const Program& program) {
+    for (const auto& stmt : program) {
+        if (const auto* node = std::get_if<Import> (&stmt->node))
+            load_module (node->module, stmt->where);
+    }
+}
+
+// Loads, resolves and checks a module, after the modules it imports
+void State::Impl::load_module (const std::string& name, const SourceLocation& where) {
+    if (modules.contains (name))
+        return;
+    const auto error = [&] (const std::string& message) {
+        std::ostringstream text;
+        text << "error:" << where << " " << message;
+        return std::runtime_error (text.str());
+    };
+    if (const auto it = std::ranges::find (loading, name); it != loading.end()) {
+        std::string cycle;
+        for (auto module = it; module != loading.end(); ++module)
+            cycle += *module + " imports ";
+        throw error ("modules can't import each other in a circle: " + cycle + name);
+    }
+    const auto source = find_module (name);
+    if (! source)
+        throw error ("no module named " + name);
+
+    loading.push_back (name);
+    try {
+        auto program = std::make_unique<Program> (Parser::syntax (*source, strings()));
+        load_imports (*program);
+        auto module = resolver::resolve_module (*program, name, context());
+        checker::check (*program, types, type_globals);
+        modules.emplace (name, std::move (module));
+        module_programs.push_back (programs.emplace_back (std::move (program)).get());
+    } catch (const std::runtime_error& e) {
+        loading.pop_back();
+        throw error (std::string ("in module ") + name + ": " + e.what());
+    }
+    loading.pop_back();
 }
 
 Value State::Impl::run_unchecked (const Program& program) {
@@ -83,10 +156,11 @@ Value State::Impl::run_unchecked (std::string_view code) {
 }
 
 std::optional<Value> State::Impl::evaluate (std::string_view expression) {
-    return evaluate (Parser::parse_expression (expression, strings()));
+    return evaluate (Parser::expression_syntax (expression, strings()));
 }
 
 std::optional<Value> State::Impl::evaluate (ExprPtr expression) {
+    resolver::resolve (*expression, script_imports);
     const TypeRef type = checker::check (*expression, types, type_globals);
     const Expr& kept   = *expressions.emplace_back (std::move (expression));
     stack.limit        = StackLimit();
@@ -178,6 +252,7 @@ void State::run_file (const std::filesystem::path& path) {
         throw std::runtime_error ("cannot open " + path.string());
     std::ostringstream code;
     code << input.rdbuf();
+    _impl->module_directory = path.parent_path();
     _impl->run (code.str());
 }
 

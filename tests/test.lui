@@ -238,14 +238,21 @@ var b = a
 b[0] = 100
 print (a[0], a == b, a == { 100, 2 })
 
-function append_all (to: [int], from: [int])
+function append_all (to: [int], source: [int])
     var j = 0
-    while j < len (from) do
-        to[len (to)] = from[j]
+    while j < len (source) do
+        to[len (to)] = source[j]
         j++
     end
 end
 append_all (a, { 3, 4 })
 print (len (a), a[3])
+
+print ("== modules ==")
+import tour.levels                              # tests/tour/levels.lui
+from tour.levels import level as make_level
+var quiet: levels.Level = levels.level ("quiet", 0.1)
+var bright = make_level ("bright", 0.9)
+print (quiet.name, bright.gain, levels.times_asked())
 
 return "done"

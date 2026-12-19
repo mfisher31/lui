@@ -1,0 +1,14 @@
+# A module for the tour in tests/test.lui, which imports it as tour.levels
+
+export type Level = { name: string, gain: double }
+
+var asked = 0                                   # private: only this file sees it
+
+export function level (name: string, gain: double): Level
+    asked++
+    return { name = name, gain = gain }
+end
+
+export function times_asked(): int
+    return asked
+end

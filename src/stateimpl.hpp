@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -10,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <lui/state.hpp>
@@ -18,6 +20,7 @@
 #include "checker.hpp"
 #include "closure.hpp"
 #include "heap.hpp"
+#include "resolver.hpp"
 #include "stringtable.hpp"
 #include "syntaxtree.hpp"
 #include "table.hpp"
@@ -36,12 +39,17 @@ struct State::Impl {
 
     /** Parses, type checks and runs code, and returns its result: the value
         of its `return`, or nil. The program is kept as long as the state,
-        since functions it defines point into it. */
+        since functions it defines point into it. Modules it imports that
+        haven't run yet run first. */
     Value run (std::string_view code);
 
-    /** Parses and type checks code without running it, for a compiler. The
-        program is kept as long as the state. */
+    /** Parses and type checks code, and loads the modules it imports, without
+        running anything, for a compiler. The program is kept as long as the
+        state. */
     const Program& load (std::string_view code);
+
+    /** Runs the modules loaded but not run yet, in order. */
+    void run_modules();
 
     /** Runs a program without type checking it, for tests of the engine
         itself. The caller keeps the program, which must outlive every
@@ -58,8 +66,9 @@ struct State::Impl {
         returns no value. */
     std::optional<Value> evaluate (std::string_view expression);
 
-    /** Type checks and evaluates an expression, and keeps it as long as the
-        state. */
+    /** Resolves, type checks and evaluates an expression parsed with
+        Parser::expression_syntax(), and keeps it as long as the state. It
+        sees what earlier code has imported. */
     std::optional<Value> evaluate (ExprPtr expression);
 
     /** Frees every object and string that can't be reached any more. The
@@ -145,6 +154,21 @@ struct State::Impl {
     std::vector<std::unique_ptr<Program>> programs;
     std::vector<ExprPtr> expressions;
 
+    // Modules. Each is loaded, checked and run once, the first time code
+    // imports it, and every file that imports it after shares it.
+    //
+    // Gives a module's source code from its name, or nothing if there's no
+    // such module. The default reads a file: filters.biquad is
+    // filters/biquad.lui in module_directory.
+    std::function<std::optional<std::string> (const std::string& name)> find_module;
+    std::filesystem::path module_directory;
+    std::unordered_map<std::string, resolver::Module> modules; // loaded and checked, by name
+    std::vector<const Program*> module_programs;               // in the order they run: each after the ones it imports
+    std::size_t modules_run { 0 };                             // how many of them have run
+    std::vector<std::string> loading;                          // the modules being loaded, each imported by the one before
+    std::unordered_set<std::string> builtins;                  // the names every file sees, such as print
+    resolver::Imports script_imports;                          // what the code run directly has imported, kept between runs
+
     // The last result of a run, kept from the collector until the next one
     Value result;
 
@@ -157,6 +181,10 @@ struct State::Impl {
     std::reference_wrapper<std::ostream> output;
 
 private:
+    void load_imports (const Program& program);
+    void load_module (const std::string& name, const SourceLocation& where);
+    resolver::Context context() const { return { modules, builtins }; }
+
     void mark (const Value& v);
     void trace (const GcObject& object);
 };

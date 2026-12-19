@@ -9,6 +9,7 @@ grammar
 statements
 types
 static-types
+modules
 memory
 concurrency
 open-questions

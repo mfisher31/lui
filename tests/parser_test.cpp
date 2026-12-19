@@ -304,6 +304,62 @@ namespace {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Modules
+
+namespace {
+    std::string syntax_error (std::string_view code) {
+        try {
+            Parser::syntax (code, strings);
+        } catch (const std::runtime_error& e) {
+            return e.what();
+        }
+        return "";
+    }
+}
+
+TEST (Parser, ImportUsesTheLastPartOfTheName) {
+    const auto program = Parser::syntax ("import filters.biquad import filters.biquad as bq", strings);
+    const auto& plain  = std::get<Import> (program[0]->node);
+    EXPECT_EQ (plain.module, "filters.biquad");
+    EXPECT_EQ (plain.alias, "biquad");
+    EXPECT_TRUE (plain.names.empty());
+    EXPECT_EQ (std::get<Import> (program[1]->node).alias, "bq");
+}
+
+TEST (Parser, FromImportsNames) {
+    const auto program = Parser::syntax ("from filters.biquad import lowpass, Coeffs as C", strings);
+    const auto& node   = std::get<Import> (program[0]->node);
+    EXPECT_EQ (node.module, "filters.biquad");
+    EXPECT_TRUE (node.alias.empty());
+    ASSERT_EQ (node.names.size(), 2u);
+    EXPECT_EQ (node.names[0].name, "lowpass");
+    EXPECT_EQ (node.names[0].alias, "lowpass");
+    EXPECT_EQ (node.names[1].name, "Coeffs");
+    EXPECT_EQ (node.names[1].alias, "C");
+}
+
+TEST (Parser, ExportMarksADeclaration) {
+    const auto program = Parser::syntax ("export var x = 1 export function f() end export type T = int var y = 2", strings);
+    EXPECT_TRUE (std::get<VarAssign> (program[0]->node).exported);
+    EXPECT_TRUE (std::get<VarAssign> (program[1]->node).exported);
+    EXPECT_TRUE (std::get<TypeDecl> (program[2]->node).exported);
+    EXPECT_FALSE (std::get<VarAssign> (program[3]->node).exported);
+}
+
+TEST (Parser, ImportsAndExportsAreOnlyAtTheTopLevel) {
+    EXPECT_EQ (syntax_error ("function f() import a end"), "error:1:14 'import' only at the top level of a file");
+    EXPECT_EQ (syntax_error ("if true then from a import b end"), "error:1:14 'from' only at the top level of a file");
+    EXPECT_EQ (syntax_error ("while true do export var x = 1 end"), "error:1:15 'export' only at the top level of a file");
+    EXPECT_EQ (syntax_error ("export x = 1"), "error:1:8 expected 'var', 'function' or 'type' after 'export', found 'x'");
+    EXPECT_EQ (syntax_error ("from a b"), "error:1:8 expected 'import' after the module name, found 'b'");
+}
+
+TEST (Parser, ATypeNameCanBeAModulesType) {
+    const auto program = Parser::syntax ("var c: biquad.Coeffs? = nil", strings);
+    EXPECT_EQ (std::get<VarAssign> (program[0]->node).type->items[0].name, "biquad.Coeffs");
+}
+
 TEST (Parser, ReturnWithValue) {
     auto program = Parser::parse ("return 1 + 2", strings);
     ASSERT_EQ (program.size(), 1u);

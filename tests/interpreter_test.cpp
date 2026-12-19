@@ -1360,7 +1360,7 @@ TEST (Interpreter, LocalFunctionInsideAFunction) {
 TEST (Interpreter, ExpressionFunctionsGetFrames) {
     State state;
     auto& interpreter = impl (state);
-    auto expr = Parser::parse_expression ("(function (a: int, b: int): int var c = a + b return c * 2 end) (3, 4)", interpreter.strings());
+    auto expr = Parser::expression_syntax ("(function (a: int, b: int): int var c = a + b return c * 2 end) (3, 4)", interpreter.strings());
     EXPECT_EQ (*interpreter.evaluate (std::move (expr)), Value (14));
 }
 

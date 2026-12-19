@@ -123,6 +123,7 @@ public:
     }
 
     Outcome operator() (const TypeDecl&) { return {}; }
+    Outcome operator() (const Import&) { return {}; } // the module has run already
 
     Outcome operator() (const Break&) { return { Outcome::broke }; }
     Outcome operator() (const Continue&) { return { Outcome::continued }; }

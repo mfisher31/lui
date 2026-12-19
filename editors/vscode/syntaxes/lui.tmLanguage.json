@@ -91,12 +91,16 @@
                     "match": "\\b(if|then|elseif|else|end|while|do|break|continue|for|return)\\b"
                 },
                 {
+                    "name": "keyword.control.import.lui",
+                    "match": "\\b(import|from|as)\\b"
+                },
+                {
                     "name": "keyword.operator.logical.lui",
                     "match": "\\b(and|or|not)\\b"
                 },
                 {
                     "name": "storage.type.lui",
-                    "match": "\\b(var|function|type)\\b"
+                    "match": "\\b(var|function|type|export)\\b"
                 },
                 {
                     "name": "constant.language.lui",

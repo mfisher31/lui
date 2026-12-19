@@ -41,7 +41,12 @@ int compile_file (const fs::path& path, const fs::path* output) {
     code << input.rdbuf();
     try {
         lui::State state;
-        const std::string ir = lui::compiler::llvm_ir (impl (state).load (code.str()));
+        auto& contents             = impl (state);
+        contents.module_directory  = path.parent_path();
+        const lui::Program& script = contents.load (code.str());
+        auto programs              = contents.module_programs;
+        programs.push_back (&script);
+        const std::string ir = lui::compiler::llvm_ir (programs);
         if (output == nullptr)
             std::cout << ir;
         else
@@ -71,7 +76,7 @@ int repl() {
         // evaluating is reported like any other.
         lui::ExprPtr expr;
         try {
-            expr = lui::Parser::parse_expression (line, contents.strings());
+            expr = lui::Parser::expression_syntax (line, contents.strings());
         } catch (const std::exception&) {
         }
 

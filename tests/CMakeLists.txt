@@ -18,6 +18,7 @@ add_executable(lui_tests
     gc_test.cpp
     checker_test.cpp
     compiler_test.cpp
+    module_test.cpp
 )
 # The tests check internals too
 target_include_directories(lui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)

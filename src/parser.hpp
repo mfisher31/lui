@@ -23,13 +23,21 @@ public:
     /** Parses a single expression, for tests and tools. */
     static ExprPtr parse_expression (std::string_view code, StringTable& strings);
 
+    /** Parses a whole program without resolving its variables. Code that
+        imports modules is resolved after they're loaded. */
+    static Program syntax (std::string_view code, StringTable& strings);
+
+    /** Parses a single expression without resolving its variables. */
+    static ExprPtr expression_syntax (std::string_view code, StringTable& strings);
+
 private:
     Parser (std::string_view code, StringTable& strings);
     std::string_view _code;
     StringTable& _strings;
     Scanner _scanner;
     Token _current;
-    uint32_t _loops { 0 }; // how many loops the current position is inside, in its function
+    uint32_t _loops { 0 };  // how many loops the current position is inside, in its function
+    uint32_t _blocks { 0 }; // how many blocks the current position is inside: 1 at the top level of a file
 
     // How deep code can nest: both the syntax tree's height and the parser's
     // own recursion. Deeper is the error "nesting too deep", and so is
@@ -73,6 +81,9 @@ private:
     StmtPtr assignment (ExprPtr target);
     StmtPtr return_statement();
     StmtPtr while_statement();
+    StmtPtr import_statement();
+    StmtPtr export_statement();
+    std::string module_name();
 
     bool at_block_end() const;
     void skip_semicolons();

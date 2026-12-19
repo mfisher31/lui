@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -14,23 +16,69 @@ namespace lui {
 namespace resolver {
 namespace {
 
+[[noreturn]] void fail (const SourceLocation& where, const std::string& message) {
+    std::ostringstream text;
+    text << "error:" << where << " " << message;
+    throw std::runtime_error (text.str());
+}
+
+// The names of the built-in types, which every file sees
+bool basic_type (const std::string& name) {
+    return name == "int" || name == "double" || name == "bool" || name == "string";
+}
+
+// The names a file's top level sees, besides its own globals
+struct TopLevel {
+    Imports& imports;
+    const Context* context { nullptr }; // null for code that can't import
+
+    // For a module: its name, and its own top-level names
+    std::string module {};
+    std::unordered_set<std::string> values {};
+    std::unordered_set<std::string> types {};
+};
+
 class Resolver {
 public:
     // The program is the outermost frame. Its top level has no scope: a `var`
     // there declares a global.
-    Resolver() { _frames.emplace_back(); }
+    explicit Resolver (TopLevel& top) : _top (top) { _frames.emplace_back(); }
 
     void program (Program& program) {
+        // Imports and a module's own names apply to the whole file, so a
+        // function can use one written below it
+        for (auto& stmt : program) {
+            _where = stmt->where;
+            if (auto* node = std::get_if<Import> (&stmt->node))
+                import (*node);
+        }
+        if (! _top.module.empty()) {
+            for (auto& stmt : program) {
+                if (auto* node = std::get_if<VarAssign> (&stmt->node))
+                    _top.values.insert (node->name);
+                else if (auto* node = std::get_if<TypeDecl> (&stmt->node))
+                    _top.types.insert (node->name);
+            }
+        }
         for (auto& stmt : program)
             statement (*stmt);
         program.frame_size = _frames.back().size;
     }
 
     void statement (Stmt& stmt) {
+        _where = stmt.where;
         std::visit ([this] (auto& node) { (*this) (node); }, stmt.node);
     }
 
     void expression (Expr& expr) {
+        _where = expr.where;
+        if (const auto* index = std::get_if<Index> (&expr.node)) {
+            // `biquad.lowpass` is the global the module exports
+            if (const Module* module = imported_module (*index->object)) {
+                expr.node = Variable { export_of (*module, *index->key) };
+                return;
+            }
+        }
         std::visit ([this] (auto& node) { (*this) (node); }, expr.node);
     }
 
@@ -53,7 +101,16 @@ public:
     }
 
     void operator() (For&) {}
-    void operator() (TypeDecl&) {}
+    void operator() (Import&) {}
+
+    void operator() (TypeDecl& node) {
+        const auto where = _where;
+        type (node.type);
+        if (_top.imports.types.contains (node.name))
+            fail (where, "'" + node.name + "' is already imported");
+        if (in_module())
+            node.name = _top.module + "." + node.name;
+    }
     void operator() (Break&) {}
     void operator() (Continue&) {}
 
@@ -70,6 +127,10 @@ public:
     // the one being declared. A function statement is the exception: its name
     // is declared first, so the function can call itself.
     void operator() (VarAssign& node) {
+        if (node.type)
+            type (*node.type);
+        if (_frames.back().scopes.empty())
+            node.name = top_level_declaration (node.name, _where);
         if (! node.is_function) {
             expression (*node.init);
             declare (node.name, node.binding);
@@ -83,21 +144,26 @@ public:
     }
 
     void operator() (Assign& node) {
+        const auto where = _where;
         expression (*node.expr);
         if (Local* local = use (node.name, node.binding)) {
             local->assigned = true;
             if (local->captured)
                 local->needs_cell = true;
+        } else {
+            node.name = global (node.name, where, true);
         }
     }
 
     void operator() (IndexAssign& node) {
+        not_into_module (*node.object);
         expression (*node.object);
         expression (*node.key);
         expression (*node.value);
     }
 
     void operator() (IndexUpdate& node) {
+        not_into_module (*node.object);
         expression (*node.object);
         expression (*node.key);
         expression (*node.value);
@@ -108,7 +174,8 @@ public:
     void operator() (Literal&) {}
 
     void operator() (Variable& node) {
-        use (node.name, node.binding);
+        if (use (node.name, node.binding) == nullptr)
+            node.name = global (node.name, _where, false);
     }
 
     void operator() (Unary& node) {
@@ -154,6 +221,12 @@ public:
     // the body's locals share that scope, after them.
     void operator() (Function& node) {
         node.shared.function = &node;
+        for (auto& written : node.arg_types) {
+            if (written)
+                type (*written);
+        }
+        if (node.result)
+            type (*node.result);
 
         Frame& frame   = _frames.emplace_back();
         frame.function = &node;
@@ -176,6 +249,136 @@ public:
     }
 
 private:
+    TopLevel& _top;
+    SourceLocation _where {}; // where the statement or expression being resolved is
+
+    bool in_module() const { return ! _top.module.empty(); }
+
+    // Adds an import's names to the file's
+    void import (const Import& node) {
+        if (_top.context == nullptr)
+            fail (_where, "'import' isn't allowed here");
+        const auto found = _top.context->modules.find (node.module);
+        if (found == _top.context->modules.end())
+            fail (_where, "module " + node.module + " isn't loaded"); // the state loads imports first
+        const Module& module = found->second;
+
+        if (node.names.empty()) {
+            not_taken (node.alias, _where);
+            _top.imports.modules[node.alias] = &module;
+            return;
+        }
+        for (const auto& name : node.names) {
+            not_taken (name.alias, name.where);
+            if (const auto it = module.values.find (name.name); it != module.values.end())
+                _top.imports.values[name.alias] = { it->second, module.name };
+            else if (const auto type = module.types.find (name.name); type != module.types.end())
+                _top.imports.types[name.alias] = { type->second, module.name };
+            else
+                fail (name.where, "module " + module.name + " doesn't export '" + name.name + "'");
+        }
+    }
+
+    // A name an import brings in can't already be taken by another import,
+    // or by the module's own top-level names
+    void not_taken (const std::string& name, const SourceLocation& where) const {
+        if (_top.imports.modules.contains (name) || _top.imports.values.contains (name) || _top.imports.types.contains (name))
+            fail (where, "'" + name + "' is already imported");
+    }
+
+    // The module `object` names, if it's the name of an imported module that
+    // no local variable hides
+    const Module* imported_module (const Expr& object) const {
+        const auto* var = std::get_if<Variable> (&object.node);
+        if (var == nullptr || is_local (var->name))
+            return nullptr;
+        const auto it = _top.imports.modules.find (var->name);
+        return it == _top.imports.modules.end() ? nullptr : it->second;
+    }
+
+    // The global a module's export is, for `module.name`
+    std::string export_of (const Module& module, const Expr& key) const {
+        const auto* literal = std::get_if<Literal> (&key.node);
+        if (literal == nullptr || ! literal->value.is_string())
+            fail (_where, "a module's names are used as module.name");
+        const std::string name { literal->value.as_string()->view() };
+        const auto it = module.values.find (name);
+        if (it == module.values.end())
+            fail (_where, "module " + module.name + " doesn't export '" + name + "'");
+        return it->second;
+    }
+
+    // Only a module's own code assigns its variables
+    void not_into_module (const Expr& object) const {
+        if (const Module* module = imported_module (object))
+            fail (_where, "only module " + module->name + "'s own code can assign its variables");
+    }
+
+    bool is_local (const std::string& name) const {
+        for (const auto& frame : _frames) {
+            if (find (frame, name) != nullptr)
+                return true;
+        }
+        return false;
+    }
+
+    // The global name a top-level declaration makes
+    std::string top_level_declaration (const std::string& name, const SourceLocation& where) const {
+        if (_top.imports.modules.contains (name) || _top.imports.values.contains (name))
+            fail (where, "'" + name + "' is already imported");
+        return in_module() ? _top.module + "." + name : name;
+    }
+
+    // The global a name means, where no local has it
+    std::string global (const std::string& name, const SourceLocation& where, bool assigning) const {
+        if (_top.imports.modules.contains (name))
+            fail (where, "'" + name + "' is a module, not a value: use its names, as in " + name + ".name");
+        if (const auto it = _top.imports.values.find (name); it != _top.imports.values.end()) {
+            if (assigning)
+                fail (where, "'" + name + "' belongs to module " + it->second.module + ", so only its own code can assign it");
+            return it->second.global;
+        }
+        if (! in_module())
+            return name;
+        // A module sees only its own names, its imports and the built-ins
+        if (_top.values.contains (name))
+            return _top.module + "." + name;
+        if (_top.context->builtins.contains (name))
+            return name;
+        fail (where, (assigning ? "cannot assign undefined variable '" : "undefined variable '") + name + "'");
+    }
+
+    // Renames the type names in a written type to the global type names they mean
+    void type (TypeExpr& written) const {
+        for (auto& item : written.items)
+            type (item);
+        if (written.kind != TypeExpr::named)
+            return;
+
+        // biquad.Coeffs
+        if (const auto dot = written.name.find ('.'); dot != std::string::npos) {
+            const auto alias = written.name.substr (0, dot);
+            const auto name  = written.name.substr (dot + 1);
+            const auto it    = _top.imports.modules.find (alias);
+            if (it == _top.imports.modules.end())
+                fail (written.where, "'" + alias + "' isn't an imported module");
+            const auto found = it->second->types.find (name);
+            if (found == it->second->types.end())
+                fail (written.where, "module " + it->second->name + " doesn't export a type '" + name + "'");
+            written.name = found->second;
+            return;
+        }
+        if (const auto it = _top.imports.types.find (written.name); it != _top.imports.types.end()) {
+            written.name = it->second.global;
+            return;
+        }
+        if (! in_module() || basic_type (written.name))
+            return;
+        if (! _top.types.contains (written.name))
+            fail (written.where, "unknown type '" + written.name + "'");
+        written.name = _top.module + "." + written.name;
+    }
+
     struct Local {
         std::string name;
         uint32_t slot;
@@ -285,7 +488,7 @@ private:
 
     // Searching from the latest declaration makes a redeclaration in the same
     // scope win over the earlier one
-    static Local* find (Frame& frame, const std::string& name) {
+    static Local* find (const Frame& frame, const std::string& name) {
         for (auto scope = frame.scopes.rbegin(); scope != frame.scopes.rend(); ++scope) {
             for (auto local = scope->rbegin(); local != scope->rend(); ++local) {
                 if ((*local)->name == name)
@@ -324,11 +527,42 @@ private:
 } // namespace
 
 void resolve (Program& program) {
-    Resolver().program (program);
+    Imports none;
+    TopLevel top { none };
+    Resolver (top).program (program);
+}
+
+void resolve (Program& program, Imports& imports, const Context& context) {
+    TopLevel top { imports, &context };
+    Resolver (top).program (program);
+}
+
+Module resolve_module (Program& program, const std::string& name, const Context& context) {
+    Imports imports;
+    TopLevel top { imports, &context, name };
+    Resolver (top).program (program);
+
+    Module module { name, {}, {} };
+    for (const auto& stmt : program) {
+        // The resolver has renamed them already
+        if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->exported)
+            module.values[node->name.substr (name.size() + 1)] = node->name;
+        else if (const auto* node = std::get_if<TypeDecl> (&stmt->node); node && node->exported)
+            module.types[node->name.substr (name.size() + 1)] = node->name;
+    }
+    return module;
 }
 
 void resolve (Expr& expr) {
-    Resolver().expression (expr);
+    Imports none;
+    TopLevel top { none };
+    Resolver (top).expression (expr);
+}
+
+void resolve (Expr& expr, const Imports& imports) {
+    Imports copy = imports;
+    TopLevel top { copy };
+    Resolver (top).expression (expr);
 }
 
 } // namespace resolver
