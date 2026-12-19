@@ -1,6 +1,6 @@
 # Static Types
 
-**Status:** in progress. The type checker checks every program, and covers everything on this page except tables: a program that makes or uses a table is an error until the type checker supports them. [](#what-the-type-checker-covers-so-far) lists what's done.
+**Status:** the type checker checks every program, and covers everything on this page. The parts of the design that aren't decided yet are listed in [](#still-open).
 
 ## What a Static Type Is
 
@@ -159,13 +159,13 @@ Narrowing stops where it could be wrong:
 ```
 var level: double? = 0.5
 
-function mute ()
+function mute()
     level = nil
 end
 
 if level != nil then
     print (level * 2.0)   # fine: nothing has been called yet
-    mute ()
+    mute()
     print (level * 2.0)   # error: mute might have set level to nil
 end
 ```
@@ -185,6 +185,16 @@ The same `{ ... }` constructor makes all three kinds of table. Which kind it mak
 
 Mixing kinds in one constructor, such as `{ 1, 2, name = "x" }`, is an error. A record with an array field says the same thing: `{ items = { 1, 2 }, name = "x" }`.
 
+An empty `{}` has no entries to say what kind of table it is, so it takes its type from where it's stored: a variable with a written type, a parameter, a `return`, or a field of a record whose type is known. Anywhere else, it's an error.
+
+```
+var notes: [int] = {}                # an empty [int]
+var gains: [string: double] = {}     # an empty map
+var t = {}                           # error: {} could be any kind of table
+```
+
+A constructor stored as a known type takes that type, so its entries are converted the way a variable's value is: `var gains: [double] = { 1, 2 }` holds `1.0` and `2.0`.
+
 ### Arrays
 
 Every element of an array has the array's element type. Elements are numbered from 0, and `len (a)` gives how many there are.
@@ -196,6 +206,14 @@ notes[1] = "E"       # error: notes holds ints
 ```
 
 Reading an element gives a value of the element type, never `nil`. So reading past the end can't give `nil` either: it's an error when the program runs.
+
+An array grows by storing just past its last element, at index `len (a)`. Storing any further along would leave a gap with no elements in it, so that's an error when the program runs too:
+
+```
+var notes = { 60, 64 }
+notes[len (notes)] = 67    # notes is { 60, 64, 67 }
+notes[5] = 72              # error: index 5 is out of range for an array of length 3
+```
 
 ### Maps
 
@@ -219,6 +237,8 @@ voice.freq = 220.0    # fine
 voice.frq = 220.0     # error: there's no field frq
 voice.pan = 0.0       # error: there's no field pan
 ```
+
+A field is named in the program's text, as `voice.freq` or `voice["freq"]`. A record can't be read with a name worked out while the program runs, such as a string in a variable, since the type checker couldn't tell which field it is.
 
 Because a record's fields are known ahead of time, reading one is fast. See [](#how-values-are-stored).
 
@@ -273,7 +293,7 @@ A function without a result type can't return a value, and a call to it can't be
 
 ### Built-In Functions
 
-`len` has the type `(string) -> int`. `print` takes any number of values of any type, which no function type can describe, so the type checker checks its calls itself.
+`len` takes a string or an array, and gives an `int`: how many bytes or elements it has. `print` takes any number of values of any type. No function type can describe either one, so the type checker checks their calls itself, and neither can be passed where a function type is expected.
 
 ## Conditions
 
@@ -301,7 +321,7 @@ A `type` declaration has to be at the top level of a program, not inside a block
 
 ## How Values Are Stored
 
-This part of the design isn't built yet: the engine still keeps each value's type alongside it, as it does for code the type checker hasn't covered.
+The native compiler stores values this way. The interpreter still keeps each value's type alongside it.
 
 Since every type is known before the program runs, a value doesn't have to carry its type with it. Each one is stored in the smallest form that holds it:
 
@@ -319,17 +339,6 @@ That's where much of the speed comes from:
 - **No checks while running.** Adding two `double`s is one machine instruction, because nothing has to check that they really are `double`s.
 - **Packed arrays.** An array of `double`s is laid out exactly like an array of `double`s in C++, so a buffer of audio samples can be passed between a script and its host without copying, and the processor can work on several elements at once.
 - **Fixed fields.** Reading `voice.freq` reads memory at a fixed position in the record, without looking the name up.
-
-## What the Type Checker Covers So Far
-
-| Part | Checked |
-| --- | --- |
-| `bool`, `int`, `double`, `string`, optionals | yes |
-| variables, operators, conditions, `if`, `while` | yes |
-| functions, calls, returns, function types | yes |
-| `type` names | yes |
-| writing array, map and record types | yes: they can be written and named |
-| making and using tables | no: a table constructor or an index is an error |
 
 ## Still Open
 

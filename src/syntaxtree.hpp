@@ -137,15 +137,19 @@ struct TableConstructor {
     struct Entry {
         ExprPtr key; // null for a positional entry
         ExprPtr value;
+        bool named { false };             // written `name = value`, as opposed to `[key] = value`
+        mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
     };
     std::vector<Entry> entries;
     std::size_t positional { 0 }; // how many entries are positional
+    mutable bool array { false }; // it makes an array, which keeps nil elements (set by the type checker)
 };
 
 // `object[key]`, or `object.name`, which is `object["name"]`
 struct Index {
     ExprPtr object;
     ExprPtr key;
+    mutable bool array { false }; // the object is an array, so the key is checked against its length (set by the type checker)
 };
 
 struct Call {
@@ -192,7 +196,7 @@ struct ExprStmt {
 struct VarAssign {
     std::string name;
     ExprPtr init;
-    bool is_function { false };       // `function name () ... end`: the name is visible inside the function
+    bool is_function { false };       // `function name() ... end`: the name is visible inside the function
     TypeExprPtr type {};              // `var name: T = ...`: the written type, null if it's inferred
     mutable Binding binding {};       // what the declaration creates (set by the resolver)
     mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
@@ -217,6 +221,8 @@ struct IndexAssign {
     ExprPtr object;
     ExprPtr key;
     ExprPtr value;
+    mutable bool array { false };     // the object is an array (set by the type checker)
+    mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
 };
 
 // `object[key] op= value`. The object and the key are evaluated once. There's no
@@ -226,6 +232,8 @@ struct IndexUpdate {
     ExprPtr key;
     Token::Type op; // the operator applied, such as Token::add for `+=`
     ExprPtr value;
+    mutable bool array { false };           // the object is an array (set by the type checker)
+    mutable const Type* result { nullptr }; // the type the operator gives (set by the type checker)
 };
 
 struct While {

@@ -123,6 +123,20 @@ public:
         }
     }
 
+    /** For a table the type checker has made an array: the element at
+        `index`, which must be less than array_size(). */
+    const Value& element (std::size_t index) const noexcept { return _array[index]; }
+
+    /** For a table the type checker has made an array: stores the element
+        at `index`, which must be at most array_size(). At array_size() it's
+        added to the end. Unlike set(), nil is kept as an element. */
+    void set_element (std::size_t index, const Value& value) {
+        if (index == _array.size())
+            _array.push_back (value);
+        else
+            _array[index] = value;
+    }
+
     /** Drops nils from the end of the array part. */
     void trim() noexcept {
         while (! _array.empty() && _array.back().is_nil())

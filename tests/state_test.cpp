@@ -56,15 +56,15 @@ TEST (State, VariablesCarryOverBetweenRuns) {
 TEST (State, FunctionsOutliveTheCodeThatDefinedThem) {
     Printing p;
     p.state.run (std::string ("function greet (name: string): string return \"hi \" .. name end"));
-    p.state.run ("var make = function (n: int): () -> int return function (): int return n * 2 end end var twice = make (21)");
-    p.state.run ("print (greet (\"lui\"), twice ())");
+    p.state.run ("var make = function (n: int): () -> int return function(): int return n * 2 end end var twice = make (21)");
+    p.state.run ("print (greet (\"lui\"), twice())");
     EXPECT_EQ (p.out.str(), "hi lui\t42\n");
 }
 
 TEST (State, FunctionsOutliveARunThatFailed) {
     Printing p;
-    EXPECT_THROW (p.state.run ("function f (): int return 7 end print (1 % 0)"), std::runtime_error);
-    p.state.run ("print (f ())");
+    EXPECT_THROW (p.state.run ("function f(): int return 7 end print (1 % 0)"), std::runtime_error);
+    p.state.run ("print (f())");
     EXPECT_EQ (p.out.str(), "7\n");
 }
 

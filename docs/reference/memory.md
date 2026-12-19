@@ -17,12 +17,12 @@ Everything else is garbage. Two tables that refer to each other, but that nothin
 ```lui
 var keep = { "kept" }
 
-function make ()
+function make()
     var temp = { "made", "then dropped" }
     return len (temp)
 end
 
-make ()
+make()
 ```
 
 After `make` returns, its table can't be reached: `temp` was a local, and its function has returned. The table in `keep` can be reached through the global, so it stays.
@@ -41,10 +41,10 @@ The host program, the C++ program running Lui, controls collection with three fu
 
 | Function | What it does |
 | --- | --- |
-| `collect ()` | Collects now, whatever has been allocated |
+| `collect()` | Collects now, whatever has been allocated |
 | `set_automatic_collection (on)` | Turns collection at safe points on or off. It's on by default. |
-| `memory_in_use ()` | The bytes in use for strings, tables, functions and their contents |
+| `memory_in_use()` | The bytes in use for strings, tables, functions and their contents |
 
-A collection pauses the script until it finishes, and the pause grows with the amount of memory still in use. A host with a realtime thread, such as an audio thread, can turn automatic collection off on that thread and call `collect ()` itself at times it chooses, for example between audio blocks. With automatic collection off, memory only shrinks when `collect ()` is called.
+A collection pauses the script until it finishes, and the pause grows with the amount of memory still in use. A host with a realtime thread, such as an audio thread, can turn automatic collection off on that thread and call `collect()` itself at times it chooses, for example between audio blocks. With automatic collection off, memory only shrinks when `collect()` is called.
 
 Every block of memory comes from an allocator the host can supply when it creates the state. Each block is aligned to 16 bytes.

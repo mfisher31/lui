@@ -1,24 +1,47 @@
+# A tour of everything Lui can do so far. Run it with the interpreter:
+#     build/lui tests/test.lui
+# or compile it and run the binary, which prints the same:
+#     build/lui --compile tests/test.lui -o build/test && build/test
+
 print ("== values ==")
 print (42, 3.5, "text", true, false, nil)
-print (7 / 2, 6 / 2, 7 % 3, -7 % 3, 7.5 % 2)
+print (7 / 2, 6 / 2, 7 % 3, -7 % 3, 7.5 % 2)    # / always gives a double
 print (2 + 3 * 4, (2 + 3) * 4, -(1 + 1))
+print (1 / 0, -1 / 0, 0.1 + 0.2)
+print (9223372036854775807 + 1)                 # ints wrap around
+
+print ("== bits ==")
+print (6 & 3, 6 | 3, 6 ^ 3, ~0, 1 << 4, -16 >> 2)
 
 print ("== strings ==")
 var name = "osc"
-print (name .. " " .. 2 .. " " .. 0.5)
-print ("tab:\tquote:\"\"")
+print (name .. " " .. 2 .. " " .. 0.5)          # numbers join as text
+print ("tab:\tquote:\"\" backslash:\\")
+print (len (name), len (""), "a" < "b", "ab" < "a", name == "o" .. "sc")
 
 print ("== comparison and logic ==")
-print (1 < 2, 2 <= 1, 1 == 1.0, "a" < "b")
+print (1 < 2, 2 <= 1, 1 == 1.0, 2 != 2.5)
 print (true and false, true or false, not true, not (1 > 2))
+
+function loud (b: bool): bool
+    print ("checked")
+    return b
+end
+print (false and loud (true))                   # the right side never runs
+print (true or loud (false))
 
 print ("== variables ==")
 var x = 100
 x = x * 2
+x += 5
+x++
 print (x)
-var gain: double = 1    # an int becomes a double where one is expected
-gain = gain / 4
+var gain: double = 1                            # an int becomes a double
+gain /= 4
 print (gain)
+var label = "gain"
+label ..= ": " .. gain
+print (label)
 
 print ("== if ==")
 var level = 0.25
@@ -40,9 +63,11 @@ print (shadowed)
 
 print ("== while ==")
 var i = 0
-while i < 3 do
-    print ("step", i)
-    i = i + 1
+while i < 10 do
+    i++
+    if i % 2 == 0 then continue end
+    if i > 7 then break end
+    print ("odd", i)
 end
 
 print ("== functions ==")
@@ -60,69 +85,161 @@ function factorial (n: int): int
     end
     return n * factorial (n - 1)
 end
-print (factorial (10))
+print (factorial (20))
 
-function twice (f: (int) -> int, value: int): int
-    return f (f (value))
+function is_even (n: int): bool                 # can call a function declared below it
+    if n == 0 then return true end
+    return is_odd (n - 1)
 end
-print (twice (square, 3))
+function is_odd (n: int): bool
+    if n == 0 then return false end
+    return is_even (n - 1)
+end
+print (is_even (10), is_odd (7))
 
-function make_scaler (): (int) -> int
-    return function (n: int): int return n * 10 end
+function half (v: double): double
+    return v / 2
 end
-print (make_scaler () (4))
+print (half (5))                                # 5 becomes 5.0
 
 function show (a: int, b: string)
     print (a, b)
 end
 show (1, "one")
 
-var count = 0
-function bump ()
-    count = count + 1
+print ("== function values ==")
+function twice (f: (int) -> int, value: int): int
+    return f (f (value))
 end
-bump ()
-bump ()
-print (count)
+print (twice (square, 3))
 
-function sum_to (n: int): int
-    var total = 0
-    var k = 1
-    while k <= n do
-        total = total + k
-        k = k + 1
-    end
-    return total
+function make_scaler (by: int): (int) -> int
+    return function (n: int): int return n * by end
 end
-print (sum_to (100))
+var tenfold = make_scaler (10)
+print (tenfold (4), make_scaler (3) (4))
+print (square == square, square == tenfold)
 
-function counter (): () -> int
+print ("== closures ==")
+function counter(): () -> int
     var n = 0
-    return function (): int
-        n = n + 1
+    return function(): int
+        n++
         return n
     end
 end
-var next = counter ()
-next ()
-print (next (), next ())
+var next = counter()
+var other = counter()
+next()
+print (next(), next(), other())                 # each counter keeps its own n
 
-print (print)
+var total = 0
+function bump()
+    total += 1
+end
+bump()
+bump()
+print (total)
+
+function sum_to (n: int): int
+    function step (k: int): int                 # a local function can call itself
+        if k > n then return 0 end
+        return k + step (k + 1)
+    end
+    return step (1)
+end
+print (sum_to (100))
 
 print ("== optionals ==")
 var maybe: int? = nil
 print (maybe, maybe == nil)
 maybe = 7
 if maybe != nil then
-    print (maybe + 1)    # maybe is an int here
+    print (maybe + 1)                           # maybe is an int here
 end
+print (maybe != nil and maybe > 5)              # and the right side of `and`
 
 function or_zero (value: int?): int
     if value == nil then
         return 0
     end
-    return value         # the function has left if it was nil
+    return value                                # the function has left if it was nil
 end
 print (or_zero (5), or_zero (nil))
+
+var nickname: string? = "osc"
+var other_name: string? = nil
+print (nickname == "osc", nickname == other_name, other_name == nil)
+
+print ("== arrays ==")
+var notes = { 60, 64, 67 }
+notes[0] = 62
+notes[len (notes)] = 72                         # storing at the length adds one
+notes[1] += 1
+print (len (notes), notes[0], notes[1], notes[2], notes[3])
+
+var samples: [double] = { 1, 0.5 }              # the ints become doubles
+var empty: [int] = {}
+var k = 0
+while k < 5 do
+    empty[len (empty)] = k * k
+    k++
+end
+print (samples[0], samples[1], len (empty), empty[4])
+
+var grid = { { 1, 2 }, { 3, 4 } }
+grid[1][0] = 30
+print (grid[0][1], grid[1][0])
+
+var gaps = { 1, nil, 3 }                        # an [int?] keeps its nils
+print (len (gaps), gaps[1])
+
+print ("== maps ==")
+var gains = { ["osc"] = 0.5, ["env"] = 1 }
+gains["lfo"] = 0.25
+gains["osc"] *= 2
+print (gains["osc"], gains["env"], gains["lfo"], gains["none"])
+var lfo = gains["lfo"]                          # a map read is optional
+if lfo != nil then
+    print (lfo * 4)
+end
+var by_number = { [1] = "one", [2] = "two" }
+print (by_number[2], by_number[3])
+
+print ("== records ==")
+type Person = { name: string, age: int }
+
+function make_person (name: string, age: int): Person
+    return { name = name, age = age }
+end
+
+var person = make_person ("michael", 44)
+person.age++
+print (person.name, person.age)
+
+type Voice = { freq: double, gain: double, pan: double? }
+var voice: Voice = { freq = 440, gain = 1, pan = nil }
+voice.freq /= 2
+print (voice.freq, voice.gain, voice.pan)
+
+var song = { title = "tune", notes = { 60, 62 } }
+song.notes[len (song.notes)] = 64
+print (song.title, len (song.notes))
+
+print ("== tables are shared ==")
+var a = { 1, 2 }
+var b = a
+b[0] = 100
+print (a[0], a == b, a == { 100, 2 })
+
+function append_all (to: [int], from: [int])
+    var j = 0
+    while j < len (from) do
+        to[len (to)] = from[j]
+        j++
+    end
+end
+append_all (a, { 3, 4 })
+print (len (a), a[3])
 
 return "done"

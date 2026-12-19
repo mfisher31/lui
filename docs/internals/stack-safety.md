@@ -173,10 +173,10 @@ The reserve is room for everything that runs between two checks:
 Script calls need this check because the tree can't limit them. This script is a tree only a few levels tall:
 
 ```
-function f ()
-    f ()
+function f()
+    f()
 end
-f ()
+f()
 ```
 
 But running it calls `f` forever, and each call goes one more level down the C++ stack. How deep calls go depends on what the script does as it runs, not on the shape of its code, so only a check made while it runs can catch it.

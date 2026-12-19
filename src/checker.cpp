@@ -207,10 +207,14 @@ public:
 
     void program (const Program& program) {
         // Function statements at the top level are declared before anything
-        // is checked, so functions can call ones declared after them
+        // is checked, so functions can call ones declared after them. Type
+        // names are declared in the same pass, in order, so a function's
+        // parameters can use one declared above it.
         for (const auto& stmt : program) {
             if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->is_function)
                 declare_global (node->name, function_type (std::get<Function> (node->init->node)), stmt->where);
+            else if (const auto* type = std::get_if<TypeDecl> (&stmt->node))
+                (*this) (*type, *stmt);
         }
         block_statements (program);
     }
@@ -368,7 +372,7 @@ private:
         }
         if (function.result->kind == Type::none)
             fail (node.value->where, function.name + " has no result type, so its return can't give a value");
-        const TypeRef type = value (*node.value);
+        const TypeRef type = value (*node.value, function.result);
         if (! assignable (type, function.result))
             fail (node.value->where, function.name + " returns " + a (function.result) + ", not " + a (type) + might_be_nil (type, function.result));
         node.to_double = to_double (type, function.result);
@@ -389,9 +393,9 @@ private:
             return;
         }
 
-        TypeRef type = value (*node.init);
-        if (node.type) {
-            const TypeRef declared = resolve (*node.type);
+        const TypeRef declared = node.type ? resolve (*node.type) : nullptr;
+        TypeRef type           = value (*node.init, declared);
+        if (declared) {
             if (! assignable (type, declared))
                 fail (node.init->where, "'" + node.name + "' is " + a (declared) + ", so it can't hold " + a (type) + might_be_nil (type, declared));
             node.to_double = to_double (type, declared);
@@ -416,14 +420,29 @@ private:
         if (target == nullptr)
             fail (stmt.where, "cannot assign undefined variable '" + node.name + "'");
 
-        const TypeRef type = value (*node.expr);
+        const TypeRef type = value (*node.expr, target);
         if (! assignable (type, target))
             fail (node.expr->where, "'" + node.name + "' is " + a (target) + ", so it can't hold " + a (type) + might_be_nil (type, target));
         node.to_double = to_double (type, target);
     }
 
-    void operator() (const IndexAssign&, const Stmt& stmt) { no_tables (stmt.where); }
-    void operator() (const IndexUpdate&, const Stmt& stmt) { no_tables (stmt.where); }
+    void operator() (const IndexAssign& node, const Stmt&) {
+        const TypeRef target = element (*node.object, *node.key, node.array, true);
+        const TypeRef type   = value (*node.value, target);
+        if (! assignable (type, target))
+            fail (node.value->where, "this element is " + a (target) + ", so it can't hold " + a (type) + might_be_nil (type, target));
+        node.to_double = to_double (type, target);
+    }
+
+    // `t[k] op= v`: the element is read, the operator applied, and the
+    // result stored back
+    void operator() (const IndexUpdate& node, const Stmt& stmt) {
+        const TypeRef target = element (*node.object, *node.key, node.array, true);
+        const TypeRef type   = value (*node.value);
+        node.result          = binary (node.op, target, type, stmt.where);
+        if (! assignable (node.result, target))
+            fail (stmt.where, "this element is " + a (target) + ", so it can't hold the " + TypeTable::describe (node.result) + " that '" + op_text (node.op) + "' gives");
+    }
 
     void operator() (const TypeDecl& node, const Stmt& stmt) {
         if (! _scopes.empty())
@@ -438,15 +457,21 @@ private:
 
     // Expressions
 
-    TypeRef check (const Expr& expr) {
-        expr.type = std::visit ([&] (const auto& node) { return (*this) (node, expr); }, expr.node);
+    // `expected` is the type the value is going to be stored as, if that's
+    // known. Only a table constructor uses it: `{}` has no type of its own,
+    // and `{ 1, 2 }` stored as a [double] makes doubles.
+    TypeRef check (const Expr& expr, TypeRef expected = nullptr) {
+        if (const auto* table = std::get_if<TableConstructor> (&expr.node))
+            expr.type = table_constructor (*table, expr, expected != nullptr ? base (expected) : nullptr);
+        else
+            expr.type = std::visit ([&] (const auto& node) { return (*this) (node, expr); }, expr.node);
         return expr.type;
     }
 
     // An expression that has to give a value: anything but a call to a
     // function that returns none
-    TypeRef value (const Expr& expr) {
-        const TypeRef type = check (expr);
+    TypeRef value (const Expr& expr, TypeRef expected = nullptr) {
+        const TypeRef type = check (expr, expected);
         if (type->kind == Type::none)
             fail (expr.where, "this call doesn't give a value");
         return type;
@@ -507,9 +532,13 @@ private:
     }
 
     TypeRef operator() (const Binary& node, const Expr& expr) {
-        const TypeRef l  = value (*node.lhs);
-        const TypeRef r  = value (*node.rhs);
-        const auto op    = node.op;
+        const TypeRef l = value (*node.lhs);
+        const TypeRef r = value (*node.rhs);
+        return binary (node.op, l, r, expr.where);
+    }
+
+    // What `l op r` gives
+    TypeRef binary (Token::Type op, TypeRef l, TypeRef r, const SourceLocation& where) {
         const auto which = "'" + op_text (op) + "'";
 
         switch (op) {
@@ -518,12 +547,12 @@ private:
             case Token::multiply:
             case Token::modulo:
                 if (! l->is_number() || ! r->is_number())
-                    fail (expr.where, which + " needs two numbers, not " + a (l) + " and " + a (r));
+                    fail (where, which + " needs two numbers, not " + a (l) + " and " + a (r));
                 return l->kind == Type::integer && r->kind == Type::integer ? _types.integer() : _types.real();
 
             case Token::divide:
                 if (! l->is_number() || ! r->is_number())
-                    fail (expr.where, which + " needs two numbers, not " + a (l) + " and " + a (r));
+                    fail (where, which + " needs two numbers, not " + a (l) + " and " + a (r));
                 return _types.real();
 
             case Token::bit_and:
@@ -532,13 +561,13 @@ private:
             case Token::shift_left:
             case Token::shift_right:
                 if (l->kind != Type::integer || r->kind != Type::integer)
-                    fail (expr.where, which + " needs two ints, not " + a (l) + " and " + a (r));
+                    fail (where, which + " needs two ints, not " + a (l) + " and " + a (r));
                 return _types.integer();
 
             case Token::concat:
                 for (const TypeRef side : { l, r }) {
                     if (side->kind != Type::string && ! side->is_number())
-                        fail (expr.where, which + " joins strings and numbers, not " + a (side));
+                        fail (where, which + " joins strings and numbers, not " + a (side));
                 }
                 return _types.string();
 
@@ -547,14 +576,14 @@ private:
             case Token::greater:
             case Token::greater_equal:
                 if (! (l->is_number() && r->is_number()) && ! (l->kind == Type::string && r->kind == Type::string))
-                    fail (expr.where, which + " compares two numbers or two strings, not " + a (l) + " and " + a (r));
+                    fail (where, which + " compares two numbers or two strings, not " + a (l) + " and " + a (r));
                 return _types.boolean();
 
             default: // == and !=
                 if (! comparable (l, r)) {
                     if (l->kind == Type::nil || r->kind == Type::nil)
-                        fail (expr.where, (l->kind == Type::nil ? a (r) : a (l)) + " is never nil");
-                    fail (expr.where, which + " compares values of the same type, not " + a (l) + " and " + a (r));
+                        fail (where, (l->kind == Type::nil ? a (r) : a (l)) + " is never nil");
+                    fail (where, which + " compares values of the same type, not " + a (l) + " and " + a (r));
                 }
                 return _types.boolean();
         }
@@ -621,7 +650,7 @@ private:
             fail (expr.where, name + " takes " + std::to_string (params.size()) + (params.size() == 1 ? " argument" : " arguments") + ", not " + std::to_string (node.args.size()));
         }
         for (std::size_t i = 0; i < params.size(); ++i) {
-            const TypeRef type = value (*node.args[i]);
+            const TypeRef type = value (*node.args[i], params[i]);
             if (! assignable (type, params[i])) {
                 fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
             }
@@ -630,8 +659,160 @@ private:
         return callee->result;
     }
 
-    TypeRef operator() (const TableConstructor&, const Expr& expr) { no_tables (expr.where); }
-    TypeRef operator() (const Index&, const Expr& expr) { no_tables (expr.where); }
+    TypeRef operator() (const TableConstructor& node, const Expr& expr) { return table_constructor (node, expr, nullptr); }
+
+    // Reading an array's element gives the element type, and reading a map
+    // gives an optional, since the key may be missing
+    TypeRef operator() (const Index& node, const Expr&) {
+        return element (*node.object, *node.key, node.array, false);
+    }
+
+    // The type of `object[key]`, for reading or for storing into. Sets
+    // `array` when the object is an array.
+    TypeRef element (const Expr& object, const Expr& key, bool& array, bool storing) {
+        const TypeRef table = value (object);
+        switch (table->kind) {
+            case Type::array: {
+                const TypeRef index = value (key);
+                if (index->kind != Type::integer)
+                    fail (key.where, "an array's index must be an int, not " + a (index));
+                array = true;
+                return table->items[0];
+            }
+            case Type::map: {
+                const TypeRef type = value (key);
+                if (! assignable (type, table->items[0]))
+                    fail (key.where, "this map's keys are " + plural (table->items[0]) + ", not " + plural (type));
+                return storing ? table->items[1] : _types.optional (table->items[1]);
+            }
+            case Type::record: {
+                const auto* name = std::get_if<Literal> (&key.node);
+                if (name == nullptr || ! name->value.is_string())
+                    fail (key.where, "a record's fields are written by name, as in voice.freq");
+                check (key);
+                const std::string field (name->value.as_string()->view());
+                for (std::size_t i = 0; i < table->fields.size(); ++i) {
+                    if (table->fields[i] == field)
+                        return table->items[i];
+                }
+                fail (key.where, TypeTable::describe (table) + " has no field '" + field + "'");
+            }
+            default:
+                fail (object.where, a (table) + " can't be indexed" + (table->kind == Type::optional ? ": it might be nil, so check that it isn't first" : ""));
+        }
+    }
+
+    // `{ ... }`: an array, a map or a record, depending on its entries.
+    // `expected` is the type it's going to be stored as, if that's known.
+    TypeRef table_constructor (const TableConstructor& node, const Expr& expr, TypeRef expected) {
+        if (expected != nullptr && expected->kind != Type::array && expected->kind != Type::map && expected->kind != Type::record)
+            expected = nullptr;
+
+        if (node.entries.empty()) {
+            if (expected == nullptr || expected->kind == Type::record)
+                fail (expr.where, "the type of {} can't be worked out here: write it, as in var notes: [int] = {}");
+            node.array = expected->kind == Type::array;
+            return expected;
+        }
+
+        const auto kind_of = [] (const TableConstructor::Entry& entry) {
+            return ! entry.key ? Type::array : entry.named ? Type::record
+                                                           : Type::map;
+        };
+        const Type::Kind kind = kind_of (node.entries[0]);
+        for (const auto& entry : node.entries) {
+            if (kind_of (entry) != kind)
+                fail ((entry.key ? entry.key : entry.value)->where,
+                      "a table's entries must all be one kind: values on their own make an array, [key] = value a map, and name = value a record");
+        }
+        if (expected != nullptr && expected->kind != kind)
+            expected = nullptr; // the constructor's own type is then reported where it's stored
+
+        switch (kind) {
+            case Type::array: {
+                node.array            = true;
+                const TypeRef element = expected != nullptr ? expected->items[0] : nullptr;
+                const TypeRef type    = entries_type (node, element, "an array's elements", [] (const auto& entry) -> const Expr& { return *entry.value; });
+                for (const auto& entry : node.entries)
+                    entry.to_double = to_double (entry.value->type, type);
+                return _types.array (type);
+            }
+            case Type::map: {
+                const TypeRef key   = entries_type (node, expected != nullptr ? expected->items[0] : nullptr, "a map's keys", [] (const auto& entry) -> const Expr& { return *entry.key; });
+                const TypeRef value = entries_type (node, expected != nullptr ? expected->items[1] : nullptr, "a map's values", [] (const auto& entry) -> const Expr& { return *entry.value; });
+                if (key->kind != Type::integer && key->kind != Type::string && key->kind != Type::boolean)
+                    fail (node.entries[0].key->where, "a map's keys must be ints, strings or bools, not " + plural (key));
+                for (const auto& entry : node.entries)
+                    entry.to_double = to_double (entry.value->type, value);
+                return _types.map (key, value);
+            }
+            default: { // a record
+                std::vector<std::pair<std::string, TypeRef>> fields;
+                for (const auto& entry : node.entries) {
+                    const std::string name (std::get<Literal> (entry.key->node).value.as_string()->view());
+                    check (*entry.key);
+                    for (const auto& [other, type] : fields) {
+                        if (other == name)
+                            fail (entry.key->where, "the field '" + name + "' is written twice");
+                    }
+                    // The field's type, if the record is going to be stored as one
+                    TypeRef declared = nullptr;
+                    if (expected != nullptr) {
+                        for (std::size_t i = 0; i < expected->fields.size(); ++i) {
+                            if (expected->fields[i] == name)
+                                declared = expected->items[i];
+                        }
+                    }
+                    TypeRef type = value (*entry.value, declared);
+                    if (type->kind == Type::nil && declared == nullptr)
+                        fail (entry.value->where, "the type of the field '" + name + "' can't be worked out from nil");
+                    if (declared != nullptr && assignable (type, declared)) {
+                        entry.to_double = to_double (type, declared);
+                        type            = declared;
+                    }
+                    fields.emplace_back (name, type);
+                }
+                return _types.record (std::move (fields));
+            }
+        }
+    }
+
+    // The one type that every entry's key or value, as `part` picks it, can
+    // be stored as: `declared` if it's given, or else the type they share,
+    // where ints with doubles make doubles and nil with values makes an
+    // optional
+    template <class Part>
+    TypeRef entries_type (const TableConstructor& node, TypeRef declared, const std::string& what, Part part) {
+        TypeRef type = declared;
+        for (const auto& entry : node.entries) {
+            const Expr& expr   = part (entry);
+            const TypeRef have = value (expr, declared);
+            if (declared != nullptr) {
+                if (! assignable (have, declared))
+                    fail (expr.where, what + " are " + plural (declared) + ", not " + plural (have) + might_be_nil (have, declared));
+            } else if (type == nullptr || assignable (have, type)) {
+                type = type == nullptr ? have : type;
+            } else if (assignable (type, have)) {
+                type = have;
+            } else if (type->kind == Type::nil) {
+                type = _types.optional (have);
+            } else if (have->kind == Type::nil) {
+                type = _types.optional (type);
+            } else if (type->is_number() && have->is_number()) {
+                type = _types.real();
+            } else {
+                fail (expr.where, what + " must all have one type, not " + plural (type) + " and " + plural (have));
+            }
+        }
+        if (type->kind == Type::nil)
+            fail (part (node.entries[0]).where, "the type of " + what + " can't be worked out from nil alone");
+        return type;
+    }
+
+    // A type in a sentence about several values: "ints", "[int]s"
+    static std::string plural (TypeRef type) {
+        return TypeTable::describe (type) + "s";
+    }
 
     // A built-in function that takes arguments no function type can describe
     TypeRef builtin (const std::string& name, const Call& node, const Expr& expr) {
@@ -640,11 +821,15 @@ private:
                 value (*arg);
             return _types.none();
         }
+        if (name == "len") { // the length of a string, or of an array
+            if (node.args.size() != 1)
+                fail (expr.where, "'len' takes 1 argument, not " + std::to_string (node.args.size()));
+            const TypeRef type = value (*node.args[0]);
+            if (type->kind != Type::string && type->kind != Type::array)
+                fail (node.args[0]->where, "'len' takes a string or an array, not " + a (type) + (type->kind == Type::optional ? ": it might be nil, so check that it isn't first" : ""));
+            return _types.integer();
+        }
         fail (expr.where, "the built-in function '" + name + "' has no type");
-    }
-
-    [[noreturn]] static void no_tables (const SourceLocation& where) {
-        fail (where, "tables aren't supported by the type checker yet");
     }
 
     // Variables

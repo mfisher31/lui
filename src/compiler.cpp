@@ -27,6 +27,8 @@ constexpr const char* runtime_source = R"runtime(
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
+#include <unordered_map>
 
 extern "C" {
 
@@ -73,10 +75,10 @@ void lui_print_nil() { std::fputs ("nil", stdout); }
 void lui_print_tab() { std::fputc ('\t', stdout); }
 void lui_print_newline() { std::fputc ('\n', stdout); }
 
-// Memory for closures, the variables they share, and strings. Compiled code doesn't
+// Memory for closures, the variables they share, strings and tables. Compiled code doesn't
 // free memory yet.
 void* lui_alloc (int64_t size) {
-    void* block = std::malloc (static_cast<size_t> (size));
+    void* block = std::malloc (size > 0 ? static_cast<size_t> (size) : 1);
     if (block == nullptr)
         lui_error ("out of memory");
     return block;
@@ -130,6 +132,96 @@ int32_t lui_string_compare (const void* a, const void* b) {
     if (order != 0)
         return order < 0 ? -1 : 1;
     return a_size < b_size ? -1 : a_size > b_size ? 1 : 0;
+}
+
+// A runtime error whose message is a string
+[[noreturn]] void lui_error_string (const void* message) {
+    std::fflush (stdout);
+    std::fwrite (string_bytes (message), 1, static_cast<size_t> (string_length (message)), stderr);
+    std::fputc ('\n', stderr);
+    std::exit (1);
+}
+
+void lui_print_table (const void* table) { std::printf ("table: %p", table); }
+
+// An array: its length, how many elements there's room for, and the
+// elements, one after another. Each element's size is known to the code
+// that uses it, and is passed in.
+struct Array {
+    int64_t length;
+    int64_t capacity;
+    char* data;
+};
+
+void* lui_array_new (int64_t length, int64_t size) {
+    auto* array     = static_cast<Array*> (lui_alloc (sizeof (Array)));
+    array->length   = length;
+    array->capacity = length;
+    array->data     = static_cast<char*> (lui_alloc (length * size));
+    return array;
+}
+
+[[noreturn]] void lui_index_error (int64_t index, int64_t length) {
+    char message[100];
+    std::snprintf (message, sizeof message, "index %lld is out of range for an array of length %lld", static_cast<long long> (index), static_cast<long long> (length));
+    lui_error (message);
+}
+
+// Where to store the element at index. At the length itself, the array
+// grows by one, with room for more made ahead of time.
+void* lui_array_store (void* a, int64_t index, int64_t size) {
+    auto* array = static_cast<Array*> (a);
+    if (static_cast<uint64_t> (index) < static_cast<uint64_t> (array->length))
+        return array->data + index * size;
+    if (index != array->length)
+        lui_index_error (index, array->length);
+    if (array->length == array->capacity) {
+        array->capacity = array->capacity < 4 ? 4 : array->capacity * 2;
+        array->data     = static_cast<char*> (std::realloc (array->data, static_cast<size_t> (array->capacity * size)));
+        if (array->data == nullptr)
+            lui_error ("out of memory");
+    }
+    return array->data + array->length++ * size;
+}
+
+// A map from keys to 16-byte slots, which hold any value. A key is an int
+// or a bool as its bits, or a string as its pointer, which is hashed and
+// compared by its bytes.
+struct Slot {
+    alignas (8) char bytes[16];
+};
+
+struct KeyHash {
+    bool strings;
+    size_t operator() (int64_t key) const {
+        if (! strings)
+            return std::hash<int64_t> {}(key);
+        const void* s = reinterpret_cast<const void*> (key);
+        return std::hash<std::string_view> {}(std::string_view (string_bytes (s), static_cast<size_t> (string_length (s))));
+    }
+};
+
+struct KeyEqual {
+    bool strings;
+    bool operator() (int64_t a, int64_t b) const {
+        return strings ? lui_string_compare (reinterpret_cast<const void*> (a), reinterpret_cast<const void*> (b)) == 0 : a == b;
+    }
+};
+
+using Map = std::unordered_map<int64_t, Slot, KeyHash, KeyEqual>;
+
+void* lui_map_new (int64_t strings) { return new Map (8, KeyHash { strings != 0 }, KeyEqual { strings != 0 }); }
+
+// The slot for key, or null when there isn't one
+void* lui_map_find (void* map, int64_t key) {
+    auto& m       = *static_cast<Map*> (map);
+    const auto it = m.find (key);
+    return it == m.end() ? nullptr : it->second.bytes;
+}
+
+// The slot for key, made if there isn't one
+void* lui_map_store (void* map, int64_t key) {
+    return static_cast<Map*> (map)->try_emplace (key).first->second.bytes;
 }
 
 // a % b with the sign of a. The smallest int % -1 is 0.
@@ -188,6 +280,14 @@ declare ptr @lui_concat(ptr, ptr)
 declare void @lui_int_string(ptr, i64)
 declare void @lui_double_string(ptr, double)
 declare i32 @lui_string_compare(ptr, ptr)
+declare void @lui_error_string(ptr)
+declare void @lui_print_table(ptr)
+declare ptr @lui_array_new(i64, i64)
+declare void @lui_index_error(i64, i64)
+declare ptr @lui_array_store(ptr, i64, i64)
+declare ptr @lui_map_new(i64)
+declare ptr @lui_map_find(ptr, i64)
+declare ptr @lui_map_store(ptr, i64)
 
 @lui.string.empty = private unnamed_addr constant { i64, [0 x i8] } zeroinitializer, align 8
 )";
@@ -312,6 +412,10 @@ private:
                 return "ptr"; // to its closure
             case Type::string:
                 return "ptr"; // to its length and bytes
+            case Type::array:
+            case Type::map:
+            case Type::record:
+                return "ptr"; // to the table
             case Type::optional:
                 if (! flagged (type))
                     return "ptr"; // null for nil
@@ -340,6 +444,10 @@ private:
                 return "null";
             case Type::string:
                 return "@lui.string.empty";
+            case Type::array:
+            case Type::map:
+            case Type::record:
+                return "null";
             case Type::optional:
                 return flagged (type) ? "zeroinitializer" : "null";
             default:
@@ -642,8 +750,54 @@ private:
     void operator() (const Continue&, const Stmt&) { end_block ("br label %" + _fn.loops.back().next); }
     void operator() (const TypeDecl&, const Stmt&) {}
     void operator() (const For&, const Stmt& stmt) { unsupported (stmt.where, "a for loop"); }
-    void operator() (const IndexAssign&, const Stmt& stmt) { unsupported (stmt.where, "a table"); }
-    void operator() (const IndexUpdate&, const Stmt& stmt) { unsupported (stmt.where, "a table"); }
+    void operator() (const IndexAssign& node, const Stmt&) {
+        const auto table = expression (*node.object);
+        const auto key   = expression (*node.key);
+        const auto value = expression (*node.value);
+        const auto type  = element_type (table.type, *node.key);
+        emit (std::format ("store {} {}, ptr {}", ir_type (type, node.value->where), convert (value, type).text, element_address (table, key, *node.key, true)));
+    }
+
+    // `t[k] op= v`: the table and key are worked out once
+    void operator() (const IndexUpdate& node, const Stmt& stmt) {
+        const auto table   = expression (*node.object);
+        const auto key     = expression (*node.key);
+        const TypeRef type = element_type (table.type, *node.key);
+        std::string address;
+        if (table.type->kind == Type::map) {
+            // A missing key gives nil, which the operator can't use
+            address           = emit_value (std::format ("call ptr @lui_map_find(ptr {}, i64 {})", table.text, map_key (key)));
+            const auto found  = new_label ("update.found");
+            const auto absent = new_label ("update.absent");
+            end_block (std::format ("br i1 {}, label %{}, label %{}", emit_value ("icmp ne ptr " + address + ", null"), found, absent));
+            label (absent);
+            emit ("call void @lui_error_string(ptr " + string_constant (nil_operand_message (node.op)) + ")");
+            end_block ("unreachable");
+            label (found);
+        } else {
+            address = element_address (table, key, *node.key, false);
+        }
+        const Operand old { emit_value (std::format ("load {}, ptr {}", ir_type (type, stmt.where), address)), type };
+        const auto value  = expression (*node.value);
+        const auto result = convert (arithmetic (node.op, old, value, node.result, stmt.where), type);
+        emit (std::format ("store {} {}, ptr {}", ir_type (type, stmt.where), result.text, address));
+    }
+
+    // The runtime error for an operator given nil
+    static const char* nil_operand_message (Token::Type op) {
+        switch (op) {
+            case Token::concat:
+                return "attempt to concatenate a nil value";
+            case Token::bit_and:
+            case Token::bit_or:
+            case Token::bit_xor:
+            case Token::shift_left:
+            case Token::shift_right:
+                return "attempt to perform bitwise operation on a nil value";
+            default:
+                return "attempt to perform arithmetic on a nil value";
+        }
+    }
 
     // Expressions
 
@@ -812,43 +966,47 @@ private:
             case Token::greater:
             case Token::greater_equal:
                 return comparison (node.op, lhs, rhs, expr);
-            case Token::concat:
-                return { emit_value (std::format ("call ptr @lui_concat(ptr {}, ptr {})", as_string (lhs), as_string (rhs))), expr.type };
             default:
-                break;
+                return arithmetic (node.op, lhs, rhs, expr.type, expr.where);
         }
+    }
 
-        const bool real = expr.type->kind == Type::real;
+    // An operator other than a comparison, giving a `type`
+    Operand arithmetic (Token::Type op, Operand lhs, Operand rhs, TypeRef type, const SourceLocation& where) {
+        if (op == Token::concat)
+            return { emit_value (std::format ("call ptr @lui_concat(ptr {}, ptr {})", as_string (lhs), as_string (rhs))), type };
+
+        const bool real = type->kind == Type::real;
         if (real) {
-            lhs = convert (lhs, expr.type);
-            rhs = convert (rhs, expr.type);
+            lhs = convert (lhs, type);
+            rhs = convert (rhs, type);
         }
         const auto both = lhs.text + ", " + rhs.text;
-        switch (node.op) {
+        switch (op) {
             case Token::add:
-                return { emit_value ((real ? "fadd double " : "add i64 ") + both), expr.type };
+                return { emit_value ((real ? "fadd double " : "add i64 ") + both), type };
             case Token::subtract:
-                return { emit_value ((real ? "fsub double " : "sub i64 ") + both), expr.type };
+                return { emit_value ((real ? "fsub double " : "sub i64 ") + both), type };
             case Token::multiply:
-                return { emit_value ((real ? "fmul double " : "mul i64 ") + both), expr.type };
+                return { emit_value ((real ? "fmul double " : "mul i64 ") + both), type };
             case Token::divide: // always a double
-                return { emit_value ("fdiv double " + both), expr.type };
+                return { emit_value ("fdiv double " + both), type };
             case Token::modulo:
                 if (real)
-                    return { emit_value ("frem double " + both), expr.type };
-                return { emit_value ("call i64 @lui_remainder(i64 " + lhs.text + ", i64 " + rhs.text + ")"), expr.type };
+                    return { emit_value ("frem double " + both), type };
+                return { emit_value ("call i64 @lui_remainder(i64 " + lhs.text + ", i64 " + rhs.text + ")"), type };
             case Token::bit_and:
-                return { emit_value ("and i64 " + both), expr.type };
+                return { emit_value ("and i64 " + both), type };
             case Token::bit_or:
-                return { emit_value ("or i64 " + both), expr.type };
+                return { emit_value ("or i64 " + both), type };
             case Token::bit_xor:
-                return { emit_value ("xor i64 " + both), expr.type };
+                return { emit_value ("xor i64 " + both), type };
             case Token::shift_left:
-                return { emit_value ("call i64 @lui_shift_left(i64 " + lhs.text + ", i64 " + rhs.text + ")"), expr.type };
+                return { emit_value ("call i64 @lui_shift_left(i64 " + lhs.text + ", i64 " + rhs.text + ")"), type };
             case Token::shift_right:
-                return { emit_value ("call i64 @lui_shift_right(i64 " + lhs.text + ", i64 " + rhs.text + ")"), expr.type };
+                return { emit_value ("call i64 @lui_shift_right(i64 " + lhs.text + ", i64 " + rhs.text + ")"), type };
             default:
-                unsupported (expr.where, "this operator");
+                unsupported (where, "this operator");
         }
     }
 
@@ -915,8 +1073,9 @@ private:
             const auto order = emit_value (std::format ("call i32 @lui_string_compare(ptr {}, ptr {})", lhs.text, rhs.text));
             return { emit_value (std::format ("icmp {} i32 {}, 0", signed_predicates.at (op), order)), expr.type };
         }
-        // Two functions are the same function value when they're the same closure
-        if (lk == Type::function)
+        // Two functions are the same function value when they're the same
+        // closure, and two tables are the same table when they're one object
+        if (lk == Type::function || lk == Type::array || lk == Type::map || lk == Type::record)
             return { emit_value (std::format ("icmp {} ptr {}, {}", op == Token::equal ? "eq" : "ne", lhs.text, rhs.text)), expr.type };
 
         // Two ints, or two bools
@@ -961,14 +1120,12 @@ private:
     }
 
     Operand operator() (const Call& node, const Expr& expr) {
-        if (node.callee->type->kind == Type::builtin)
-            return print (node);
-
-        // len (s): a string's length is the first thing in it
-        if (const auto* named = std::get_if<Variable> (&node.callee->node);
-            named && named->binding.kind == Binding::global && named->name == "len" && ! _globals.contains ("len")) {
-            const auto s = expression (*node.args[0]);
-            return { emit_value ("load i64, ptr " + s.text), expr.type };
+        if (node.callee->type->kind == Type::builtin) {
+            if (node.callee->type->name == "print")
+                return print (node);
+            // len: a string's length, and an array's, is the first thing in it
+            const auto value = expression (*node.args[0]);
+            return { emit_value ("load i64, ptr " + value.text), expr.type };
         }
 
         // The function's code is the first thing in its closure, and takes
@@ -1017,6 +1174,11 @@ private:
             case Type::string:
                 emit ("call void @lui_print_string(ptr " + arg.text + ")");
                 break;
+            case Type::array:
+            case Type::map:
+            case Type::record:
+                emit ("call void @lui_print_table(ptr " + arg.text + ")");
+                break;
             case Type::optional: {
                 const auto some  = new_label ("print.some");
                 const auto none  = new_label ("print.nil");
@@ -1036,8 +1198,143 @@ private:
     }
 
     Operand operator() (const Function& node, const Expr& expr) { return function_value (node, expr, ""); }
-    Operand operator() (const TableConstructor&, const Expr& expr) { unsupported (expr.where, "a table"); }
-    Operand operator() (const Index&, const Expr& expr) { unsupported (expr.where, "a table"); }
+    // Tables
+
+    // The size of a value of an IR type, as LLVM lays it out
+    std::string size_of (const std::string& ir) {
+        return emit_value (std::format ("ptrtoint ptr {} to i64", emit_value (std::format ("getelementptr {}, ptr null, i64 1", ir))));
+    }
+
+    // A record is its fields, in the order its type keeps them: by name
+    static std::string record_ir (TypeRef record, const SourceLocation& where) {
+        std::string ir = "{ ";
+        for (std::size_t i = 0; i < record->items.size(); ++i)
+            ir += (i > 0 ? ", " : "") + ir_type (record->items[i], where);
+        return ir + " }";
+    }
+
+    static std::size_t field_index (TypeRef record, const Expr& key) {
+        const std::string_view name = std::get<Literal> (key.node).value.as_string()->view();
+        return static_cast<std::size_t> (std::ranges::find (record->fields, name) - record->fields.begin());
+    }
+
+    // A map's key as the i64 the runtime takes
+    std::string map_key (const Operand& key) {
+        switch (key.type->kind) {
+            case Type::boolean:
+                return emit_value ("zext i1 " + key.text + " to i64");
+            case Type::string:
+                return emit_value ("ptrtoint ptr " + key.text + " to i64");
+            default:
+                return key.text;
+        }
+    }
+
+    // The type a table keeps for a key: the element type, the map's value
+    // type, or the field's type
+    static TypeRef element_type (TypeRef table, const Expr& key) {
+        switch (table->kind) {
+            case Type::array:
+                return table->items[0];
+            case Type::map:
+                return table->items[1];
+            default:
+                return table->items[field_index (table, key)];
+        }
+    }
+
+    // Where the value for a key is. For an array, the key is checked against
+    // the length, and storing at the length adds an element. For a map,
+    // storing makes the key's slot if it's missing.
+    std::string element_address (const Operand& table, const Operand& key, const Expr& key_expr, bool storing) {
+        const auto ir = ir_type (element_type (table.type, key_expr), key_expr.where);
+        switch (table.type->kind) {
+            case Type::array: {
+                if (storing)
+                    return emit_value (std::format ("call ptr @lui_array_store(ptr {}, i64 {}, i64 {})", table.text, key.text, size_of (ir)));
+                // Compared unsigned, so a negative index is out of range too
+                const auto length = emit_value ("load i64, ptr " + table.text);
+                const auto inside = new_label ("index.inside");
+                const auto out    = new_label ("index.out");
+                end_block (std::format ("br i1 {}, label %{}, label %{}", emit_value (std::format ("icmp ult i64 {}, {}", key.text, length)), inside, out));
+                label (out);
+                emit (std::format ("call void @lui_index_error(i64 {}, i64 {})", key.text, length));
+                end_block ("unreachable");
+                label (inside);
+                const auto data = emit_value ("load ptr, ptr " + emit_value ("getelementptr i8, ptr " + table.text + ", i64 16"));
+                return emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, data, key.text));
+            }
+            case Type::map:
+                return emit_value (std::format ("call ptr @lui_map_store(ptr {}, i64 {})", table.text, map_key (key)));
+            default:
+                return emit_value (std::format ("getelementptr {}, ptr {}, i32 0, i32 {}", record_ir (table.type, key_expr.where), table.text, field_index (table.type, key_expr)));
+        }
+    }
+
+    Operand operator() (const TableConstructor& node, const Expr& expr) {
+        const TypeRef type = expr.type;
+        switch (type->kind) {
+            case Type::array: {
+                const TypeRef element = type->items[0];
+                const auto ir         = ir_type (element, expr.where);
+                const auto array      = emit_value (std::format ("call ptr @lui_array_new(i64 {}, i64 {})", node.entries.size(), size_of (ir)));
+                if (node.entries.empty())
+                    return { array, type };
+                const auto data = emit_value ("load ptr, ptr " + emit_value ("getelementptr i8, ptr " + array + ", i64 16"));
+                for (std::size_t i = 0; i < node.entries.size(); ++i) {
+                    const auto value = convert (expression (*node.entries[i].value), element);
+                    emit (std::format ("store {} {}, ptr {}", ir, value.text, emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, data, i))));
+                }
+                return { array, type };
+            }
+            case Type::map: {
+                const auto map = emit_value (std::format ("call ptr @lui_map_new(i64 {})", type->items[0]->kind == Type::string ? 1 : 0));
+                for (const auto& entry : node.entries) {
+                    const auto key   = expression (*entry.key);
+                    const auto value = convert (expression (*entry.value), type->items[1]);
+                    const auto slot  = emit_value (std::format ("call ptr @lui_map_store(ptr {}, i64 {})", map, map_key (key)));
+                    emit (std::format ("store {} {}, ptr {}", ir_type (type->items[1], expr.where), value.text, slot));
+                }
+                return { map, type };
+            }
+            default: { // a record, whose fields are worked out in the order they're written
+                const auto ir     = record_ir (type, expr.where);
+                const auto record = emit_value (std::format ("call ptr @lui_alloc(i64 {})", size_of (ir)));
+                for (const auto& entry : node.entries) {
+                    const auto index = field_index (type, *entry.key);
+                    const auto value = convert (expression (*entry.value), type->items[index]);
+                    const auto field = emit_value (std::format ("getelementptr {}, ptr {}, i32 0, i32 {}", ir, record, index));
+                    emit (std::format ("store {} {}, ptr {}", ir_type (type->items[index], expr.where), value.text, field));
+                }
+                return { record, type };
+            }
+        }
+    }
+
+    Operand operator() (const Index& node, const Expr& expr) {
+        const auto table = expression (*node.object);
+        const auto key   = expression (*node.key);
+        if (table.type->kind != Type::map) {
+            const TypeRef type = element_type (table.type, *node.key);
+            return { emit_value (std::format ("load {}, ptr {}", ir_type (type, expr.where), element_address (table, key, *node.key, false))), type };
+        }
+
+        // A map gives nil for a missing key, and otherwise its value as an optional
+        const TypeRef value = table.type->items[1];
+        const auto slot     = emit_value (std::format ("call ptr @lui_map_find(ptr {}, i64 {})", table.text, map_key (key)));
+        const auto found    = new_label ("map.found");
+        const auto absent   = new_label ("map.absent");
+        const auto after    = new_label ("map.end");
+        end_block (std::format ("br i1 {}, label %{}, label %{}", emit_value ("icmp ne ptr " + slot + ", null"), found, absent));
+        label (found);
+        const auto loaded     = convert ({ emit_value (std::format ("load {}, ptr {}", ir_type (value, expr.where), slot)), value }, expr.type);
+        const auto found_from = _fn.block;
+        end_block ("br label %" + after);
+        label (absent);
+        end_block ("br label %" + after);
+        label (after);
+        return { emit_value (std::format ("phi {} [ {}, %{} ], [ {}, %{} ]", ir_type (expr.type, expr.where), loaded.text, found_from, zero (expr.type), absent)), expr.type };
+    }
 };
 
 // A path quoted for the shell

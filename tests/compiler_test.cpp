@@ -136,15 +136,15 @@ TEST (Compiler, Functions) {
 TEST (Compiler, FunctionsCanUseLaterFunctionsAndGlobals) {
     EXPECT_SAME (R"(
         var count = 0
-        function bump () count = count + 1 if count < 3 then again () end end
-        function again () bump () end
-        bump ()
+        function bump() count = count + 1 if count < 3 then again() end end
+        function again() bump() end
+        bump()
         print (count)
     )");
 }
 
 TEST (Compiler, IntsBecomeDoubles) {
-    EXPECT_SAME ("var g: double = 1 g = 2 print (g) function one (): double return 1 end print (one ())");
+    EXPECT_SAME ("var g: double = 1 g = 2 print (g) function one(): double return 1 end print (one())");
 }
 
 TEST (Compiler, Scopes) {
@@ -159,11 +159,11 @@ TEST (Compiler, Scopes) {
 }
 
 TEST (Compiler, AnEndlessLoopInAFunction) {
-    EXPECT_SAME ("function f (): int var i = 0 while true do i++ if i * i > 50 then return i end end end print (f ())");
+    EXPECT_SAME ("function f(): int var i = 0 while true do i++ if i * i > 50 then return i end end end print (f())");
 }
 
 TEST (Compiler, CodeAfterAReturn) {
-    EXPECT_SAME ("function f (): int if true then return 1 end return 2 end print (f ()) if true then print (3) return end print (4)");
+    EXPECT_SAME ("function f(): int if true then return 1 end return 2 end print (f()) if true then print (3) return end print (4)");
 }
 
 TEST (Compiler, NilAndBools) {
@@ -175,40 +175,40 @@ TEST (Compiler, FunctionValues) {
         function twice (f: (int) -> int, x: int): int return f (f (x)) end
         var square = function (n: int): int return n * n end
         print (twice (square, 3), twice (function (n: int): int return n + 1 end, 3))
-        function make (): (int) -> int return function (x: int): int return x * 2 end end
-        print (make () (4), make () == make (), square == square)
+        function make(): (int) -> int return function (x: int): int return x * 2 end end
+        print (make() (4), make() == make(), square == square)
     )");
 }
 
 TEST (Compiler, ClosuresKeepTheirOwnState) {
     EXPECT_SAME (R"(
-        function counter (): () -> int
+        function counter(): () -> int
             var count = 0
-            return function (): int count = count + 1 return count end
+            return function(): int count = count + 1 return count end
         end
-        var a = counter ()
-        var b = counter ()
-        a () a ()
-        print (a (), b (), a == b)
+        var a = counter()
+        var b = counter()
+        a() a()
+        print (a(), b(), a == b)
     )");
 }
 
 TEST (Compiler, ClosuresCaptureParametersAndShareCells) {
     EXPECT_SAME (R"(
-        function f (a: int, b: int): () -> int return function (): int b = b + 1 return a + b end end
+        function f (a: int, b: int): () -> int return function(): int b = b + 1 return a + b end end
         var g = f (10, 1)
-        g ()
-        print (g ())
-        function shared ()
+        g()
+        print (g())
+        function shared()
             var x = 1
-            var get = function (): int return x end
+            var get = function(): int return x end
             var set = function (v: int) x = v end
             x = 2
-            print (get ())
+            print (get())
             set (3)
             print (x)
         end
-        shared ()
+        shared()
     )");
 }
 
@@ -218,40 +218,40 @@ TEST (Compiler, ClosureInsideAClosure) {
             return function (b: int): (int) -> int return function (c: int): int return a + b + c end end
         end
         print (add (1) (20) (300))
-        function f (): int
+        function f(): int
             var n = 0
-            var outer = function () var inner = function () n = n + 1 end inner () inner () end
-            outer ()
-            outer ()
+            var outer = function() var inner = function() n = n + 1 end inner() inner() end
+            outer()
+            outer()
             return n
         end
-        print (f ())
+        print (f())
     )");
 }
 
 TEST (Compiler, EachLoopPassHasItsOwnVariables) {
     EXPECT_SAME (R"(
-        function f (): int
-            var got = function (): int return -1 end
+        function f(): int
+            var got = function(): int return -1 end
             var i = 0
             while true do
                 var k = i * 10
-                if i == 2 then got = function (): int return k end break end
+                if i == 2 then got = function(): int return k end break end
                 i++
             end
-            return got ()
+            return got()
         end
-        print (f ())
+        print (f())
     )");
 }
 
 TEST (Compiler, LocalFunctions) {
     EXPECT_SAME (R"(
-        function f (): (int) -> int
+        function f(): (int) -> int
             function fact (n: int): int if n < 2 then return 1 end return n * fact (n - 1) end
             return fact
         end
-        print (f () (10))
+        print (f() (10))
         function even_odd (n: int): bool
             var odd = function (n: int): bool return false end
             function even (n: int): bool if n == 0 then return true end return odd (n - 1) end
@@ -259,37 +259,37 @@ TEST (Compiler, LocalFunctions) {
             return even (n)
         end
         print (even_odd (10), even_odd (7))
-        function g ()
+        function g()
             function h (n: int): int if n == 0 then return 1 end return h (n - 1) end
             var first = h
             h = function (n: int): int return 2 end
             print (first (0), first (1))
         end
-        g ()
+        g()
     )");
 }
 
 TEST (Compiler, TopLevelBlockLocalsAreCaptured) {
     EXPECT_SAME (R"(
-        var tick = function (): int return 0 end
+        var tick = function(): int return 0 end
         if true then
             var n = 0
-            tick = function (): int n = n + 1 return n end
+            tick = function(): int n = n + 1 return n end
         end
-        tick ()
-        print (tick ())
+        tick()
+        print (tick())
     )");
 }
 
 TEST (Compiler, CapturedDoublesConvertInts) {
     EXPECT_SAME (R"(
-        function f (): double
+        function f(): double
             var level: double = 1
-            var set = function () level = 3 end
-            set ()
+            var set = function() level = 3 end
+            set()
             return level
         end
-        print (f ())
+        print (f())
     )");
 }
 
@@ -397,29 +397,29 @@ TEST (Compiler, OptionalsNarrowWithAndOr) {
 
 TEST (Compiler, OptionalsInClosures) {
     EXPECT_SAME (R"(
-        function counter (): () -> int?
+        function counter(): () -> int?
             var n = 0
             var last: int? = nil
-            return function (): int?
+            return function(): int?
                 n++
                 if n > 3 then last = nil else last = n end
                 return last
             end
         end
-        var next = counter ()
-        print (next (), next (), next (), next (), next ())
+        var next = counter()
+        print (next(), next(), next(), next(), next())
 
         var label: string? = nil
         var big: double? = nil
-        function set ()
+        function set()
             label = "done"
             big = 7
         end
-        set ()
+        set()
         print (label, big)
 
         function keep (v: int?): () -> int?
-            return function (): int? return v end
+            return function(): int? return v end
         end
         print (keep (8) (), keep (nil) ())
     )");
@@ -434,7 +434,165 @@ TEST (Compiler, OptionalFunctions) {
     )");
 }
 
+TEST (Compiler, Arrays) {
+    EXPECT_SAME (R"(
+        var notes = { 60, 64, 67 }
+        notes[0] = 62
+        notes[len (notes)] = 72
+        notes[1] += 1
+        notes[2]++
+        print (notes[0], notes[1], notes[2], notes[3], len (notes))
+        var gains: [double] = { 1, 0.5 }
+        gains[0] = 2
+        print (gains[0], gains[1])
+        var names = { "a", "b" }
+        names[1] ..= "!"
+        print (names[0], names[1])
+        var flags = { true, false }
+        print (flags[0], flags[1], flags[0] == flags[1])
+        var empty: [int] = {}
+        var i = 0
+        while i < 100 do empty[len (empty)] = i * i i++ end
+        print (len (empty), empty[0], empty[50], empty[99])
+    )");
+}
+
+TEST (Compiler, ArraysOfOptionalsKeepNil) {
+    EXPECT_SAME (R"(
+        var a = { 1, nil, 3 }
+        print (len (a), a[0], a[1], a[2])
+        a[0] = nil
+        a[len (a)] = nil
+        print (len (a), a[0], a[3])
+        var s: [string?] = { nil, "x" }
+        print (s[0], s[1])
+    )");
+}
+
+TEST (Compiler, IndexOutOfRange) {
+    EXPECT_SAME ("var a = { 1, 2, 3 } print (a[2]) print (a[3])");
+    EXPECT_SAME ("var a = { 1, 2, 3 } print (a[-1])");
+    EXPECT_SAME ("var a = { 1, 2, 3 } a[4] = 0");
+    EXPECT_SAME ("var a: [int] = {} a[0] += 1");
+}
+
+TEST (Compiler, NestedArrays) {
+    EXPECT_SAME (R"(
+        var grid = { { 1, 2 }, { 3, 4, 5 } }
+        grid[1][2] = 50
+        grid[0][len (grid[0])] = 9
+        print (len (grid), len (grid[0]), len (grid[1]), grid[0][2], grid[1][2])
+        var rows: [[double]] = { {}, { 1 } }
+        rows[0][0] = 0.5
+        print (rows[0][0], rows[1][0])
+    )");
+}
+
+TEST (Compiler, Maps) {
+    EXPECT_SAME (R"(
+        var gains = { ["osc"] = 0.5, ["env"] = 1 }
+        print (gains["osc"], gains["env"], gains["lfo"])
+        gains["lfo"] = 2
+        gains["osc"] += 1
+        var key = "en" .. "v"
+        print (gains["lfo"], gains["osc"], gains[key])
+        var g = gains["none"]
+        if g == nil then print ("no none") end
+        var g2 = gains["lfo"]
+        if g2 != nil then print (g2 * 2) end
+
+        var squares = { [1] = 1, [2] = 4, [-3] = 9 }
+        squares[100] = 10000
+        print (squares[1], squares[2], squares[-3], squares[100], squares[0])
+        var on = { [true] = "yes", [false] = "no" }
+        print (on[true], on[false], on[1 < 2])
+        var maybe: [string: int?] = { ["a"] = nil, ["b"] = 2 }
+        print (maybe["a"], maybe["b"], maybe["c"])
+        var empty: [string: [int]] = {}
+        empty["x"] = { 1, 2 }
+        var xs = empty["x"]
+        if xs != nil then print (len (xs), xs[1]) end
+    )");
+}
+
+TEST (Compiler, UpdatingAMissingKey) {
+    EXPECT_SAME ("var m = { [\"a\"] = 1 } m[\"a\"] += 1 print (m[\"a\"]) m[\"b\"] += 1");
+    EXPECT_SAME ("var m = { [1] = \"x\" } m[2] ..= \"y\"");
+    EXPECT_SAME ("var m = { [1] = 1 } m[2] |= 1");
+}
+
+TEST (Compiler, Records) {
+    EXPECT_SAME (R"(
+        type Voice = { freq: double, gain: double, name: string, on: bool, pan: double? }
+        var v: Voice = { name = "lead", gain = 1, freq = 440, on = true, pan = nil }
+        print (v.freq, v.gain, v.name, v.on, v.pan)
+        v.freq = 220
+        v.gain *= 2
+        v.name ..= "!"
+        v.pan = -1
+        print (v.freq, v.gain, v.name, v.on, v.pan)
+        var point = { x = 1, y = 2 }
+        point.x += 10
+        print (point.x, point["y"])
+        var nested = { items = { 1, 2 }, inner = { depth = 3 } }
+        nested.items[1] = 20
+        print (nested.items[1], nested.inner.depth)
+    )");
+}
+
+TEST (Compiler, RecordFieldsAreWorkedOutInOrder) {
+    EXPECT_SAME (R"(
+        function note (s: string): int print (s) return 0 end
+        var r = { b = note ("b"), a = note ("a"), c = note ("c") }
+        print (r.a, r.b, r.c)
+    )");
+}
+
+TEST (Compiler, TablesInFunctionsAndClosures) {
+    EXPECT_SAME (R"(
+        type Voice = { freq: double, gain: double }
+        function louder (v: Voice): Voice
+            return { freq = v.freq, gain = v.gain * 2 }
+        end
+        var v = louder ({ freq = 440, gain = 0.5 })
+        print (v.freq, v.gain)
+
+        function sum (xs: [double]): double
+            var total = 0.0
+            var i = 0
+            while i < len (xs) do total += xs[i] i++ end
+            return total
+        end
+        print (sum ({ 1, 2, 3.5 }), sum ({}))
+
+        function make(): () -> int
+            var counts = { 0 }
+            return function(): int counts[0]++ return counts[0] end
+        end
+        var next = make()
+        print (next(), next(), next())
+
+        var shared = { log = "" }
+        function add (s: string) shared.log ..= s end
+        add ("a") add ("b")
+        print (shared.log)
+    )");
+}
+
+TEST (Compiler, TablesCompareAsTheSameObject) {
+    EXPECT_SAME (R"(
+        var a = { 1 }
+        var b = a
+        var c = { 1 }
+        print (a == b, a == c, a != c)
+        var m: [string: int]? = nil
+        print (m == nil)
+        m = { ["k"] = 1 }
+        if m != nil then print (m["k"]) end
+    )");
+}
+
 TEST (Compiler, WhatItCantCompileYet) {
     EXPECT_EQ (compile_error ("var f = print"), "error:1:1 the compiler can't compile a built-in function used as a value yet");
-    EXPECT_EQ (compile_error ("var f = len"), "error:1:9 the compiler can't compile a built-in function used as a value yet");
+    EXPECT_EQ (compile_error ("var f = len"), "error:1:1 the compiler can't compile a built-in function used as a value yet");
 }

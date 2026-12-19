@@ -27,6 +27,7 @@ python3 scripts/format.py    # clang-format src/; run before committing
 - Public headers in `include/lui/` expose only what a host needs. Never make something public because an internal type uses it: keep it behind `State::Impl`, a d-pointer or a friend. Don't assume what hosts will need.
 - Everything is in `namespace lui`.
 - A language change updates the docs, the Pygments lexer in `docs/conf.py`, and the VSCode grammar along with the code.
+- Lui code, in scripts, tests and docs, puts a space before `(` when there are arguments and none when the list is empty: `add (2, 3)`, `counter()`, `function bump()`, `function(): int`. The C++ follows the same rule.
 
 ## Docs
 

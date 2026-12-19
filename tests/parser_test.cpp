@@ -314,7 +314,7 @@ TEST (Parser, TrailingInputAfterReturnIsAnError) {
 TEST (Parser, AnyStatementAfterReturnIsAnError) {
     EXPECT_EQ (program_error ("return 1 while true do end"), "error:1:10 'return' must be the last statement in its block");
     EXPECT_EQ (program_error ("return 1 if x then end"), "error:1:10 'return' must be the last statement in its block");
-    EXPECT_EQ (program_error ("return 1 function f () end"), "error:1:10 'return' must be the last statement in its block");
+    EXPECT_EQ (program_error ("return 1 function f() end"), "error:1:10 'return' must be the last statement in its block");
     EXPECT_EQ (program_error ("return while true do end"), "error:1:8 'return' must be the last statement in its block");
     EXPECT_EQ (program_error ("return if x then end"), "error:1:8 'return' must be the last statement in its block");
     EXPECT_EQ (program_error ("while x do return 1 x = 2 end"), "error:1:21 'return' must be the last statement in its block");
@@ -449,7 +449,7 @@ TEST (Parser, Call) {
 }
 
 TEST (Parser, CallWithoutArguments) {
-    auto expr = parse ("f ()");
+    auto expr = parse ("f()");
     EXPECT_TRUE (std::get<Call> (expr->node).args.empty());
 }
 
@@ -461,8 +461,8 @@ TEST (Parser, CallArgumentsCanBeCalls) {
 }
 
 TEST (Parser, ChainedCalls) {
-    // make () (1): calls whatever make () returns
-    auto expr = parse ("make () (1)");
+    // make() (1): calls whatever make() returns
+    auto expr = parse ("make() (1)");
     const auto& outer = std::get<Call> (expr->node);
     ASSERT_EQ (outer.args.size(), 1u);
     const auto& inner = std::get<Call> (outer.callee->node);
@@ -497,7 +497,7 @@ TEST (Parser, UnclosedCallIsAnError) {
 }
 
 TEST (Parser, CallStatement) {
-    auto program = Parser::parse ("f (1) g ()", strings);
+    auto program = Parser::parse ("f (1) g()", strings);
     ASSERT_EQ (program.size(), 2u);
     const auto& stmt = std::get<ExprStmt> (program[0]->node);
     EXPECT_TRUE (std::holds_alternative<Call> (stmt.expr->node));
@@ -529,7 +529,7 @@ TEST (Parser, FunctionExpression) {
 }
 
 TEST (Parser, FunctionWithoutParametersOrBody) {
-    auto expr = parse ("function () end");
+    auto expr = parse ("function() end");
     const auto& f = std::get<Function> (expr->node);
     EXPECT_TRUE (f.args.empty());
     EXPECT_TRUE (f.body.empty());
@@ -566,11 +566,11 @@ TEST (Parser, FunctionParametersMustBeNames) {
 
 TEST (Parser, FunctionStatementNeedsAName) {
     EXPECT_EQ (program_error ("function 1 () end"), "error:1:10 expected a function name, found '1'");
-    EXPECT_EQ (program_error ("function () end"), "error:1:10 expected a function name, found '('");
+    EXPECT_EQ (program_error ("function() end"), "error:1:9 expected a function name, found '('");
 }
 
 TEST (Parser, ReturnMustBeLastInFunctionBody) {
-    EXPECT_NE (program_error ("function f () return 1 print (2) end"), "");
+    EXPECT_NE (program_error ("function f() return 1 print (2) end"), "");
 }
 
 // ---------------------------------------------------------------------------
@@ -606,7 +606,7 @@ TEST (Parser, NestedWhile) {
 }
 
 TEST (Parser, ReturnAsLastStatementInWhile) {
-    auto program = Parser::parse ("function f () while true do return 1 end end", strings);
+    auto program = Parser::parse ("function f() while true do return 1 end end", strings);
     const auto& f = std::get<Function> (std::get<VarAssign> (program[0]->node).init->node);
     const auto& loop = std::get<While> (f.body[0]->node);
     EXPECT_TRUE (std::holds_alternative<Return> (loop.body[0]->node));
@@ -751,7 +751,7 @@ TEST (Parser, ChainedIndexesFieldsAndCalls) {
 }
 
 TEST (Parser, IndexTheResultOfACall) {
-    auto expr = parse ("f ()[1].x");
+    auto expr = parse ("f()[1].x");
     const auto& field = std::get<Index> (expr->node);
     const auto& index = std::get<Index> (field.object->node);
     EXPECT_TRUE (std::holds_alternative<Call> (index.object->node));
@@ -796,7 +796,7 @@ TEST (Parser, IndexIsStillAnExpressionStatement) {
 
 TEST (Parser, CantAssignToOtherExpressions) {
     const std::string message = "can't assign to this expression: only a variable, t[key] or t.name can be assigned";
-    EXPECT_EQ (program_error ("f () = 1"), "error:1:6 " + message);
+    EXPECT_EQ (program_error ("f() = 1"), "error:1:5 " + message);
     EXPECT_EQ (program_error ("a + b = 1"), "error:1:7 " + message);
 }
 
@@ -835,7 +835,7 @@ TEST (Parser, IncrementIsNotAnExpression) {
 
 TEST (Parser, OnlyVariablesAndIndexesCanBeUpdated) {
     const std::string message = "can't assign to this expression: only a variable, t[key] or t.name can be assigned";
-    EXPECT_EQ (program_error ("f ()++"), "error:1:5 " + message);
+    EXPECT_EQ (program_error ("f()++"), "error:1:4 " + message);
     EXPECT_EQ (program_error ("a + b += 1"), "error:1:7 " + message);
 }
 
@@ -879,17 +879,17 @@ TEST (Parser, BreakOutsideALoopIsAnError) {
     EXPECT_EQ (program_error ("break"), "error:1:1 'break' outside a loop");
     EXPECT_EQ (program_error ("if a then continue end"), "error:1:11 'continue' outside a loop");
     EXPECT_EQ (program_error ("while a do end break"), "error:1:16 'break' outside a loop");
-    EXPECT_EQ (program_error ("function f () break end"), "error:1:15 'break' outside a loop");
+    EXPECT_EQ (program_error ("function f() break end"), "error:1:14 'break' outside a loop");
 }
 
 TEST (Parser, FunctionInsideALoopCantLeaveIt) {
-    EXPECT_EQ (program_error ("while a do var f = function () continue end end"), "error:1:32 'continue' outside a loop");
+    EXPECT_EQ (program_error ("while a do var f = function() continue end end"), "error:1:31 'continue' outside a loop");
     // and the loop is still a loop after the function
-    EXPECT_NO_THROW (Parser::parse ("while a do function f () end break end", strings));
+    EXPECT_NO_THROW (Parser::parse ("while a do function f() end break end", strings));
 }
 
 TEST (Parser, LoopInsideAFunctionInsideALoop) {
-    EXPECT_NO_THROW (Parser::parse ("while a do function f () while b do break end end end", strings));
+    EXPECT_NO_THROW (Parser::parse ("while a do function f() while b do break end end end", strings));
 }
 
 TEST (Parser, StatementsMayFollowBreak) {
@@ -952,7 +952,7 @@ TEST (Parser, EveryKindOfNestingIsLimited) {
     EXPECT_TRUE (too_deep ("print (t" + repeat (".a", deep) + ")"));
     EXPECT_TRUE (too_deep ("print (f" + repeat (" ()", deep) + ")"));
     EXPECT_TRUE (too_deep ("x = " + repeat ("{ ", deep) + repeat ("}", deep)));
-    EXPECT_TRUE (too_deep ("x = " + repeat ("function () return ", deep) + "1" + repeat (" end", deep)));
+    EXPECT_TRUE (too_deep ("x = " + repeat ("function() return ", deep) + "1" + repeat (" end", deep)));
     EXPECT_TRUE (too_deep (repeat ("while a do ", deep) + repeat ("end ", deep)));
     // Chains in parentheses add up along the path down
     EXPECT_TRUE (too_deep ("print ((a" + repeat (" + a", 120) + ")" + repeat (" + a", 120) + ")"));

@@ -642,7 +642,8 @@ ExprPtr Parser::table_constructor() {
             expect (Token::rbracket, "']' after the key");
             expect (Token::assign, "'=' after the key");
         } else if (_current.type == Token::identifier && peek().type == Token::assign) {
-            entry.key = make_expr<Literal> (_current.position, Value { _strings.intern_fixed (_current.lexeme) });
+            entry.key   = make_expr<Literal> (_current.position, Value { _strings.intern_fixed (_current.lexeme) });
+            entry.named = true;
             advance(); // the name
             advance(); // '='
         } else {

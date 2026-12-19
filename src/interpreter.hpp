@@ -194,7 +194,12 @@ public:
         root (key);
         Value value = evaluate (*a.value);
         _top        = top;
-        object.as_table()->set (key, value);
+        if (a.to_double)
+            value = as_double (value);
+        if (a.array)
+            object.as_table()->set_element (array_index (*object.as_table(), key, true), value);
+        else
+            object.as_table()->set (key, value);
         return {};
     }
 
@@ -210,12 +215,26 @@ public:
         root (key);
         // The old value is rooted too: evaluating the right side can replace
         // it in the table
-        Value old = object.as_table()->get (key);
+        Table& table = *object.as_table();
+        Value old    = u.array ? table.element (array_index (table, key, false)) : table.get (key);
         root (old);
         Value value = evaluate (*u.value);
         _top        = top;
-        object.as_table()->set (key, binary (u.op, old, value));
+        if (u.array)
+            table.set_element (array_index (table, key, false), binary (u.op, old, value));
+        else
+            table.set (key, binary (u.op, old, value));
         return {};
+    }
+
+    // An array's index, checked against its length. Storing can also add an
+    // element at the end, at the length itself.
+    static std::size_t array_index (const Table& array, const Value& key, bool storing) {
+        const int64_t index = key.as_int();
+        const auto length   = static_cast<int64_t> (array.array_size());
+        if (index < 0 || index > length || (index == length && ! storing))
+            throw std::runtime_error (std::format ("index {} is out of range for an array of length {}", index, length));
+        return static_cast<std::size_t> (index);
     }
 
     // Expressions
@@ -350,13 +369,15 @@ public:
                 root (key);
                 const Value value = evaluate (*entry.value);
                 --_top;
-                table->set (key, value);
+                table->set (key, entry.to_double ? as_double (value) : value);
             } else {
-                table->set_positional (next++, evaluate (*entry.value));
+                const Value value = evaluate (*entry.value);
+                table->set_positional (next++, entry.to_double ? as_double (value) : value);
             }
         }
         _top = top;
-        table->trim();
+        if (! node.array) // an array keeps its nil elements
+            table->trim();
         return Value (table);
     }
 
@@ -370,6 +391,8 @@ public:
         root (object);
         Value key = evaluate (*node.key);
         _top      = top;
+        if (node.array)
+            return object.as_table()->element (array_index (*object.as_table(), key, false));
         return object.as_table()->get (key);
     }
 

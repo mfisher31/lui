@@ -25,8 +25,8 @@ namespace lui {
       in `var x = x + 1` the `x` on the right is the outer one.
     - A function sees its parameters, its own locals, the globals, and the
       locals of the code around it that are in scope where it's written.
-    - `function name () ... end` declares the name first, so a local function
-      can call itself. `var name = function () ... end` doesn't: there the name
+    - `function name() ... end` declares the name first, so a local function
+      can call itself. `var name = function() ... end` doesn't: there the name
       means the outer one inside the function, like any initializer.
     - Slots are reused: when a block ends, the next declarations take over
       its slots.

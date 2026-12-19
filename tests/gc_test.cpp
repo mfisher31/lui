@@ -86,11 +86,11 @@ namespace {
 TEST (Gc, UnreachableObjectsAreFreed) {
     Session s;
     s.interpreter.set_automatic_collection (false);
-    s.run ("function garbage () var t = { 1, 2, 3, name = \"t\" .. 1 } var f = function () return t end end");
+    s.run ("function garbage() var t = { 1, 2, 3, name = \"t\" .. 1 } var f = function() return t end end");
     s.interpreter.collect();
     const auto before = s.interpreter.memory_in_use();
 
-    s.run ("var i = 0 while i < 1000 do garbage () i++ end");
+    s.run ("var i = 0 while i < 1000 do garbage() i++ end");
     const auto grown = s.interpreter.memory_in_use();
     EXPECT_GT (grown, before + 100000);
 
@@ -102,11 +102,11 @@ TEST (Gc, UnreachableObjectsAreFreed) {
 TEST (Gc, CyclesAreFreed) {
     Session s;
     s.interpreter.set_automatic_collection (false);
-    s.run ("function cycle () var a = {} var b = { a } a.b = b a.self = a end");
+    s.run ("function cycle() var a = {} var b = { a } a.b = b a.self = a end");
     s.interpreter.collect();
     const auto before = s.interpreter.memory_in_use();
 
-    s.run ("var i = 0 while i < 1000 do cycle () i++ end");
+    s.run ("var i = 0 while i < 1000 do cycle() i++ end");
     EXPECT_GT (s.interpreter.memory_in_use(), before + 100000);
     s.interpreter.collect();
     EXPECT_LT (s.interpreter.memory_in_use(), before + 4096);
@@ -129,32 +129,32 @@ TEST (Gc, GlobalsAndWhatTheyHoldSurvive) {
     Session s;
     s.interpreter.set_automatic_collection (false);
     s.run ("var t = { inner = { \"a\" .. 1, \"b\" .. 2 }, [\"k\" .. 3] = 4 } "
-           "var n = 0 var count = function () n++ return n end");
+           "var n = 0 var count = function() n++ return n end");
     s.interpreter.collect();
-    EXPECT_EQ (s.run ("print (t.inner[0], t.inner[1], t.k3, count (), count ())"), "a1\tb2\t4\t1\t2\n");
+    EXPECT_EQ (s.run ("print (t.inner[0], t.inner[1], t.k3, count(), count())"), "a1\tb2\t4\t1\t2\n");
 }
 
 TEST (Gc, LocalsOfCallsInProgressSurvive) {
     Session s;
     // A loop deep in a call makes enough garbage for several automatic
     // collections, while the call's own table and string must survive them
-    EXPECT_EQ (s.run ("function work () "
+    EXPECT_EQ (s.run ("function work() "
                       "    var keep = { \"kept\" .. 1, { 2 } } "
                       "    var i = 0 "
                       "    while i < 50000 do var junk = { i, \"j\" .. i } i++ end "
                       "    return keep[0] .. keep[1][0] "
                       "end "
-                      "function outer () var mine = { \"outer\" .. 1 } return work () .. mine[0] end "
-                      "print (outer ())"),
+                      "function outer() var mine = { \"outer\" .. 1 } return work() .. mine[0] end "
+                      "print (outer())"),
                "kept12outer1\n");
 }
 
 TEST (Gc, CapturedVariablesSurvive) {
     Session s;
-    EXPECT_EQ (s.run ("function counter () var n = 0 return function () n++ return \"n\" .. n end end "
-                      "var c = counter () "
-                      "var i = 0 while i < 50000 do var junk = { i } c () i++ end "
-                      "print (c ())"),
+    EXPECT_EQ (s.run ("function counter() var n = 0 return function() n++ return \"n\" .. n end end "
+                      "var c = counter() "
+                      "var i = 0 while i < 50000 do var junk = { i } c() i++ end "
+                      "print (c())"),
                "n50001\n");
 }
 
@@ -162,17 +162,17 @@ TEST (Gc, TemporariesInExpressionsSurvive) {
     Session s;
     // Each right side makes enough garbage to collect while the left side,
     // or the table and key, is still in use
-    s.run ("function churn () var i = 0 while i < 30000 do var junk = { i } i++ end return \"r\" end");
-    EXPECT_EQ (s.run ("print ((\"l\" .. 1) .. churn ())"), "l1r\n");
-    EXPECT_EQ (s.run ("var t = { [\"a\" .. 1] = churn (), churn () } print (t.a1, t[0])"), "r\tr\n");
-    EXPECT_EQ (s.run ("var u = {} u[\"k\" .. 1] = churn () print (u.k1)"), "r\n");
-    EXPECT_EQ (s.run ("var v = { x = \"x\" } v[\"x\"] ..= churn () print (v.x)"), "xr\n");
-    EXPECT_EQ (s.run ("print ({ \"e\" .. 1 }[len (churn ()) - 1])"), "e1\n");
-    EXPECT_EQ (s.run ("print ((function (a) return a end) (churn ()))"), "r\n");
+    s.run ("function churn() var i = 0 while i < 30000 do var junk = { i } i++ end return \"r\" end");
+    EXPECT_EQ (s.run ("print ((\"l\" .. 1) .. churn())"), "l1r\n");
+    EXPECT_EQ (s.run ("var t = { [\"a\" .. 1] = churn(), churn() } print (t.a1, t[0])"), "r\tr\n");
+    EXPECT_EQ (s.run ("var u = {} u[\"k\" .. 1] = churn() print (u.k1)"), "r\n");
+    EXPECT_EQ (s.run ("var v = { x = \"x\" } v[\"x\"] ..= churn() print (v.x)"), "xr\n");
+    EXPECT_EQ (s.run ("print ({ \"e\" .. 1 }[len (churn()) - 1])"), "e1\n");
+    EXPECT_EQ (s.run ("print ((function (a) return a end) (churn()))"), "r\n");
 
     // The right side removes the old value from the table before collecting
-    s.run ("var w = { x = \"w\" .. 1 } function swap () w.x = nil return churn () end");
-    EXPECT_EQ (s.run ("w.x ..= swap () print (w.x)"), "w1r\n");
+    s.run ("var w = { x = \"w\" .. 1 } function swap() w.x = nil return churn() end");
+    EXPECT_EQ (s.run ("w.x ..= swap() print (w.x)"), "w1r\n");
 }
 
 TEST (Gc, TheLastResultSurvivesUntilTheNextRun) {
@@ -188,9 +188,9 @@ TEST (Gc, TheLastResultSurvivesUntilTheNextRun) {
 TEST (Gc, StringsInTheProgramSurvive) {
     Session s;
     s.interpreter.set_automatic_collection (false);
-    s.run ("function literal () return \"only in the syntax tree\" end function field () return { name = 1 } end");
+    s.run ("function literal() return \"only in the syntax tree\" end function field() return { name = 1 } end");
     s.interpreter.collect();
-    EXPECT_EQ (s.run ("print (literal (), field ().name)"), "only in the syntax tree\t1\n");
+    EXPECT_EQ (s.run ("print (literal(), field().name)"), "only in the syntax tree\t1\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -238,8 +238,8 @@ TEST (Gc, RunningAScriptTakesNoMemoryOutsideTheHeap) {
     Session s { allocator };
     s.interpreter.set_automatic_collection (false); // the collector's own list can grow on its first use
     const auto program = Parser::parse ("var t = { 1, \"a\" .. 2, k = {} } "
-                                        "var n = 0 var f = function () n++ return n end "
-                                        "var i = 0 while i < 1000 do t[i] = { i, \"s\" .. i } f () i++ end "
+                                        "var n = 0 var f = function() n++ return n end "
+                                        "var i = 0 while i < 1000 do t[i] = { i, \"s\" .. i } f() i++ end "
                                         "var newname = len (t)",
                                         s.interpreter.strings());
     counting         = true;
@@ -254,7 +254,7 @@ TEST (Gc, BlocksAreAlignedAndAllFreed) {
     {
         Session s { allocator };
         s.run ("var t = {} var i = 0 while i < 5000 do t[\"k\" .. i] = { i } i++ end "
-               "var f = function () return t end");
+               "var f = function() return t end");
     }
     EXPECT_FALSE (allocator.misaligned);
     EXPECT_EQ (allocator.in_use, 0u);

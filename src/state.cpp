@@ -52,10 +52,11 @@ State::Impl::Impl (Allocator& allocator)
     : heap (allocator), output (std::cout) {
     for (const auto& f : builtins)
         global_values[define_global (f.name)] = &f;
-    // print takes any number of values of any type, which no function type
-    // describes, so the type checker checks its calls itself
+    // print takes any number of values of any type, and len a string or an
+    // array, which no function type describes, so the type checker checks
+    // their calls itself
     type_globals.variables["print"] = types.builtin ("print");
-    type_globals.variables["len"]   = types.function ({ types.string() }, types.integer());
+    type_globals.variables["len"]   = types.builtin ("len");
 }
 
 Value State::Impl::run (std::string_view code) {

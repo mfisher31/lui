@@ -75,7 +75,7 @@ The heap counts the bytes in use. After each collection it sets a **threshold**:
 
 So the amount of garbage collected each time grows with the amount of live data, and a script that keeps 10 MB of tables doesn't collect every few kilobytes. And code that doesn't allocate never reaches the threshold, so it never collects.
 
-The host can turn automatic collection off, and call `collect ()` at times it chooses. See [](../reference/memory.md).
+The host can turn automatic collection off, and call `collect()` at times it chooses. See [](../reference/memory.md).
 
 ## The Root Rule
 
@@ -84,7 +84,7 @@ The collector only sees values that are reachable from the roots. A value held o
 That's a problem whenever the interpreter holds a value while it evaluates more code. Take this expression:
 
 ```lui
-"left " .. make_right ()
+"left " .. make_right()
 ```
 
 The interpreter evaluates the left side first, and gets the string `"left "`. Then it calls `make_right`. The call is a safe point, so the collector might run inside it. If the left string were only in a C++ variable, nothing would mark it, the sweep would free it, and the concatenation afterwards would read freed memory.

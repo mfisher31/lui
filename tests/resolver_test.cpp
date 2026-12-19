@@ -83,7 +83,7 @@ TEST (Resolver, InitializerSeesTheOuterVariable) {
 }
 
 TEST (Resolver, RedeclarationInTheSameScopeWins) {
-    auto program = parse ("function f () var a = 1 var a = 2 print (a) end");
+    auto program = parse ("function f() var a = 1 var a = 2 print (a) end");
     const auto& body = function_at (program, 0).body;
     EXPECT_TRUE (is_local (var_at (body, 0).binding, 0));
     EXPECT_TRUE (is_local (var_at (body, 1).binding, 1));
@@ -100,12 +100,12 @@ TEST (Resolver, ParametersTakeTheFirstSlots) {
 }
 
 TEST (Resolver, FunctionNameAtTopLevelIsGlobal) {
-    auto program = parse ("function f () end");
+    auto program = parse ("function f() end");
     EXPECT_TRUE (is_global (var_at (program, 0).binding));
 }
 
 TEST (Resolver, FunctionInsideAFunctionIsLocal) {
-    auto program = parse ("function outer () function inner () end inner () end");
+    auto program = parse ("function outer() function inner() end inner() end");
     const auto& outer = function_at (program, 0);
     EXPECT_TRUE (is_local (var_at (outer.body, 0).binding, 0));
     const auto& call = std::get<Call> (std::get<ExprStmt> (outer.body[1]->node).expr->node);
@@ -113,7 +113,7 @@ TEST (Resolver, FunctionInsideAFunctionIsLocal) {
 }
 
 TEST (Resolver, SiblingBlocksReuseSlots) {
-    auto program = parse ("function f () if a then var x = 1 var y = 2 end if b then var z = 3 end end");
+    auto program = parse ("function f() if a then var x = 1 var y = 2 end if b then var z = 3 end end");
     const auto& f = function_at (program, 0);
     EXPECT_TRUE (is_local (var_at (if_body (f.body, 0), 1).binding, 1));
     EXPECT_TRUE (is_local (var_at (if_body (f.body, 1), 0).binding, 0));   // z reuses x's slot
@@ -121,12 +121,12 @@ TEST (Resolver, SiblingBlocksReuseSlots) {
 }
 
 TEST (Resolver, NestedBlocksStackSlots) {
-    auto program = parse ("function f () var a = 1 while a do var b = 2 if b then var c = 3 end end end");
+    auto program = parse ("function f() var a = 1 while a do var b = 2 if b then var c = 3 end end end");
     EXPECT_EQ (function_at (program, 0).frame_size, 3u);
 }
 
 TEST (Resolver, FrameSizeCountsParametersWithNoLocals) {
-    auto program = parse ("function f (a, b, c) return a end function g () end");
+    auto program = parse ("function f (a, b, c) return a end function g() end");
     EXPECT_EQ (function_at (program, 0).frame_size, 3u);
     EXPECT_EQ (function_at (program, 1).frame_size, 0u);
 }
@@ -166,13 +166,13 @@ namespace {
 
     // Whether the variable `x`, declared first in the body of a function, gets a cell
     bool x_needs_cell (const std::string& body) {
-        auto program = parse (("function f () var x = 0 " + body + " end").c_str());
+        auto program = parse (("function f() var x = 0 " + body + " end").c_str());
         return var_at (function_at (program, 0).body, 0).binding.kind == Binding::local_cell;
     }
 }
 
 TEST (Resolver, FunctionCapturesTheLocalsAroundIt) {
-    auto program = parse ("function outer (x) var y = 1 var f = function () print (y) print (x) print (y) end end");
+    auto program = parse ("function outer (x) var y = 1 var f = function() print (y) print (x) print (y) end end");
     const auto& outer = function_at (program, 0);
     const auto& inner = function_at (outer.body, 1);
     ASSERT_EQ (inner.captures.size(), 2u);   // y once, although it's used twice
@@ -185,19 +185,19 @@ TEST (Resolver, FunctionCapturesTheLocalsAroundIt) {
 }
 
 TEST (Resolver, FunctionCapturesTopLevelBlockLocals) {
-    auto program = parse ("if true then var secret = 1 function show () print (secret) end end");
+    auto program = parse ("if true then var secret = 1 function show() print (secret) end end");
     const auto& show = function_at (if_body (program, 0), 1);
     EXPECT_TRUE (is_kind (printed_at (show.body, 0).binding, Binding::capture, 0));
 }
 
 TEST (Resolver, GlobalsAreNotCaptured) {
-    auto program = parse ("var g = 1 function f () return function () g = g + 1 end end");
+    auto program = parse ("var g = 1 function f() return function() g = g + 1 end end");
     const auto& f = function_at (program, 1);
     EXPECT_TRUE (std::get<Function> (std::get<Return> (f.body[0]->node).value->node).captures.empty());
 }
 
 TEST (Resolver, CapturesAreHandedDownThroughFunctionsBetween) {
-    auto program = parse ("function a (x) var b = function () var c = function () print (x) end end end");
+    auto program = parse ("function a (x) var b = function() var c = function() print (x) end end end");
     const auto& b = function_at (function_at (program, 0).body, 0);
     const auto& c = function_at (b.body, 0);
     ASSERT_EQ (b.captures.size(), 1u);
@@ -212,14 +212,14 @@ TEST (Resolver, ParameterOrLocalShadowsACapture) {
 }
 
 TEST (Resolver, UnchangingCaptureIsCopied) {
-    EXPECT_FALSE (x_needs_cell ("var g = function () return x end"));
-    EXPECT_FALSE (x_needs_cell ("var g = function () return x end g ()"));
-    EXPECT_FALSE (x_needs_cell ("while a do var g = function () return x end end"));
+    EXPECT_FALSE (x_needs_cell ("var g = function() return x end"));
+    EXPECT_FALSE (x_needs_cell ("var g = function() return x end g()"));
+    EXPECT_FALSE (x_needs_cell ("while a do var g = function() return x end end"));
 }
 
 TEST (Resolver, ChangesBeforeTheCaptureDontNeedACell) {
-    EXPECT_FALSE (x_needs_cell ("x = 1 var g = function () return x end"));
-    EXPECT_FALSE (x_needs_cell ("while x < 5 do x = x + 1 end return function () return x end"));
+    EXPECT_FALSE (x_needs_cell ("x = 1 var g = function() return x end"));
+    EXPECT_FALSE (x_needs_cell ("while x < 5 do x = x + 1 end return function() return x end"));
 }
 
 TEST (Resolver, VariableThatIsNeverCapturedHasNoCell) {
@@ -227,29 +227,29 @@ TEST (Resolver, VariableThatIsNeverCapturedHasNoCell) {
 }
 
 TEST (Resolver, ChangesAfterTheCaptureNeedACell) {
-    EXPECT_TRUE (x_needs_cell ("var g = function () return x end x = 1"));
-    EXPECT_TRUE (x_needs_cell ("x = function () return x end"));
-    EXPECT_TRUE (x_needs_cell ("var g = function () return x end if a then x = 1 end"));
+    EXPECT_TRUE (x_needs_cell ("var g = function() return x end x = 1"));
+    EXPECT_TRUE (x_needs_cell ("x = function() return x end"));
+    EXPECT_TRUE (x_needs_cell ("var g = function() return x end if a then x = 1 end"));
 }
 
 TEST (Resolver, ChangesInsideAFunctionNeedACell) {
-    EXPECT_TRUE (x_needs_cell ("var g = function () x = 1 end"));
-    EXPECT_TRUE (x_needs_cell ("var g = function () return function () x = x + 1 end end"));
+    EXPECT_TRUE (x_needs_cell ("var g = function() x = 1 end"));
+    EXPECT_TRUE (x_needs_cell ("var g = function() return function() x = x + 1 end end"));
 }
 
 TEST (Resolver, ChangesInALoopThatCapturesNeedACell) {
-    EXPECT_TRUE (x_needs_cell ("while a do x = x + 1 var g = function () return x end end"));
-    EXPECT_TRUE (x_needs_cell ("while (function () return x end) () < 3 do x = x + 1 end"));
+    EXPECT_TRUE (x_needs_cell ("while a do x = x + 1 var g = function() return x end end"));
+    EXPECT_TRUE (x_needs_cell ("while (function() return x end) () < 3 do x = x + 1 end"));
 }
 
 TEST (Resolver, LoopVariableIsNewOnEachPassSoItsCopied) {
-    auto program = parse ("function f () while a do var x = 0 x = 1 var g = function () return x end end end");
+    auto program = parse ("function f() while a do var x = 0 x = 1 var g = function() return x end end end");
     const auto& loop = std::get<While> (function_at (program, 0).body[0]->node);
     EXPECT_EQ (var_at (loop.body, 0).binding.kind, Binding::local);
 }
 
 TEST (Resolver, EveryUseOfACellKnowsIt) {
-    auto program = parse ("function f (x) print (x) var g = function () x = 1 print (x) end print (x) end");
+    auto program = parse ("function f (x) print (x) var g = function() x = 1 print (x) end print (x) end");
     const auto& f = function_at (program, 0);
     const auto& g = function_at (f.body, 1);
     EXPECT_EQ (f.cell_params, std::vector<uint32_t> { 0 });
@@ -260,21 +260,21 @@ TEST (Resolver, EveryUseOfACellKnowsIt) {
 }
 
 TEST (Resolver, LocalFunctionCapturesItself) {
-    auto program = parse ("function f () var a = 1 function g () g () end end");
+    auto program = parse ("function f() var a = 1 function g() g() end end");
     const auto& g = function_at (function_at (program, 0).body, 1);
     ASSERT_EQ (g.captures.size(), 1u);
     EXPECT_TRUE (is_from (g.captures[0], Capture::itself, 0));
 }
 
 TEST (Resolver, ReassignedLocalFunctionCapturesItsCell) {
-    auto program = parse ("function f () function g () g () end g = nil end");
+    auto program = parse ("function f() function g() g() end g = nil end");
     const auto& body = function_at (program, 0).body;
     EXPECT_TRUE (is_from (function_at (body, 0).captures[0], Capture::local, 0));
     EXPECT_EQ (var_at (body, 0).binding.kind, Binding::local_cell);
 }
 
 TEST (Resolver, VarFunctionDoesntSeeItsOwnName) {
-    auto program = parse ("function f () var g = function () g () end end");
+    auto program = parse ("function f() var g = function() g() end end");
     EXPECT_TRUE (function_at (function_at (program, 0).body, 0).captures.empty());
 }
 

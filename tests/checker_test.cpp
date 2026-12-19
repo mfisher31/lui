@@ -97,7 +97,7 @@ TEST (Checker, AnnotationsAreParsed) {
     EXPECT_EQ (type_of ("a", "var a: [[int]]? = nil"), "[[int]]?");
     // The arrow groups to the right: a function that returns a function
     EXPECT_EQ (type_of ("f", "var f: ((int) -> (int) -> int)? = nil"), "((int) -> (int) -> int)?");
-    // A function that returns no value has () as its result
+    // A function that returns no value has() as its result
     EXPECT_EQ (type_of ("f", "function f (x: int) end"), "(int) -> ()");
     EXPECT_EQ (type_of ("f", "var f: (() -> ())? = nil"), "(() -> ())?");
     // Brackets alone group a type
@@ -129,35 +129,35 @@ TEST (Checker, AnIntBecomesADoubleWhereOneIsExpected) {
     EXPECT_EQ (run ("var g: double = 1 print (g)"), "1.0\n");
     EXPECT_EQ (run ("var g: double = 0.5 g = 2 print (g)"), "2.0\n");
     EXPECT_EQ (run ("function half (x: double): double return x / 2 end print (half (3))"), "1.5\n");
-    EXPECT_EQ (run ("function one (): double return 1 end print (one ())"), "1.0\n");
+    EXPECT_EQ (run ("function one(): double return 1 end print (one())"), "1.0\n");
     EXPECT_EQ (run ("var n: int? = 3 var d: double? = n print (d)"), "3.0\n");
 }
 
 TEST (Checker, ADoubleNeverBecomesAnInt) {
     EXPECT_EQ (run ("var steps: int = 2.5"), "error:1:18 'steps' is an int, so it can't hold a double\n");
-    EXPECT_EQ (run ("function f (): int return 1.0 end"), "error:1:27 'f' returns an int, not a double\n");
+    EXPECT_EQ (run ("function f(): int return 1.0 end"), "error:1:26 'f' returns an int, not a double\n");
 }
 
 // ---------------------------------------------------------------------------
 // Functions and returns
 
 TEST (Checker, EveryPathOfAFunctionWithAResultReturns) {
-    EXPECT_EQ (run ("function f (): int if true then return 1 end end"),
-               "error:1:16 'f' returns an int, but can reach its end without a return\n");
+    EXPECT_EQ (run ("function f(): int if true then return 1 end end"),
+               "error:1:15 'f' returns an int, but can reach its end without a return\n");
     EXPECT_EQ (run ("function f (x: int): int if x > 0 then return 1 else return 2 end end print (f (1))"), "1\n");
 }
 
 TEST (Checker, AnEndlessLoopNeedsNoReturnAfterIt) {
-    EXPECT_EQ (run ("function f (): int var i = 0 while true do i++ if i == 3 then return i end end end print (f ())"), "3\n");
+    EXPECT_EQ (run ("function f(): int var i = 0 while true do i++ if i == 3 then return i end end end print (f())"), "3\n");
     // A break can leave the loop, so a return is needed after it
-    EXPECT_EQ (run ("function f (): int while true do break end end"),
-               "error:1:16 'f' returns an int, but can reach its end without a return\n");
+    EXPECT_EQ (run ("function f(): int while true do break end end"),
+               "error:1:15 'f' returns an int, but can reach its end without a return\n");
 }
 
 TEST (Checker, ReturnMatchesTheResultType) {
-    EXPECT_EQ (run ("function f () return 1 end"), "error:1:22 'f' has no result type, so its return can't give a value\n");
-    EXPECT_EQ (run ("function f (): int return end"), "error:1:20 return needs a value: 'f' returns an int\n");
-    EXPECT_EQ (run ("function f (): int return \"a\" end"), "error:1:27 'f' returns an int, not a string\n");
+    EXPECT_EQ (run ("function f() return 1 end"), "error:1:21 'f' has no result type, so its return can't give a value\n");
+    EXPECT_EQ (run ("function f(): int return end"), "error:1:19 return needs a value: 'f' returns an int\n");
+    EXPECT_EQ (run ("function f(): int return \"a\" end"), "error:1:26 'f' returns an int, not a string\n");
 }
 
 TEST (Checker, ParametersNeedTypes) {
@@ -172,7 +172,7 @@ TEST (Checker, FunctionValuesMatchExactly) {
 TEST (Checker, BreakOnlyInALoop) {
     EXPECT_EQ (run ("break"), "error:1:1 'break' outside a loop\n");
     // A function's body is outside the loop it's written in
-    EXPECT_EQ (run ("while true do function f () break end end"), "error:1:29 'break' outside a loop\n");
+    EXPECT_EQ (run ("while true do function f() break end end"), "error:1:28 'break' outside a loop\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -201,41 +201,41 @@ TEST (Checker, AssigningTheVariableStopsNarrowing) {
 TEST (Checker, GlobalsAndCapturedLocalsAreNarrowed) {
     EXPECT_EQ (run ("var x: int? = 5 if x != nil then print (x + 1) end"), "6\n");
     EXPECT_EQ (run ("var x: int? = 5 if x == nil then x = 0 end print (x)"), "5\n");
-    EXPECT_EQ (run ("function f (x: int?) var clear = function () x = nil end if x != nil then print (x + 1) end end f (1)"), "2\n");
+    EXPECT_EQ (run ("function f (x: int?) var clear = function() x = nil end if x != nil then print (x + 1) end end f (1)"), "2\n");
 }
 
 TEST (Checker, ACallEndsTheNarrowingOfWhatAFunctionCanChange) {
     // reset could set x to nil, so after the call x is optional again
-    EXPECT_EQ (run ("var x: int? = 5 function reset () x = nil end if x != nil then reset () print (x + 1) end"),
-               "error:1:82 '+' needs two numbers, not an int? and an int\n");
-    EXPECT_EQ (run ("function f (x: int?) var clear = function () x = nil end if x != nil then clear () print (x + 1) end end"),
-               "error:1:93 '+' needs two numbers, not an int? and an int\n");
+    EXPECT_EQ (run ("var x: int? = 5 function reset() x = nil end if x != nil then reset() print (x + 1) end"),
+               "error:1:80 '+' needs two numbers, not an int? and an int\n");
+    EXPECT_EQ (run ("function f (x: int?) var clear = function() x = nil end if x != nil then clear() print (x + 1) end end"),
+               "error:1:91 '+' needs two numbers, not an int? and an int\n");
     // Arguments are evaluated before the call, so they're still narrowed
     EXPECT_EQ (run ("var x: int? = 5 function show (n: int) print (n) end if x != nil then show (x + 1) end"), "6\n");
     // print can't change a variable
     EXPECT_EQ (run ("var x: int? = 5 if x != nil then print (x) print (x + 1) end"), "5\n6\n");
     // A local outside a cell can't be changed by a call
-    EXPECT_EQ (run ("function g () end function f (x: int?) if x != nil then g () print (x + 1) end end f (1)"), "2\n");
+    EXPECT_EQ (run ("function g() end function f (x: int?) if x != nil then g() print (x + 1) end end f (1)"), "2\n");
 }
 
 TEST (Checker, ALoopWithACallDoesntKeepNarrowingFromBeforeIt) {
     // On the second pass, tick has already run
-    EXPECT_EQ (run ("var x: int? = 5 function tick () end if x != nil then var i = 0 while i < 2 do print (x + 1) tick () i++ end end"),
-               "error:1:89 '+' needs two numbers, not an int? and an int\n");
+    EXPECT_EQ (run ("var x: int? = 5 function tick() end if x != nil then var i = 0 while i < 2 do print (x + 1) tick() i++ end end"),
+               "error:1:88 '+' needs two numbers, not an int? and an int\n");
     // Without a call, it does
     EXPECT_EQ (run ("var x: int? = 5 if x != nil then var i = 0 while i < 2 do print (x + i) i++ end end"), "5\n6\n");
     // The loop's own condition is tested again before every pass
-    EXPECT_EQ (run ("var x: int? = 2 function down () x = if_zero () end function if_zero (): int? return nil end "
-                    "while x != nil do print (x) down () end"),
+    EXPECT_EQ (run ("var x: int? = 2 function down() x = if_zero() end function if_zero(): int? return nil end "
+                    "while x != nil do print (x) down() end"),
                "2\n");
 }
 
 TEST (Checker, NarrowingDoesntReachIntoAFunctionsBody) {
     // The function can run later, after x has been set to nil
-    EXPECT_EQ (run ("var x: int? = 5 if x != nil then var f = function (): int return x + 1 end end"),
-               "error:1:68 '+' needs two numbers, not an int? and an int\n");
+    EXPECT_EQ (run ("var x: int? = 5 if x != nil then var f = function(): int return x + 1 end end"),
+               "error:1:67 '+' needs two numbers, not an int? and an int\n");
     // Making a function calls nothing, so narrowing goes on after it
-    EXPECT_EQ (run ("var x: int? = 5 if x != nil then var f = function () end print (x + 1) end"), "6\n");
+    EXPECT_EQ (run ("var x: int? = 5 if x != nil then var f = function() end print (x + 1) end"), "6\n");
 }
 
 TEST (Checker, NilOnlyComparesWithAnOptional) {
@@ -278,4 +278,79 @@ TEST (Checker, AnExpressionThatGivesNoValueGivesNothingToPrint) {
     EXPECT_FALSE (s.evaluate ("print (1)").has_value());
     EXPECT_EQ (*s.evaluate ("1 + 1"), Value (2));
     EXPECT_EQ (out.str(), "1\n");
+}
+
+TEST (Checker, AConstructorsEntriesSayWhatKindOfTableItMakes) {
+    EXPECT_EQ (type_of ("{ 1, 2 }"), "[int]");
+    EXPECT_EQ (type_of ("{ 1, 2.5 }"), "[double]");
+    EXPECT_EQ (type_of ("{ 1, nil }"), "[int?]");
+    EXPECT_EQ (type_of ("{ { 1 }, { 2, 3 } }"), "[[int]]");
+    EXPECT_EQ (type_of ("{ [\"a\"] = 1, [\"b\"] = 2.0 }"), "[string: double]");
+    EXPECT_EQ (type_of ("{ [true] = \"y\" }"), "[bool: string]");
+    EXPECT_EQ (type_of ("{ gain = 1.0, on = true }"), "{ gain: double, on: bool }");
+    EXPECT_EQ (type_of ("{ on = true, gain = 1.0 }"), "{ gain: double, on: bool }");
+}
+
+TEST (Checker, AConstructorsEntriesMustAgree) {
+    EXPECT_EQ (run ("var t = { 1, \"a\" }"), "error:1:14 an array's elements must all have one type, not ints and strings\n");
+    EXPECT_EQ (run ("var t = { 1, x = 2 }"), "error:1:14 a table's entries must all be one kind: values on their own make an array, [key] = value a map, and name = value a record\n");
+    EXPECT_EQ (run ("var t = { [\"a\"] = 1, b = 2 }"), "error:1:22 a table's entries must all be one kind: values on their own make an array, [key] = value a map, and name = value a record\n");
+    EXPECT_EQ (run ("var t = { [1.5] = 1 }"), "error:1:12 a map's keys must be ints, strings or bools, not doubles\n");
+    EXPECT_EQ (run ("var t = { a = 1, a = 2 }"), "error:1:18 the field 'a' is written twice\n");
+    EXPECT_EQ (run ("var t = { nil }"), "error:1:11 the type of an array's elements can't be worked out from nil alone\n");
+    EXPECT_EQ (run ("var t = { a = nil }"), "error:1:15 the type of the field 'a' can't be worked out from nil\n");
+}
+
+TEST (Checker, AnEmptyConstructorTakesTheTypeItsStoredAs) {
+    EXPECT_EQ (run ("var t = {}"), "error:1:9 the type of {} can't be worked out here: write it, as in var notes: [int] = {}\n");
+    EXPECT_EQ (run ("var t: [int] = {} print (len (t))"), "0\n");
+    EXPECT_EQ (run ("var t: [string: int] = {} print (t[\"a\"])"), "nil\n");
+    EXPECT_EQ (run ("function f(): [double] return {} end print (len (f()))"), "0\n");
+    EXPECT_EQ (run ("function f (a: [int]): int return len (a) end print (f ({}))"), "0\n");
+    EXPECT_EQ (run ("var t = { items = {} }"), "error:1:19 the type of {} can't be worked out here: write it, as in var notes: [int] = {}\n");
+    EXPECT_EQ (run ("type R = { items: [int] } var t: R = { items = {} } print (len (t.items))"), "0\n");
+}
+
+TEST (Checker, AConstructorTakesTheTypeItsStoredAs) {
+    EXPECT_EQ (run ("var t: [double] = { 1, 2 } print (t[0])"), "1.0\n");
+    EXPECT_EQ (run ("var t: [int?] = { 1 } t[0] = nil print (t[0])"), "nil\n");
+    EXPECT_EQ (run ("type V = { f: double } var v: V = { f = 1 } print (v.f)"), "1.0\n");
+    EXPECT_EQ (run ("var t: [int] = { 1.5 }"), "error:1:18 an array's elements are ints, not doubles\n");
+    EXPECT_EQ (run ("var t: [int] = { [1] = 1 }"), "error:1:16 't' is a value of type [int], so it can't hold a value of type [int: int]\n");
+    EXPECT_EQ (run ("type V = { f: double } var v: V = { f = 1, g = 2 }"), "error:1:35 'v' is a value of type { f: double }, so it can't hold a value of type { f: double, g: int }\n");
+    EXPECT_EQ (run ("type V = { f: double, g: int } var v: V = { f = 1 }"), "error:1:43 'v' is a value of type { f: double, g: int }, so it can't hold a value of type { f: double }\n");
+}
+
+TEST (Checker, ReadingATable) {
+    EXPECT_EQ (type_of ("a[0]", "var a = { 1.5 }"), "double");
+    EXPECT_EQ (type_of ("m[\"k\"]", "var m = { [\"k\"] = 1 }"), "int?");
+    EXPECT_EQ (type_of ("m[\"k\"]", "var m = { [\"k\"] = nil, [\"j\"] = 1 }"), "int?");
+    EXPECT_EQ (type_of ("r.f", "var r = { f = \"x\" }"), "string");
+    EXPECT_EQ (type_of ("r[\"f\"]", "var r = { f = \"x\" }"), "string");
+    EXPECT_EQ (run ("var a = { 1 } print (a[\"x\"])"), "error:1:24 an array's index must be an int, not a string\n");
+    EXPECT_EQ (run ("var a = { 1 } print (a[0.0])"), "error:1:24 an array's index must be an int, not a double\n");
+    EXPECT_EQ (run ("var m = { [\"k\"] = 1 } print (m[1])"), "error:1:32 this map's keys are strings, not ints\n");
+    EXPECT_EQ (run ("var m = { [\"k\"] = 1 } print (m[\"k\"] + 1)"), "error:1:37 '+' needs two numbers, not an int? and an int\n");
+    EXPECT_EQ (run ("var r = { f = 1 } print (r.g)"), "error:1:28 { f: int } has no field 'g'\n");
+    EXPECT_EQ (run ("var r = { f = 1 } var k = \"f\" print (r[k])"), "error:1:40 a record's fields are written by name, as in voice.freq\n");
+    EXPECT_EQ (run ("var n = 3 print (n[0])"), "error:1:18 an int can't be indexed\n");
+    EXPECT_EQ (run ("var a: [int]? = nil print (a[0])"), "error:1:28 a value of type [int]? can't be indexed: it might be nil, so check that it isn't first\n");
+}
+
+TEST (Checker, StoringIntoATable) {
+    EXPECT_EQ (run ("var a = { 1 } a[0] = \"x\""), "error:1:22 this element is an int, so it can't hold a string\n");
+    EXPECT_EQ (run ("var m = { [\"k\"] = 1 } m[\"k\"] = nil"), "error:1:32 this element is an int, so it can't hold nil\n");
+    EXPECT_EQ (run ("var r = { f = 1 } r.g = 2"), "error:1:21 { f: int } has no field 'g'\n");
+    EXPECT_EQ (run ("var a = { 1 } a[0] += 0.5"), "error:1:15 this element is an int, so it can't hold the double that '+' gives\n");
+    EXPECT_EQ (run ("var a = { 1.0 } a[0] += 1 print (a[0])"), "2.0\n");
+    EXPECT_EQ (run ("var m = { [\"k\"] = 1 } m[\"k\"] += 1 print (m[\"k\"])"), "2\n");
+}
+
+TEST (Checker, TablesCompareByType) {
+    EXPECT_EQ (run ("var a = { 1 } var b = { 2 } print (a == b, a == a)"), "false\ttrue\n");
+    EXPECT_EQ (run ("var a = { 1 } var b = { 2.0 } print (a == b)"), "error:1:40 '==' compares values of the same type, not a value of type [int] and a value of type [double]\n");
+}
+
+TEST (Checker, ATypeNameCanBeUsedByAFunctionBelowIt) {
+    EXPECT_EQ (run ("type V = { f: double } function g (v: V): double return v.f end print (g ({ f = 2 }))"), "2.0\n");
 }

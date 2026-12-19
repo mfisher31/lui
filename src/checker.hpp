@@ -13,9 +13,8 @@ namespace lui {
     std::runtime_error whose message starts with its line and column.
 
     It runs after the resolver, and only reads the syntax tree, apart from
-    marking where an int has to become a double while running.
-
-    Tables aren't checked yet: code that makes or uses one is an error. */
+    recording types and marking what the engines need while running: where
+    an int has to become a double, and which tables are arrays. */
 namespace checker {
 
 /** What a state knows about types between programs: the type of every
