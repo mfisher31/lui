@@ -330,8 +330,111 @@ TEST (Compiler, StringsInFunctionsAndClosures) {
     )");
 }
 
+TEST (Compiler, Optionals) {
+    EXPECT_SAME (R"(
+        var a: int? = nil
+        var b: double? = 2
+        var c: bool? = false
+        var d: string? = nil
+        print (a, b, c, d)
+        a = 5 d = "set"
+        print (a, b, c, d)
+        print (a == nil, a != nil, nil == a, d == nil, nil == nil, nil != nil)
+        if a != nil then print (a + 1) end
+        if d != nil then print (d .. "!", len (d)) end
+        var e: string? = "x"
+        e = nil
+        if e == nil then print ("e is nil") else print (e) end
+    )");
+}
+
+TEST (Compiler, OptionalsCompareByValue) {
+    EXPECT_SAME (R"(
+        var x: int? = 3
+        var y: int? = 3
+        var z: int? = nil
+        var w: int? = nil
+        var f: double? = 3.0
+        print (x == y, x != y, x == z, z == w, z != w, x == 3, 3 == x, x == 4, z == 0, x == f, f == 3)
+        var s: string? = "a"
+        var t: string? = nil
+        print (s == "a", s == t, t == "", t == nil, s != "b")
+    )");
+}
+
+TEST (Compiler, OptionalsInFunctions) {
+    EXPECT_SAME (R"(
+        function find (n: int): int?
+            if n > 2 then return n * 10 end
+            return nil
+        end
+        function or_zero (v: int?): int
+            if v == nil then return 0 end
+            return v
+        end
+        function name (n: int): string?
+            if n == 1 then return "one" end
+            return nil
+        end
+        var i = 0
+        while i < 5 do
+            print (find (i), or_zero (find (i)), name (i))
+            i++
+        end
+        function widen (v: int?): double? return v end
+        print (widen (4), widen (nil))
+    )");
+}
+
+TEST (Compiler, OptionalsNarrowWithAndOr) {
+    EXPECT_SAME (R"(
+        function check (x: int?)
+            print (x != nil and x > 3, x == nil or x < 0)
+        end
+        check (nil) check (5) check (-1)
+    )");
+}
+
+TEST (Compiler, OptionalsInClosures) {
+    EXPECT_SAME (R"(
+        function counter (): () -> int?
+            var n = 0
+            var last: int? = nil
+            return function (): int?
+                n++
+                if n > 3 then last = nil else last = n end
+                return last
+            end
+        end
+        var next = counter ()
+        print (next (), next (), next (), next (), next ())
+
+        var label: string? = nil
+        var big: double? = nil
+        function set ()
+            label = "done"
+            big = 7
+        end
+        set ()
+        print (label, big)
+
+        function keep (v: int?): () -> int?
+            return function (): int? return v end
+        end
+        print (keep (8) (), keep (nil) ())
+    )");
+}
+
+TEST (Compiler, OptionalFunctions) {
+    EXPECT_SAME (R"(
+        var f: ((int) -> int)? = nil
+        print (f == nil)
+        f = function (x: int): int return x + 1 end
+        if f != nil then print (f (1)) end
+    )");
+}
+
 TEST (Compiler, WhatItCantCompileYet) {
     EXPECT_EQ (compile_error ("var f = print"), "error:1:1 the compiler can't compile a built-in function used as a value yet");
     EXPECT_EQ (compile_error ("var f = len"), "error:1:9 the compiler can't compile a built-in function used as a value yet");
-    EXPECT_EQ (compile_error ("var x: int? = nil"), "error:1:1 the compiler can't compile a value of type int? yet");
 }

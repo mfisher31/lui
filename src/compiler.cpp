@@ -285,6 +285,7 @@ private:
         std::size_t next_tmp { 0 };
         std::vector<std::vector<Local>> scopes; // innermost last
         std::vector<Loop> loops;
+        std::vector<TypeRef> captures; // the type of each variable it captured
     };
     FunctionState _fn;
 
@@ -311,11 +312,22 @@ private:
                 return "ptr"; // to its closure
             case Type::string:
                 return "ptr"; // to its length and bytes
+            case Type::optional:
+                if (! flagged (type))
+                    return "ptr"; // null for nil
+                return "{ i1, " + ir_type (type->items[0], where) + " }";
             case Type::builtin:
                 unsupported (where, "a built-in function used as a value");
             default:
                 unsupported (where, "a value of type " + TypeTable::describe (type));
         }
+    }
+
+    // Whether an optional keeps a flag saying it holds a value, next to the
+    // value. An optional of a pointer type uses the null pointer for nil.
+    static bool flagged (TypeRef optional) {
+        const auto kind = optional->items[0]->kind;
+        return kind == Type::integer || kind == Type::real || kind == Type::boolean;
     }
 
     static std::string zero (TypeRef type) {
@@ -328,6 +340,8 @@ private:
                 return "null";
             case Type::string:
                 return "@lui.string.empty";
+            case Type::optional:
+                return flagged (type) ? "zeroinitializer" : "null";
             default:
                 return "0";
         }
@@ -365,9 +379,13 @@ private:
         _fn.ended = false;
     }
 
+    // Every capture, and every cell, has room for any value: 16 bytes, which
+    // an optional int or double needs
+    static constexpr int value_size = 16;
+
     // The address of a closure's capture
     std::string capture_address (const std::string& closure, uint32_t index) {
-        return emit_value (std::format ("getelementptr i8, ptr {}, i64 {}", closure, 8 * (index + 1)));
+        return emit_value (std::format ("getelementptr i8, ptr {}, i64 {}", closure, 8 + value_size * index));
     }
 
     // Functions
@@ -385,15 +403,33 @@ private:
     }
 
     // Compiles a function, and gives its value: a pointer to its closure.
-    // A closure holds the function's code, then what it captured, 8 bytes
+    // A closure holds the function's code, then what it captured, 16 bytes
     // each. The code takes the closure as a first, hidden parameter, which
     // is how it finds its captures.
     Operand function_value (const Function& node, const Expr& expr, const std::string& name) {
         const TypeRef type = expr.type;
         const auto code    = std::format ("lui.f.{}{}", _next_function++, name.empty() ? "" : "." + name);
 
-        auto outer = std::exchange (_fn, FunctionState {});
-        _fn.result = type->result;
+        // The type of each captured variable, as it was declared: reading one
+        // narrowed from an optional still finds the optional in the closure
+        std::vector<TypeRef> captures;
+        for (const Capture& capture : node.captures) {
+            switch (capture.from) {
+                case Capture::local:
+                    captures.push_back (find_slot (capture.slot)->type);
+                    break;
+                case Capture::capture:
+                    captures.push_back (_fn.captures.at (capture.slot));
+                    break;
+                case Capture::itself:
+                    captures.push_back (type);
+                    break;
+            }
+        }
+
+        auto outer   = std::exchange (_fn, FunctionState {});
+        _fn.result   = type->result;
+        _fn.captures = captures;
         _fn.scopes.emplace_back();
         std::string params = "ptr %closure";
         for (std::size_t i = 0; i < node.args.size(); ++i) {
@@ -413,7 +449,7 @@ private:
             return { "@" + code + ".closure", type };
         }
 
-        const auto closure = emit_value (std::format ("call ptr @lui_alloc(i64 {})", 8 * (node.captures.size() + 1)));
+        const auto closure = emit_value (std::format ("call ptr @lui_alloc(i64 {})", 8 + value_size * node.captures.size()));
         emit (std::format ("store ptr @{}, ptr {}", code, closure));
         for (std::size_t i = 0; i < node.captures.size(); ++i) {
             const Capture& capture = node.captures[i];
@@ -431,7 +467,7 @@ private:
                 case Capture::capture: {
                     // Copied from this closure's own captures, whatever it holds
                     const auto from = capture_address ("%closure", capture.slot);
-                    emit (std::format ("store i64 {}, ptr {}", emit_value ("load i64, ptr " + from), address));
+                    emit (std::format ("store {{ i64, i64 }} {}, ptr {}", emit_value ("load { i64, i64 }, ptr " + from), address));
                     break;
                 }
                 case Capture::itself:
@@ -450,7 +486,7 @@ private:
         const auto storage = "%v" + std::to_string (_fn.next_tmp++) + "." + name;
         _fn.allocas += std::format ("  {} = alloca {}\n", storage, in_cell ? "ptr" : ir_type (type, where));
         if (in_cell)
-            emit (std::format ("store ptr {}, ptr {}", emit_value ("call ptr @lui_alloc(i64 8)"), storage));
+            emit (std::format ("store ptr {}, ptr {}", emit_value (std::format ("call ptr @lui_alloc(i64 {})", value_size)), storage));
         return _fn.scopes.back().emplace_back (Local { name, storage, type, slot, in_cell });
     }
 
@@ -535,14 +571,10 @@ private:
                 return;
             case Binding::capture_cell: {
                 // A variable that changes after it's captured is in a cell
-                std::string ir   = ir_type (value.type, stmt.where);
-                std::string text = value.text;
-                if (node.to_double) {
-                    text = emit_value ("sitofp i64 " + text + " to double");
-                    ir   = "double";
-                }
-                const auto cell = emit_value ("load ptr, ptr " + capture_address ("%closure", node.binding.slot));
-                emit (std::format ("store {} {}, ptr {}", ir, text, cell));
+                const TypeRef type = _fn.captures.at (node.binding.slot);
+                const auto target  = convert (value, type);
+                const auto cell    = emit_value ("load ptr, ptr " + capture_address ("%closure", node.binding.slot));
+                emit (std::format ("store {} {}, ptr {}", ir_type (type, stmt.where), target.text, cell));
                 return;
             }
             case Binding::global: {
@@ -619,11 +651,53 @@ private:
         return std::visit ([&] (const auto& node) { return (*this) (node, expr); }, expr.node);
     }
 
-    // An int where a double is expected becomes one
+    // A value made into the type it's stored as: an int where a double is
+    // expected becomes one, a value or nil where an optional is expected
+    // becomes the optional, and an optional the checker has narrowed
+    // becomes the value it holds
     Operand convert (Operand value, TypeRef to) {
+        if (value.type == to)
+            return value;
+        if (to->kind == Type::optional) {
+            if (value.type->kind == Type::nil)
+                return { zero (to), to };
+            if (value.type->kind == Type::optional) { // an int? where a double? is expected
+                const auto has   = has_value (value);
+                const auto inner = convert (unwrap (value), to->items[0]);
+                return make_optional (has, inner, to);
+            }
+            return make_optional ("true", convert (value, to->items[0]), to);
+        }
+        if (value.type->kind == Type::optional)
+            return convert (unwrap (value), to);
         if (value.type->kind == Type::integer && to->kind == Type::real)
             return { emit_value ("sitofp i64 " + value.text + " to double"), to };
         return value;
+    }
+
+    // An optional from whether it has a value, and the value
+    Operand make_optional (const std::string& has, const Operand& value, TypeRef to) {
+        if (! flagged (to))
+            return { value.text, to };
+        const auto ir   = ir_type (to, {});
+        const auto flag = emit_value (std::format ("insertvalue {} poison, i1 {}, 0", ir, has));
+        return { emit_value (std::format ("insertvalue {} {}, {} {}, 1", ir, flag, ir_type (to->items[0], {}), value.text)), to };
+    }
+
+    // Whether an optional holds a value: an i1
+    std::string has_value (const Operand& optional) {
+        if (flagged (optional.type))
+            return emit_value (std::format ("extractvalue {} {}, 0", ir_type (optional.type, {}), optional.text));
+        return emit_value ("icmp ne ptr " + optional.text + ", null");
+    }
+
+    // The value an optional holds. When it holds nil, that's a zero, or the
+    // null pointer.
+    Operand unwrap (const Operand& optional) {
+        const TypeRef inner = optional.type->items[0];
+        if (flagged (optional.type))
+            return { emit_value (std::format ("extractvalue {} {}, 1", ir_type (optional.type, {}), optional.text)), inner };
+        return { optional.text, inner };
     }
 
     // A double constant, written as its exact bits
@@ -671,20 +745,28 @@ private:
         switch (node.binding.kind) {
             case Binding::local:
             case Binding::local_cell:
-                return read_local (*find_local (node.name));
-            case Binding::capture:
-                return { emit_value (std::format ("load {}, ptr {}", ir_type (expr.type, expr.where), capture_address ("%closure", node.binding.slot))), expr.type };
+                return convert (read_local (*find_local (node.name)), expr.type);
+            case Binding::capture: {
+                const TypeRef type = _fn.captures.at (node.binding.slot);
+                const auto value   = emit_value (std::format ("load {}, ptr {}", ir_type (type, expr.where), capture_address ("%closure", node.binding.slot)));
+                return convert ({ value, type }, expr.type);
+            }
             case Binding::capture_cell: {
-                const auto cell = emit_value ("load ptr, ptr " + capture_address ("%closure", node.binding.slot));
-                return { emit_value (std::format ("load {}, ptr {}", ir_type (expr.type, expr.where), cell)), expr.type };
+                const TypeRef type = _fn.captures.at (node.binding.slot);
+                const auto cell    = emit_value ("load ptr, ptr " + capture_address ("%closure", node.binding.slot));
+                return convert ({ emit_value (std::format ("load {}, ptr {}", ir_type (type, expr.where), cell)), type }, expr.type);
             }
             case Binding::global:
                 break;
         }
+        // A variable is read as the type it's stored as, then made into the
+        // type the checker gave this read, which is narrower when it has
+        // worked out that an optional isn't nil here
         const auto it = _globals.find (node.name);
         if (it == _globals.end())
             unsupported (expr.where, "a built-in function used as a value");
-        return { emit_value (std::format ("load {}, ptr @{}", ir_type (it->second, expr.where), global_name (node.name))), it->second };
+        const auto value = emit_value (std::format ("load {}, ptr @{}", ir_type (it->second, expr.where), global_name (node.name)));
+        return convert ({ value, it->second }, expr.type);
     }
 
     Operand operator() (const Unary& node, const Expr& expr) {
@@ -784,11 +866,47 @@ private:
         return buffer;
     }
 
+    // == or != where either side is an optional or nil. Two nils are equal,
+    // nil and a value aren't, and two values compare as values do.
+    Operand optional_equality (bool equal, const Operand& lhs, const Operand& rhs, const Expr& expr) {
+        const bool l_nil = lhs.type->kind == Type::nil;
+        const bool r_nil = rhs.type->kind == Type::nil;
+        if (l_nil && r_nil)
+            return { equal ? "true" : "false", expr.type };
+        if (l_nil || r_nil) {
+            const auto has = has_value (l_nil ? rhs : lhs);
+            return { equal ? emit_value ("xor i1 " + has + ", true") : has, expr.type };
+        }
+
+        // Each side's flag, and its value. A string that's nil is compared as
+        // an empty string, so the comparison has something to read; the flags
+        // decide the result then anyway.
+        const auto side = [&] (const Operand& v) -> std::pair<std::string, Operand> {
+            if (v.type->kind != Type::optional)
+                return { "true", v };
+            const auto has = has_value (v);
+            auto value     = unwrap (v);
+            if (value.type->kind == Type::string)
+                value.text = emit_value (std::format ("select i1 {}, ptr {}, ptr @lui.string.empty", has, value.text));
+            return { has, value };
+        };
+        const auto [l_has, l_value] = side (lhs);
+        const auto [r_has, r_value] = side (rhs);
+        const auto values_equal     = comparison (Token::equal, l_value, r_value, expr).text;
+
+        // Equal when both are nil, or both hold equal values
+        const auto same_flag = emit_value (std::format ("icmp eq i1 {}, {}", l_has, r_has));
+        const auto l_nil_now = emit_value ("xor i1 " + l_has + ", true");
+        const auto either    = emit_value (std::format ("or i1 {}, {}", l_nil_now, values_equal));
+        const auto result    = emit_value (std::format ("and i1 {}, {}", same_flag, either));
+        return { equal ? result : emit_value ("xor i1 " + result + ", true"), expr.type };
+    }
+
     Operand comparison (Token::Type op, Operand lhs, Operand rhs, const Expr& expr) {
         const auto lk = lhs.type->kind;
         const auto rk = rhs.type->kind;
         if (lk == Type::nil || rk == Type::nil || lk == Type::optional || rk == Type::optional)
-            unsupported (expr.where, "an optional");
+            return optional_equality (op == Token::equal, lhs, rhs, expr);
         static const std::map<Token::Type, const char*> signed_predicates {
             { Token::equal, "eq" }, { Token::not_equal, "ne" }, { Token::less, "slt" }, { Token::less_equal, "sle" }, { Token::greater, "sgt" }, { Token::greater_equal, "sge" }
         };
@@ -875,29 +993,46 @@ private:
         for (std::size_t i = 0; i < node.args.size(); ++i) {
             if (i > 0)
                 emit ("call void @lui_print_tab()");
-            const auto arg = expression (*node.args[i]);
-            switch (arg.type->kind) {
-                case Type::integer:
-                    emit ("call void @lui_print_int(i64 " + arg.text + ")");
-                    break;
-                case Type::real:
-                    emit ("call void @lui_print_double(double " + arg.text + ")");
-                    break;
-                case Type::boolean:
-                    emit ("call void @lui_print_bool(i1 " + arg.text + ")");
-                    break;
-                case Type::nil:
-                    emit ("call void @lui_print_nil()");
-                    break;
-                case Type::string:
-                    emit ("call void @lui_print_string(ptr " + arg.text + ")");
-                    break;
-                default:
-                    unsupported (node.args[i]->where, "printing a value of type " + TypeTable::describe (arg.type));
-            }
+            print_value (expression (*node.args[i]), node.args[i]->where);
         }
         emit ("call void @lui_print_newline()");
         return { "", nullptr };
+    }
+
+    // Prints one value as print shows it
+    void print_value (const Operand& arg, const SourceLocation& where) {
+        switch (arg.type->kind) {
+            case Type::integer:
+                emit ("call void @lui_print_int(i64 " + arg.text + ")");
+                break;
+            case Type::real:
+                emit ("call void @lui_print_double(double " + arg.text + ")");
+                break;
+            case Type::boolean:
+                emit ("call void @lui_print_bool(i1 " + arg.text + ")");
+                break;
+            case Type::nil:
+                emit ("call void @lui_print_nil()");
+                break;
+            case Type::string:
+                emit ("call void @lui_print_string(ptr " + arg.text + ")");
+                break;
+            case Type::optional: {
+                const auto some  = new_label ("print.some");
+                const auto none  = new_label ("print.nil");
+                const auto after = new_label ("print.end");
+                end_block (std::format ("br i1 {}, label %{}, label %{}", has_value (arg), some, none));
+                label (some);
+                print_value (unwrap (arg), where);
+                end_block ("br label %" + after);
+                label (none);
+                emit ("call void @lui_print_nil()");
+                label (after);
+                break;
+            }
+            default:
+                unsupported (where, "printing a value of type " + TypeTable::describe (arg.type));
+        }
     }
 
     Operand operator() (const Function& node, const Expr& expr) { return function_value (node, expr, ""); }
