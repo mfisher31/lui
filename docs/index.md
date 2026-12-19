@@ -34,3 +34,10 @@ reference/index
 embedding/index
 internals/index
 ```
+
+```{toctree}
+:maxdepth: 1
+:caption: Plans
+
+plans/index
+```
