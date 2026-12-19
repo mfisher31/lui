@@ -28,10 +28,10 @@ The guide, the language reference and the C++ API are in [docs/](docs/index.md).
 ```sh
 python3 -m venv docs/.venv
 docs/.venv/bin/pip install -r docs/requirements.txt
-docs/.venv/bin/sphinx-build -b html docs docs/_build/html
+cmake --build build --target docs
 ```
 
-Then open `docs/_build/html/index.html`.
+The first two lines set up Sphinx, the tool that builds the docs, and only need to run once. Then open `build/docs/html/index.html`.
 
 ## Editor Support
 

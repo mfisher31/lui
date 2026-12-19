@@ -46,3 +46,27 @@ if(LUI_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+# The documentation: `cmake --build build --target docs` writes the HTML to
+# build/docs/html. Not part of the default build, since it needs Sphinx.
+# The virtual environment in docs/.venv is used when it's there.
+find_program(SPHINX_BUILD sphinx-build
+    HINTS ${CMAKE_CURRENT_SOURCE_DIR}/docs/.venv/bin
+    NO_CACHE
+)
+if(SPHINX_BUILD)
+    add_custom_target(docs
+        COMMAND ${SPHINX_BUILD} -W -q -b html
+            -d ${CMAKE_CURRENT_BINARY_DIR}/docs/doctrees
+            ${CMAKE_CURRENT_SOURCE_DIR}/docs
+            ${CMAKE_CURRENT_BINARY_DIR}/docs/html
+        COMMENT "Building the documentation in ${CMAKE_CURRENT_BINARY_DIR}/docs/html"
+        VERBATIM
+    )
+else()
+    add_custom_target(docs
+        COMMAND ${CMAKE_COMMAND} -E echo "sphinx-build not found: see README.md to set up docs/.venv"
+        COMMAND ${CMAKE_COMMAND} -E false
+        VERBATIM
+    )
+endif()

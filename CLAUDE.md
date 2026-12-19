@@ -8,6 +8,7 @@ A small, statically typed scripting language for realtime audio and user interfa
 cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build -j8
+cmake --build build --target docs   # HTML in build/docs/html; needs docs/.venv
 python3 scripts/format.py    # clang-format src/; run before committing
 ```
 
@@ -18,7 +19,7 @@ python3 scripts/format.py    # clang-format src/; run before committing
 - `include/lui/`: the public API for hosts, such as `lui::State`
 - `src/`: the implementation: scanner, parser, resolver, type checker, syntax tree, state, garbage collector, tree-walking interpreter
 - `tests/`: GoogleTest, one file per component
-- `docs/`: Sphinx with MyST Markdown, built with `docs/.venv/bin/sphinx-build -W -b html docs docs/_build/html`
+- `docs/`: Sphinx with MyST Markdown
 - `editors/vscode/`: syntax highlighting
 
 ## Code
