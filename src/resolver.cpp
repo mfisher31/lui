@@ -25,9 +25,12 @@ namespace {
     throw std::runtime_error (text.str());
 }
 
-// The names of the built-in types, which every file sees
+// The built-in types, and C's types, which every file sees and the type
+// checker finds wherever they're written
 bool basic_type (const std::string& name) {
-    return name == "int" || name == "double" || name == "bool" || name == "string";
+    return name == "int" || name == "double" || name == "bool" || name == "string"
+           || name == "int8" || name == "uint8" || name == "int16" || name == "uint16"
+           || name == "int32" || name == "uint32" || name == "float" || name == "pointer";
 }
 
 // The names a file's top level sees, besides its own globals

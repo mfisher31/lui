@@ -1028,8 +1028,9 @@ private:
             root (key);
         const auto value = expression (*node.value);
         const auto type  = element_type (table.type, *node.key);
-        const auto ir    = ir_type (type, node.value->where);
-        emit (std::format ("store {} {}, ptr {}{}", ir, convert (value, type).text, element_address (table, key, *node.key, true), table.type->kind == Type::array ? tbaa (ir) : ""));
+        const auto ir    = stored_ir (table.type, *node.key);
+        const auto text  = to_c (convert (value, type).text, storage (table.type));
+        emit (std::format ("store {} {}, ptr {}{}", ir, text, element_address (table, key, *node.key, true), table.type->kind == Type::array ? tbaa (ir) : ""));
     }
 
     // `t[k] op= v`: the table and key are worked out once
@@ -1057,14 +1058,14 @@ private:
         }
         // A call working out the new value can replace the old one in the
         // table, so the old one is kept in the frame
-        const auto ir    = ir_type (type, stmt.where);
+        const auto ir    = stored_ir (table.type, *node.key);
         const auto typed = table.type->kind == Type::array ? tbaa (ir) : "";
-        const Operand old { emit_value (std::format ("load {}, ptr {}{}", ir, address, typed)), type };
+        const Operand old { from_c (emit_value (std::format ("load {}, ptr {}{}", ir, address, typed)), storage (table.type)), type };
         if (calls (node.value))
             root (old);
         const auto value  = expression (*node.value);
         const auto result = convert (arithmetic (node.op, old, value, node.result, stmt.where), type);
-        emit (std::format ("store {} {}, ptr {}{}", ir, result.text, address, typed));
+        emit (std::format ("store {} {}, ptr {}{}", ir, to_c (result.text, storage (table.type)), address, typed));
     }
 
     // The runtime error for an operator given nil
@@ -1483,30 +1484,109 @@ private:
         return { emit_value (call), type->result };
     }
 
-    // A C function: a direct call, as C makes it. A bool is passed as an i1
-    // that C sees as a byte holding 0 or 1, which zeroext says. A string is
-    // passed as the address of its bytes, which end with a '\0', and a
-    // pointer as it is, with nil as NULL.
+    // How a value of a Lui type, converted as `c` says, is given to C or
+    // taken from it. A bool is an i1 that C sees as a byte holding 0 or 1,
+    // which zeroext says, and a string or a pointer is a ptr, with nil as
+    // null.
+    std::string c_ir_type (TypeRef type, CType c, const SourceLocation& where) {
+        if (c != CType::same)
+            return c_number_ir (c) + c_extension (c, " ");
+        if (type->kind == Type::boolean)
+            return "i1 zeroext";
+        if (type->kind == Type::optional || type->kind == Type::string || type->kind == Type::opaque || type->kind == Type::array)
+            return "ptr";
+        return ir_type (type, where);
+    }
+
+    // The IR type of one of C's number types
+    static std::string c_number_ir (CType c) {
+        switch (c) {
+            case CType::int8:
+            case CType::uint8:
+                return "i8";
+            case CType::int16:
+            case CType::uint16:
+                return "i16";
+            case CType::int32:
+            case CType::uint32:
+                return "i32";
+            default:
+                return "float";
+        }
+    }
+
+    // How C widens an 8 or 16 bit int it's given or gives: by its sign or
+    // with zeros, after `space` (before it, for a result)
+    static std::string c_extension (CType c, const std::string& space) {
+        if (c == CType::int8 || c == CType::int16)
+            return space == " " ? " signext" : "signext ";
+        if (c == CType::uint8 || c == CType::uint16)
+            return space == " " ? " zeroext" : "zeroext ";
+        return {};
+    }
+
+    static bool c_signed (CType c) { return c == CType::int8 || c == CType::int16 || c == CType::int32; }
+
+    // A value of one of C's types, as Lui code sees it: an int widened to
+    // 64 bits, or a float to a double
+    std::string from_c (const std::string& value, CType c) {
+        if (c == CType::same)
+            return value;
+        if (c == CType::float32)
+            return emit_value ("fpext float " + value + " to double");
+        return emit_value (std::format ("{} {} {} to i64", c_signed (c) ? "sext" : "zext", c_number_ir (c), value));
+    }
+
+    // A Lui int or double as one of C's types: an int cut to its bits, or a
+    // double rounded to a float
+    std::string to_c (const std::string& value, CType c) {
+        if (c == CType::same)
+            return value;
+        if (c == CType::float32)
+            return emit_value ("fptrunc double " + value + " to float");
+        return emit_value (std::format ("trunc i64 {} to {}", value, c_number_ir (c)));
+    }
+
+    // How a table keeps one of its values: an array of one of C's types
+    // keeps C's type, and anything else the value's own IR type
+    static CType storage (TypeRef table) { return table->kind == Type::array ? table->storage : CType::same; }
+    static std::string stored_ir (TypeRef table, const Expr& key) {
+        if (storage (table) != CType::same)
+            return c_number_ir (storage (table));
+        return ir_type (element_type (table, key), key.where);
+    }
+
+    // A C function's symbol, declared the first time it's used
+    std::string declare_extern (const ExternFunction& function, const SourceLocation& where) {
+        const auto symbol = std::format ("@\"{}\"", function.symbol);
+        if (_externs_declared.insert (function.symbol).second) {
+            const TypeRef type = function.type;
+            std::string params;
+            for (std::size_t i = 0; i < type->items.size(); ++i)
+                params += (i > 0 ? ", " : "") + c_ir_type (type->items[i], function.c_params[i], where);
+            _extern_declarations += std::format ("declare {} {}({})\n", c_result_ir (function, where), symbol, params);
+        }
+        return symbol;
+    }
+
+    std::string c_result_ir (const ExternFunction& function, const SourceLocation& where) {
+        const TypeRef result = function.type->result;
+        if (result->kind == Type::boolean)
+            return "zeroext i1";
+        if (function.c_result != CType::same)
+            return c_extension (function.c_result, "") + c_number_ir (function.c_result);
+        return c_ir_type (result, function.c_result, where);
+    }
+
+    // A C function: a direct call, as C makes it. A string is passed as the
+    // address of its bytes, which end with a '\0', and a pointer as it is,
+    // with nil as NULL. An int is cut to 32 bits for an int32 or uint32,
+    // and a double rounded to a float, and the other way for a result.
     Operand call_external (const Call& node, const Expr& expr) {
         const ExternFunction& function = *node.external;
         const TypeRef type             = function.type;
-        const auto c_type              = [&] (TypeRef t) {
-            if (t->kind == Type::boolean)
-                return std::string ("i1 zeroext");
-            if (t->kind == Type::optional || t->kind == Type::string || t->kind == Type::opaque)
-                return std::string ("ptr");
-            return ir_type (t, expr.where);
-        };
-        const TypeRef result_type = type->result;
-        const auto result         = result_type->kind == Type::boolean ? std::string ("zeroext i1") : c_type (result_type);
-
-        const auto symbol = std::format ("@\"{}\"", function.symbol);
-        if (_externs_declared.insert (function.symbol).second) {
-            std::string params;
-            for (std::size_t i = 0; i < type->items.size(); ++i)
-                params += (i > 0 ? ", " : "") + c_type (type->items[i]);
-            _extern_declarations += std::format ("declare {} {}({})\n", result, symbol, params);
-        }
+        const TypeRef result_type      = type->result;
+        const auto symbol              = declare_extern (function, expr.where);
 
         std::string args;
         for (std::size_t i = 0; i < node.args.size(); ++i) {
@@ -1516,15 +1596,22 @@ private:
                 // The bytes are 8 past the start, after the length; nil stays NULL
                 const auto bytes = emit_value (std::format ("getelementptr i8, ptr {}, i64 8", arg.text));
                 arg.text         = param->kind == Type::optional ? emit_value (std::format ("select i1 {}, ptr {}, ptr null", emit_value ("icmp ne ptr " + arg.text + ", null"), bytes)) : bytes;
+            } else if (param->kind == Type::array) {
+                // The address of its first element
+                arg.text = emit_value ("load ptr, ptr " + emit_value ("getelementptr i8, ptr " + arg.text + ", i64 16"));
+            } else {
+                arg.text = to_c (arg.text, function.c_params[i]);
             }
-            args += std::format ("{}{} {}", i > 0 ? ", " : "", c_type (param), arg.text);
+            args += std::format ("{}{} {}", i > 0 ? ", " : "", c_ir_type (param, function.c_params[i], expr.where), arg.text);
         }
-        const auto call = std::format ("call {} {}({})", result, symbol, args);
+        const auto call = std::format ("call {} {}({})", c_result_ir (function, expr.where), symbol, args);
         if (result_type->kind == Type::none) {
             emit (call);
             return { "", result_type };
         }
         auto value = emit_value (call);
+        if (function.c_result != CType::same)
+            return { from_c (value, function.c_result), result_type };
         if (base (result_type)->kind == Type::opaque || base (result_type)->kind == Type::string) {
             if (result_type->kind != Type::optional) {
                 const auto given  = new_label ("c.given");
@@ -1546,16 +1633,8 @@ private:
     // that frees it, and gc (value, nil) takes it back. A nil value is null,
     // which the runtime leaves alone.
     Operand gc (const Call& node, const Expr& expr) {
-        const auto value = expression (*node.args[0]);
-        std::string free = "null";
-        if (node.finalizer != nullptr) {
-            const ExternFunction& function = *node.finalizer;
-            free                           = std::format ("@\"{}\"", function.symbol);
-            if (_externs_declared.insert (function.symbol).second) {
-                const auto result = function.type->result->kind == Type::none ? std::string ("void") : ir_type (function.type->result, expr.where);
-                _extern_declarations += std::format ("declare {} {}(ptr)\n", function.type->result->kind == Type::boolean ? "zeroext i1" : result, free);
-            }
-        }
+        const auto value       = expression (*node.args[0]);
+        const std::string free = node.finalizer != nullptr ? declare_extern (*node.finalizer, expr.where) : "null";
         emit (std::format ("call void @lui_gc_finalize(ptr {}, ptr {})", value.text, free));
         return { value.text, expr.type };
     }
@@ -1664,7 +1743,7 @@ private:
     // the length, and storing at the length adds an element. For a map,
     // storing makes the key's slot if it's missing.
     std::string element_address (const Operand& table, const Operand& key, const Expr& key_expr, bool storing) {
-        const auto ir = ir_type (element_type (table.type, key_expr), key_expr.where);
+        const auto ir = stored_ir (table.type, key_expr);
         switch (table.type->kind) {
             case Type::array: {
                 // Compared unsigned, so a negative index is out of range too
@@ -1707,7 +1786,7 @@ private:
         switch (type->kind) {
             case Type::array: {
                 const TypeRef element = type->items[0];
-                const auto ir         = ir_type (element, expr.where);
+                const auto ir         = type->storage != CType::same ? c_number_ir (type->storage) : ir_type (element, expr.where);
                 const auto layout_of  = layout ({ "1", size_constant (ir), pointer_kind (element) });
                 const auto array      = emit_value (std::format ("call ptr @lui_array_new(i64 {}, i64 {}, ptr {})", node.entries.size(), size_of (ir), layout_of));
                 // Kept in the frame if working out its elements calls a function
@@ -1718,7 +1797,7 @@ private:
                 const auto data = emit_value ("load ptr, ptr " + emit_value ("getelementptr i8, ptr " + array + ", i64 16"));
                 for (std::size_t i = 0; i < node.entries.size(); ++i) {
                     const auto value = convert (expression (*node.entries[i].value), element);
-                    emit (std::format ("store {} {}, ptr {}{}", ir, value.text, emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, data, i)), tbaa (ir)));
+                    emit (std::format ("store {} {}, ptr {}{}", ir, to_c (value.text, type->storage), emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, data, i)), tbaa (ir)));
                 }
                 return { array, type };
             }
@@ -1769,9 +1848,10 @@ private:
         const auto key = expression (*node.key);
         if (table.type->kind != Type::map) {
             const TypeRef type = element_type (table.type, *node.key);
-            const auto ir      = ir_type (type, expr.where);
+            const auto ir      = stored_ir (table.type, *node.key);
             const auto address = element_address (table, key, *node.key, false);
-            return { emit_value (std::format ("load {}, ptr {}{}", ir, address, table.type->kind == Type::array ? tbaa (ir) : "")), type };
+            const auto loaded  = emit_value (std::format ("load {}, ptr {}{}", ir, address, table.type->kind == Type::array ? tbaa (ir) : ""));
+            return { from_c (loaded, storage (table.type)), type };
         }
 
         // A map gives nil for a missing key, and otherwise its value as an optional

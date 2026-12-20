@@ -1,0 +1,13 @@
+strlen:	5
+strlen of héllo:	6	len:	6
+strlen of	kick2:	5
+atoll:	441
+strcmp:	true	0
+getenv:	hello from C	12
+getenv of a missing variable:	nil
+strstr:	kick.wav
+strstr of a missing part:	nil
+extension:	.wav
+file:	/kick.wav
+C's copy has	10	bytes
+the collector's copy has	22	bytes

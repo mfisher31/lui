@@ -151,9 +151,12 @@ TEST (Extern, AMissingFunctionIsAnErrorBeforeAnythingRuns) {
 
 TEST (Extern, ParametersNeedTypesTheInterpreterCanPass) {
     EXPECT_EQ (run ("extern function floor (x): double end"), "error:1:25 expected ':' and a type after the parameter name: a C function's parameters need types, found ')'\n");
-    EXPECT_EQ (run ("extern function floor (x: [int]): double end"), "error:1:27 a C function's parameter can only be an int, a double, a bool, a string, or a type declared in an extern block, not a value of type [int]\n");
-    EXPECT_EQ (run ("extern function floor (x: int?): double end"), "error:1:27 a C function's parameter can only be an int, a double, a bool, a string, or a type declared in an extern block, not an int?\n");
-    EXPECT_EQ (run ("extern function floor (x: double): [double] end"), "error:1:36 a C function can only return an int, a double, a bool, a string, or a type declared in an extern block, not a value of type [double]\n");
+    const std::string types = "an int, a double, a bool, a string, a type declared in an extern block, or one of C's types: int8, uint8, int16, uint16, int32, uint32, float or pointer";
+    const std::string params = types + ", or an array of one of C's number types, such as [float]";
+    EXPECT_EQ (run ("extern function floor (x: [int]): double end"), "error:1:27 a C function's parameter can only be " + params + ", not a value of type [int]\n");
+    EXPECT_EQ (run ("extern function floor (x: int?): double end"), "error:1:27 a C function's parameter can only be " + params + ", not an int?\n");
+    EXPECT_EQ (run ("extern function floor(): [float] end"), "error:1:26 a C function can only return " + types + ", not a value of type [float]\n");
+    EXPECT_EQ (run ("extern function floor (x: double): [double] end"), "error:1:36 a C function can only return " + types + ", not a value of type [double]\n");
     EXPECT_EQ (run ("extern function llabs (a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: int) end"),
                "error:1:8 'llabs' has too many parameters for a C function: it can have up to 8 doubles, and 8 of everything else\n");
 }
@@ -442,4 +445,133 @@ TEST (GcFree, Errors) {
     EXPECT_EQ (run (block + "extern type Other function lui_test_count() end function f (o: Other) end gc (lui_test_thing (1), lui_test_count)"),
                "error:8:99 'lui_test_count' can't free a Thing: it has to take one, and only that\n");
     EXPECT_EQ (run (block + "var f = gc"), "error:8:9 'gc' can only be called, as in gc (value, free)\n");
+}
+
+// ---------------------------------------------------------------------------
+// C's own types
+
+namespace {
+std::string c_types_block() {
+    return library_block (R"(
+        function lui_library_negate32 (x: int32): int32
+        function lui_library_uint32_max(): uint32
+        function lui_library_widen32 (x: int32): int
+        function lui_library_widen_u32 (x: uint32): int
+        function lui_library_halve (x: float): float
+        function lui_library_floats (a: float, b: double, c: float): double
+        function lui_library_negate8 (x: int8): int8
+        function lui_library_uint16_max(): uint16
+        function lui_library_widen8 (x: int8): int
+        function lui_library_widen_u16 (x: uint16): int
+        function lui_library_sum_floats (values: [float], count: int): double
+        function lui_library_ramp (out: [float], count: int)
+        function lui_library_sum_int16 (values: [int16], count: int): int
+        function lui_library_fill_bytes (out: [uint8], count: int, value: uint8)
+    )");
+}
+} // namespace
+
+TEST (ExternCTypes, Int32AndUint32) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    // A result is sign-extended, or zero-extended, to an int
+    EXPECT_EQ (run (c_types_block() + "print (lui_library_negate32 (5), lui_library_negate32 (-7), lui_library_uint32_max())"), "-5\t7\t4294967295\n");
+    // An int is cut to its low 32 bits, as a cast in C does
+    EXPECT_EQ (run (c_types_block() + "print (lui_library_widen32 (4294967296 + 5), lui_library_widen32 (2147483648), lui_library_widen_u32 (-1))"), "5\t-2147483648\t4294967295\n");
+}
+
+TEST (ExternCTypes, Floats) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    // Floats and doubles mixed, each in its own register, and an int given as a float
+    EXPECT_EQ (run (c_types_block() + "print (lui_library_halve (3.0), lui_library_halve (5), lui_library_floats (1.5, 2.0, 3.25))"), "1.5\t2.5\t173.25\n");
+    // A double is rounded to the nearest float: 0.1 isn't one exactly
+    EXPECT_EQ (run (c_types_block() + "print (lui_library_halve (0.2) == 0.1)"), "false\n");
+}
+
+TEST (ExternCTypes, SmallInts) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (c_types_block() + "print (lui_library_negate8 (5), lui_library_negate8 (-128), lui_library_uint16_max())"), "-5\t-128\t65535\n");
+    // Cut to 8 or 16 bits, as a cast in C does
+    EXPECT_EQ (run (c_types_block() + "print (lui_library_widen8 (255), lui_library_widen8 (256 + 7), lui_library_widen_u16 (-1))"), "-1\t7\t65535\n");
+}
+
+TEST (ExternCTypes, Arrays) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    // C reads the elements, and writes them where Lui reads them
+    EXPECT_EQ (run (c_types_block() + R"(
+        var samples: [float] = { 0.5, 1, 2.25 }
+        print (lui_library_sum_floats (samples, len (samples)))
+        lui_library_ramp (samples, 3)
+        print (samples[0], samples[1], samples[2])
+        var shorts: [int16] = { 1000, -2000, 30000 }
+        print (lui_library_sum_int16 (shorts, len (shorts)))
+        var bytes: [uint8] = { 0, 0, 0, 0 }
+        lui_library_fill_bytes (bytes, 3, 255)
+        print (bytes[0], bytes[2], bytes[3])
+    )"),
+               "3.75\n0.0\t0.5\t1.0\n29000\n255\t255\t0\n");
+}
+
+TEST (CArrays, ElementsAreCutToCsType) {
+    // A float keeps a float's precision, and an int its type's bits
+    EXPECT_EQ (run ("var f: [float] = { 0.1 } print (f[0] == 0.1, f[0])"), "false\t0.10000000149011612\n");
+    EXPECT_EQ (run ("var b: [uint8] = { 300, -1 } var c: [int8] = { 255 } print (b[0], b[1], c[0])"), "44\t255\t-1\n");
+    EXPECT_EQ (run ("var s: [int16] = { 32767 } s[0] += 1 var u: [uint32] = { -1 } print (s[0], u[0])"), "-32768\t4294967295\n");
+    // Arrays grow, and an int is stored in a float as its double
+    EXPECT_EQ (run ("var f: [float] = {} f[0] = 3 f[1] = 1.5 print (len (f), f[0], f[1])"), "2\t3.0\t1.5\n");
+}
+
+TEST (CArrays, AreTheirOwnTypes) {
+    EXPECT_EQ (run ("var d: [double] = { 1.0 } var f: [float] = d"), "error:1:44 'f' is a value of type [float], so it can't hold a value of type [double]\n");
+    EXPECT_EQ (run ("var f: [float] = { \"x\" }"), "error:1:20 an array's elements are doubles, not strings\n");
+}
+
+TEST (ExternCTypes, TheCLibrary) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (R"(
+        extern
+            function strcmp (a: string, b: string): int32
+            function sinf (x: float): float
+        end
+        print (strcmp ("a", "b") < 0, strcmp ("b", "a") > 0, strcmp ("same", "same"), sinf (0.0))
+    )"),
+               "true\ttrue\t0\t0.0\n");
+}
+
+TEST (ExternCTypes, APointerIsAnyPointer) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    // free takes a pointer, so one declaration frees values of every type
+    EXPECT_EQ (run (R"(
+        extern
+            type Text
+            type Buffer
+            function strdup (text: string): Text?
+            function make_buffer (size: int): Buffer? = "malloc"
+            function free (p: pointer?)
+        end
+        var text = strdup ("x")
+        var buffer = make_buffer (16)
+        free (text)
+        free (buffer)
+        free (nil)
+        var kept = gc (strdup ("y"), free)
+        print ("freed")
+    )"),
+               "freed\n");
+}
+
+TEST (ExternCTypes, OnlyInExternDeclarations) {
+    EXPECT_EQ (run ("var x: int32 = 1"), "error:1:8 'int32' is one of C's types, so it's only written in an extern declaration\n");
+    EXPECT_EQ (run ("function f (x: float) end"), "error:1:16 'float' is one of C's types, so it's only written in an extern declaration\n");
+    EXPECT_EQ (run ("extern type float end"), "error:1:8 'float' is one of C's types already, so it can't be declared again\n");
+    EXPECT_EQ (run ("var x: uint8 = 1"), "error:1:8 'uint8' is one of C's types, so it's only written in an extern declaration\n");
+    EXPECT_EQ (run ("type pointer = int"), "error:1:1 'pointer' is a built-in type, and can't be declared again\n");
+    // A pointer can't be given where a C function takes a pointer of a type declared in Lui
+    EXPECT_EQ (run ("extern type Text function malloc (n: int): pointer function strlen (t: Text): int end print (strlen (malloc (1)))"),
+               "error:1:109 argument 1 of 'strlen' must be a Text, not a pointer\n");
 }

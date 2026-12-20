@@ -909,6 +909,57 @@ TEST (Compiler, GcFreesAPointerNothingRefersTo) {
     EXPECT_EQ (collecting_always (things + "function f() var t = gc (thing (11), free_thing) end f()" + loop), "freed 11\nend\n");
 }
 
+TEST (Compiler, CTypes) {
+    const std::string block = "extern \"" LUI_TEST_LIBRARY "\" " R"(
+        function lui_library_negate32 (x: int32): int32
+        function lui_library_uint32_max(): uint32
+        function lui_library_widen32 (x: int32): int
+        function lui_library_widen_u32 (x: uint32): int
+        function lui_library_halve (x: float): float
+        function lui_library_floats (a: float, b: double, c: float): double
+        function lui_library_negate8 (x: int8): int8
+        function lui_library_uint16_max(): uint16
+        function lui_library_widen8 (x: int8): int
+        function lui_library_widen_u16 (x: uint16): int
+        function lui_library_sum_floats (values: [float], count: int): double
+        function lui_library_ramp (out: [float], count: int)
+        function lui_library_sum_int16 (values: [int16], count: int): int
+        function lui_library_fill_bytes (out: [uint8], count: int, value: uint8)
+    end
+    extern
+        function strcmp (a: string, b: string): int32
+        function sinf (x: float): float
+        type Text
+        function strdup (text: string): Text?
+        function free (p: pointer?)
+    end
+    )";
+    EXPECT_SAME (block + "print (lui_library_negate32 (5), lui_library_negate32 (-7), lui_library_uint32_max())");
+    EXPECT_SAME (block + "var big = 4294967296 print (lui_library_widen32 (big + 5), lui_library_widen32 (2147483648), lui_library_widen_u32 (-1))");
+    EXPECT_SAME (block + "var x = 5 print (lui_library_halve (3.0), lui_library_halve (x), lui_library_floats (1.5, 2.0, 3.25), lui_library_halve (0.2) == 0.1)");
+    EXPECT_SAME (block + "print (strcmp (\"a\", \"b\") < 0, strcmp (\"same\", \"same\"), sinf (0.0))");
+    EXPECT_SAME (block + "var t = strdup (\"x\") free (t) var kept = gc (strdup (\"y\"), free) print (\"freed\")");
+    EXPECT_SAME (block + "var n = 255 print (lui_library_negate8 (5), lui_library_negate8 (-128), lui_library_uint16_max(), lui_library_widen8 (n), lui_library_widen8 (n + 8), lui_library_widen_u16 (-1))");
+    EXPECT_SAME (block + R"(
+        var samples: [float] = { 0.5, 1, 2.25 }
+        print (lui_library_sum_floats (samples, len (samples)))
+        lui_library_ramp (samples, 3)
+        print (samples[0], samples[1], samples[2])
+        var shorts: [int16] = { 1000, -2000, 30000 }
+        print (lui_library_sum_int16 (shorts, len (shorts)))
+        var bytes: [uint8] = { 0, 0, 0, 0 }
+        lui_library_fill_bytes (bytes, 3, 255)
+        print (bytes[0], bytes[2], bytes[3])
+    )");
+}
+
+TEST (Compiler, CArrays) {
+    EXPECT_SAME ("var f: [float] = { 0.1 } print (f[0] == 0.1, f[0])");
+    EXPECT_SAME ("var b: [uint8] = { 300, -1 } var c: [int8] = { 255 } print (b[0], b[1], c[0])");
+    EXPECT_SAME ("var s: [int16] = { 32767 } s[0] += 1 var u: [uint32] = { -1 } print (s[0], u[0])");
+    EXPECT_SAME ("var f: [float] = {} f[0] = 3 f[1] = 1.5 var i = 0 while i < 100 do f[len (f)] = i i += 1 end print (len (f), f[0], f[1], f[101])");
+}
+
 TEST (Compiler, LibrariesAreEachNamedOnce) {
     if constexpr (! ffi::supported)
         GTEST_SKIP();

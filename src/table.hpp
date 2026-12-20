@@ -8,12 +8,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
+#include "ctype.hpp"
 #include "heap.hpp"
 #include "value.hpp"
 
@@ -35,12 +37,16 @@ namespace lui {
     the hash part the key stays in its slot holding nil, so removing keys while
     iterating is safe, and the slot is reclaimed when the hash part is rebuilt.
 
+    An array of one of C's types, such as [float], keeps its elements as C
+    does, one after another in C's own size, so a C function can be given
+    their address. Lui code still sees each one as an int or a double.
+
     A table is a GcObject: the garbage collector frees it once nothing can
     reach it. Its array and hash part are allocated from its heap. */
 class Table : public GcObject {
 public:
     explicit Table (Heap& heap) noexcept
-        : GcObject (GcObject::table), _heap (heap), _array (HeapAllocator<Value> (heap)) {}
+        : GcObject (GcObject::table), _heap (heap), _array (HeapAllocator<Value> (heap)), _c_elements (HeapAllocator<std::byte> (heap)) {}
 
     ~Table() { free_nodes(); }
 
@@ -118,6 +124,8 @@ public:
         { 1, nil, 3 } puts 3 at key 2 in the array part. Call trim() after the
         last entry. */
     void set_positional (int64_t index, const Value& value) {
+        if (_storage != CType::same)
+            return set_c_element (static_cast<std::size_t> (index), value);
         if (static_cast<uint64_t> (index) == _array.size()) {
             _array.push_back (value);
             migrate();
@@ -126,14 +134,37 @@ public:
         }
     }
 
+    /** Makes this table, which must be empty, an array of one of C's
+        types, which keeps its elements as C does. */
+    void store_as (CType storage) noexcept { _storage = storage; }
+
+    /** The C type this array keeps its elements as, or CType::same. */
+    CType storage() const noexcept { return _storage; }
+
+    /** For an array of one of C's types: the address of its first element,
+        which is null while it has none. It moves when the array grows. */
+    void* c_data() noexcept { return _c_elements.data(); }
+
     /** For a table the type checker has made an array: the element at
         `index`, which must be less than array_size(). */
-    const Value& element (std::size_t index) const noexcept { return _array[index]; }
+    Value element (std::size_t index) const noexcept {
+        if (_storage == CType::same)
+            return _array[index];
+        const std::byte* at = _c_elements.data() + index * c_size (_storage);
+        if (_storage == CType::float32) {
+            float f;
+            std::memcpy (&f, at, sizeof f);
+            return static_cast<double> (f);
+        }
+        return c_load_int (_storage, at);
+    }
 
     /** For a table the type checker has made an array: stores the element
         at `index`, which must be at most array_size(). At array_size() it's
         added to the end. Unlike set(), nil is kept as an element. */
     void set_element (std::size_t index, const Value& value) {
+        if (_storage != CType::same)
+            return set_c_element (index, value);
         if (index == _array.size())
             _array.push_back (value);
         else
@@ -149,13 +180,18 @@ public:
     /** Makes room ahead of time for `array` keys in the array part and `hash`
         keys in the hash part, so filling them doesn't allocate again. */
     void reserve (std::size_t array, std::size_t hash) {
-        _array.reserve (array);
+        if (_storage != CType::same)
+            _c_elements.reserve (array * c_size (_storage));
+        else
+            _array.reserve (array);
         if (hash > 0 && capacity_for (hash) > _capacity)
             rehash (capacity_for (hash));
     }
 
     /** The number of keys in the array part, holes included. */
-    std::size_t array_size() const noexcept { return _array.size(); }
+    std::size_t array_size() const noexcept {
+        return _storage == CType::same ? _array.size() : _c_elements.size() / c_size (_storage);
+    }
 
     /** The number of slots in use in the hash part, including removed keys
         that still hold their slot. */
@@ -172,9 +208,26 @@ private:
 
     Heap& _heap;
     std::vector<Value, HeapAllocator<Value>> _array;
+    std::vector<std::byte, HeapAllocator<std::byte>> _c_elements; // an array of one of C's types keeps its elements here
+    CType _storage { CType::same };
     Node* _nodes { nullptr };    // _capacity of them
     std::size_t _capacity { 0 }; // 0 or a power of two
     std::size_t _count { 0 };    // slots holding a key, removed keys included
+
+    // Stores an element of an array of one of C's types, cut to its size: an
+    // int to its bits, and a double rounded to a float
+    void set_c_element (std::size_t index, const Value& value) {
+        const std::size_t size = c_size (_storage);
+        if (index * size == _c_elements.size())
+            _c_elements.resize (_c_elements.size() + size);
+        std::byte* at = _c_elements.data() + index * size;
+        if (_storage == CType::float32) {
+            const auto f = static_cast<float> (value.is_int() ? static_cast<double> (value.as_int()) : value.as_double());
+            std::memcpy (at, &f, sizeof f);
+        } else {
+            c_store_int (_storage, at, value.as_int());
+        }
+    }
 
     // The int a whole-number double stands for, if it's in range
     static std::optional<int64_t> whole (double d) noexcept {

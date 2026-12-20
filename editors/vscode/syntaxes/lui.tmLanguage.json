@@ -211,7 +211,7 @@
             "patterns": [
                 {
                     "name": "support.type.primitive.lui",
-                    "match": "\\b(int|double|bool|string)\\b"
+                    "match": "\\b(int8|uint8|int16|uint16|int32|uint32|int|double|bool|string|float|pointer)\\b"
                 }
             ]
         }

@@ -2,7 +2,7 @@
 
 This plan is for letting Lui code call functions in C libraries directly: the system's math library, audio libraries such as lilv, and C++ code through a thin C layer.
 
-The first four steps are built: `extern` blocks that declare C functions taking and returning `int`, `double`, `bool`, `string` and opaque types, found among the functions already in the program or in a library the block names, with renaming with `=`, `NULL` as `nil`, and freeing what C gives by hand or through the collector with `gc`. [](../reference/c-functions.md) describes them. The rest of this plan isn't built yet.
+The first four steps are built, and the first part of the fifth: `extern` blocks that declare C functions taking and returning `int`, `double`, `bool`, `string` and opaque types, found among the functions already in the program or in a library the block names, with renaming with `=`, `NULL` as `nil`, freeing what C gives by hand or through the collector with `gc`, and C's own types `int32`, `uint32`, `float` and `pointer`. [](../reference/c-functions.md) describes them. The rest of this plan isn't built yet.
 
 ## What It's For
 
@@ -50,7 +50,7 @@ The types say how each value is passed to C:
 | `string` | `const char*` (see [Strings](#strings)) |
 | an `extern type` | a pointer (see [Opaque Types](#opaque-types)) |
 
-C has types Lui doesn't, such as 32-bit integers and `float`. Declarations need them, since `uint32_t` and `int64_t` are passed differently. The plan is a few types that can only be written in an `extern` declaration: `int32`, `uint32`, `float` and `pointer`. Lui code sees them as `int`, `double` and an opaque type, converted where the call is made.
+C has types Lui doesn't, such as 32-bit integers and `float`. Declarations need them, since `uint32_t` and `int64_t` are passed differently. A few types can only be written in an `extern` declaration: `int32`, `uint32`, `float` and `pointer`. Lui code sees them as `int`, `double` and an opaque type, converted where the call is made. A parameter of type `pointer` takes a value of any opaque type.
 
 ## Libraries
 
@@ -131,7 +131,7 @@ The shape doesn't work for:
 | Case | Why | Plan |
 |---|---|---|
 | More than 8 int arguments, or more than 8 doubles | the extra ones are passed on the stack | an error in the interpreter; compiled programs call directly, so they allow it |
-| `float` arguments | a `float` uses only the low half of its register | put the `float`'s bits in the low half of a double slot |
+| `float` arguments and results | a `float` uses only the low half of its register | its bits go in the low half of a double slot, and come back from there |
 | Variadic functions, such as `printf` | on Apple's arm64, variadic arguments go on the stack | not allowed |
 | Structs passed by value | see [Structs Passed by Value](#structs-passed-by-value) | not allowed at first |
 | Windows x64 | the argument's position chooses its register, whatever its kind | generated shapes for each mix of ints and doubles: 16 for up to 4 arguments |
@@ -178,25 +178,88 @@ The collector finds what's still referred to by address, so every copy of a poin
 
 Free functions run inside a collection, on the thread that collects. A free function that locks, or frees memory with the system's allocator, isn't realtime-safe, so on an audio thread they should be queued and run later, at a point the host chooses. That's the `scoped` and deferred ideas from the memory open questions.
 
-## Structs Through Pointers
+## Memory Laid Out as C Lays It Out
 
-Some C libraries share structs whose fields code reads and writes:
+C code reads and writes blocks of memory directly: an array of `float` samples, a struct of fields, a buffer of bytes to read a file into. Three kinds of value give Lui code memory laid out the way C expects, so C can be handed its address with nothing copied:
+
+- **Arrays of C's types**, such as `[float]`: like any array, on the heap, but with each element stored as C stores it.
+- **Fixed-size arrays**, such as `[float, 256]`: a length that's part of the type, stored in place, with nothing allocated on the heap.
+- **Structs**, declared with `extern struct`: fields laid out by C's rules.
+
+The three are designed together because they're built from the same parts: C's types as elements and fields, a layout worked out by C's rules, and handing C the address of the first byte.
+
+### Arrays of C's Types
+
+An array whose elements are one of C's types stores them as C does, one after another: a `[float]` of 512 samples is 2048 bytes in a row, exactly what a C function taking a `float*` reads.
 
 ```
-extern struct Feature {
-    uri: string,
-    data: pointer
-}
+extern "filters"
+    function filters_gain (samples: [float], count: uint32, gain: float)
+end
+
+var samples: [float] = { 0.5, -0.25, 1.0 }
+filters_gain (samples, len (samples), 0.5)
+print (samples[0])   # 0.25
 ```
 
-- **Layout:** Lui works out where each field is, using C's rules: each field starts at a multiple of its own size, and the struct is padded to a multiple of its largest field.
-- **Fields:** reading `f.uri` reads the bytes at that field's offset. In compiled code it's one load instruction.
-- **Making one:** Lui allocates the struct as an object the collector frees: a header, then the struct's bytes. C gets a pointer to the bytes. The collector never looks inside, since a C struct can't hold Lui values.
-- **Arrays:** an array of structs, or of pointers to structs, is a block of them in a row. LV2's features are a null-terminated array of pointers to `Feature`s.
+- **Elements** are read as Lui's own type, an `int` or a `double`, and converted when written, the same as at a call: a `float` is rounded, and an `int32` cut to 32 bits.
+- **Handing it to C:** a parameter written `[float]` gives C the address of the first element. A `pointer` parameter doesn't take one yet: a C function such as `memcpy`, which takes any pointer, is declared with the array type it's used with.
+- **Element types:** `float`, `int32` and `uint32`, and the 8 and 16-bit types embedded code needs for bytes and registers: `int8`, `uint8`, `int16` and `uint16`. These are new C types, written only in declarations and in these arrays' types. `[double]` and `[int]` can't be handed to C: compiled code stores their elements as C's `double` and `int64_t`, but the interpreter keeps a whole Lui value in each element. Handing them to C would need the interpreter to store them as C does too.
+- **Growing** moves the elements, so C mustn't keep their address after the call that's given it. Code that gives C an address it keeps, as LV2's `connect_port` does, uses a fixed-size array, or an array made at full size and never grown.
+- **In the interpreter**, these arrays are tables that keep their elements' bytes as C does, in place of the whole Lui values the interpreter's other arrays hold. In compiled code they're the arrays there already, with a smaller element.
 
-### Buffers
+### Fixed-Size Arrays
 
-Audio libraries read and write `float*` buffers, so Lui needs a block of floats or doubles whose address it can give to C. That's the buffers open question. A C function takes the buffer's address, and Lui code reads and writes its elements with `[i]`.
+A **fixed-size array** has its length in its type, `[float, 256]`, and is stored in place: in the function's stack frame for a local, in the program's static memory for a global, and inside a struct for a field. Making one allocates nothing on the heap, and the collector never looks at it. Its elements start at zero.
+
+That suits code that mustn't allocate:
+- **Audio**, while it processes sound.
+- **Embedded** code, which often has no heap to spare, or none at all.
+- **Reading from C**, such as reading what a file, a socket or a serial port has after `poll` says it's ready, into a buffer that's there before and after.
+
+```
+extern
+    function read (fd: int32, into: pointer, size: int): int
+end
+
+var buffer: [uint8, 1024]
+var got = read (fd, buffer, len (buffer))
+var i = 0
+while i < got do
+    handle (buffer[i])
+    i++
+end
+```
+
+A fixed-size array is the variable's storage, not a reference to storage elsewhere, so it can't outlive its variable. A local one is gone when its function returns, so the type checker keeps anything from referring to it after that:
+- It can be read and written with `[i]`, its length is `len`, and indexes are checked against the length.
+- It can be handed to a C function, which gets the address of its first element for the call, or to a Lui function whose parameter has the same type, which works on it in place.
+- It can't be assigned as a whole, returned, stored in a table, or captured by a function, since any of those would keep a reference after its variable is gone. Copying one is done element by element.
+
+The length is a constant, so `len` costs nothing, and a loop over it can be unrolled or vectorized. The checks on indexes can be left out where the checker can see the index is in range.
+
+- **In compiled code** a local is an `alloca`, a global an LLVM global, and a field part of the struct's LLVM type.
+- **In the interpreter** a local takes slots in its function's frame, on the state's own call stack, so it isn't allocated either. A marker in the first slot tells the collector how many slots after it hold bytes, not values, so it skips them.
+
+### Structs
+
+Some C libraries share structs whose fields code reads and writes. An `extern struct` declares one:
+
+```
+extern "lilv-0"
+    struct Feature
+        uri: string
+        data: pointer
+    end
+end
+```
+
+- **Layout:** each field starts at a multiple of its own size, and the struct is padded to a multiple of its largest field, as C lays it out.
+- **Fields** are any of C's types, a pointer of an opaque type, another struct, which is stored inside it, or a fixed-size array, also stored inside it, such as `name: [uint8, 32]`. Reading `f.data` reads the bytes at that field's offset, and in compiled code it's one load.
+- **Where one lives:** a struct variable is stored in place, the same as a fixed-size array, with the same rules. Handing it to C gives the address of its first byte.
+- **Structs C makes:** a C function that gives a pointer to a struct gives a value of the type `Feature*`, which reads and writes C's struct through the pointer. It's a pointer, so it's compared, kept and freed like any other.
+- **Strings in fields:** a `string` field holds a `const char*`. Reading it copies the string. Storing a Lui string there hands C the address of its bytes, so the string has to stay referred to while C uses the struct.
+- **Arrays of structs:** an array of structs, or of pointers to structs, is a block of them in a row. LV2's features are a null-terminated array of pointers to `Feature`s, a `[Feature*]`.
 
 ## Function Pointers and Callbacks
 
@@ -313,7 +376,7 @@ lilv_world_free (world)
 
 ### Running a Plugin
 
-This needs C-only types, buffers, structs and function pointers:
+This needs C-only types, arrays of C's types, structs and function pointers:
 
 - `lilv_plugin_instantiate (plugin, sample_rate, features)` takes a null-terminated array of pointers to `LV2_Feature` structs.
 - Ports are numbered with `uint32_t`.
@@ -328,7 +391,11 @@ Each step works on its own, in both the interpreter and compiled programs:
 2. **`extern "library"` blocks** *(built)*: loading with `dlopen`, looking up every symbol at load time, linking with pkg-config, and renaming with `=`.
 3. **Opaque types and strings** *(built)*: distinct pointer types, `NULL` as `nil`, strings in both directions, and a `\0` after compiled strings. *Milestone: list the installed LV2 plugins, which also needs importing every name from a module.*
 4. **Freeing** *(built)*: `gc (value, free)` hands a value to the collector, and `gc (value, nil)` takes it back. Freeing by hand needs nothing.
-5. **C-only types, structs through pointers, and buffers.**
+5. **C's types and memory laid out as C lays it out:**
+   1. **C-only types** *(built)*: `int32`, `uint32`, `float` and `pointer`.
+   2. **Arrays of C's types** *(built)*: `[float]` and the rest, with `int8`, `uint8`, `int16` and `uint16`.
+   3. **Fixed-size arrays:** `[float, 256]`, in place and never on the heap.
+   4. **Structs:** `extern struct`, in place, and `Feature*` for C's own.
 6. **Function pointers and callbacks.** *Milestone: run an LV2 plugin over a buffer.*
 7. **Source files in binding modules,** for C layers over C++ and for `static inline` functions.
 8. **Structs passed by value,** if a library Lui needs requires them.
@@ -339,6 +406,8 @@ Each step works on its own, in both the interpreter and compiled programs:
 - **The syntax:** `extern "library" ... end` blocks, renaming with `= "symbol"`, how a free function is named, and how C-only types are written.
 - **Importing every name** from a module, for bindings with many functions.
 - **Running free functions later:** queued, rather than run inside a collection, for audio threads.
+- **Structs:** how a pointer to a struct is written (`Feature*` here), and whether a struct can be copied as a whole.
+- **Memory C owns:** reading an array C gives, such as a host's buffer of samples, through a pointer and a length, without copying it first.
 - **Turning the FFI off:** whether it's off by default for embedded states and on for `build/lui`.
 - **Library search paths** beyond pkg-config, and libraries next to the script: part of step 9.
 - **Windows:** the generated call shapes, and finding libraries.

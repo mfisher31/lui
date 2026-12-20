@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -473,8 +474,6 @@ private:
     void operator() (const Import&, const Stmt&) {} // the resolver has renamed what it brings in
     void operator() (const Extern&, const Stmt&) {} // declared before the program is checked
 
-    // The types a C function can take and return: how each is given to C
-    // is fixed, and the interpreter can call any mix of them
     // A type C can give or take: a number, a bool, a string, or a pointer
     // of an opaque type. A string or a pointer can be optional, with nil
     // for C's NULL.
@@ -492,7 +491,52 @@ private:
                 return false;
         }
     }
-    static constexpr const char* c_types = "an int, a double, a bool, a string, or a type declared in an extern block";
+    static constexpr const char* c_types = "an int, a double, a bool, a string, a type declared in an extern block, or one of C's types: int8, uint8, int16, uint16, int32, uint32, float or pointer";
+
+    // The C type a name is, for the ones Lui code sees as an int or a
+    // double; CType::same for any other name
+    static CType c_number (std::string_view name) {
+        for (const auto type : { CType::int8, CType::uint8, CType::int16, CType::uint16, CType::int32, CType::uint32, CType::float32 }) {
+            if (name == lui::c_name (type))
+                return type;
+        }
+        return CType::same;
+    }
+
+    // C's types, which only an extern declaration can use on their own,
+    // though any Lui code can make an array of one, as in [float]
+    static bool c_only (const std::string& name) {
+        return c_number (name) != CType::same || name == "pointer";
+    }
+
+    // `pointer` is any pointer from C: a C function that takes one takes a
+    // value of any opaque type
+    TypeRef any_pointer() { return _types.opaque ("pointer"); }
+
+    // A parameter's or result's type, written in an extern declaration: its
+    // Lui type, and how it's converted for C
+    std::pair<TypeRef, CType> extern_type (const TypeExpr& written) {
+        if (written.kind == TypeExpr::named) {
+            if (const CType c = c_number (written.name); c != CType::same)
+                return { c_is_int (c) ? _types.integer() : _types.real(), c };
+            if (written.name == "pointer")
+                return { any_pointer(), CType::same };
+        }
+        if (written.kind == TypeExpr::optional && written.items[0].kind == TypeExpr::named && written.items[0].name == "pointer")
+            return { _types.optional (any_pointer()), CType::same };
+        return { resolve (written), CType::same };
+    }
+
+    // Whether a value can be given where a C function takes `to`: as
+    // anywhere else, and a pointer of any opaque type where it takes a
+    // pointer
+    bool c_assignable (TypeRef from, TypeRef to) {
+        if (assignable (from, to))
+            return true;
+        if (base (to) == any_pointer() && base (from)->kind == Type::opaque)
+            return to->kind == Type::optional || from->kind != Type::optional;
+        return false;
+    }
 
     // Whether a C function frees a pointer: it has one parameter, and it
     // takes a string or a pointer of an opaque type
@@ -504,6 +548,8 @@ private:
     }
 
     void declare_opaque (const Extern::Type& declared) {
+        if (c_only (shown (declared.name)))
+            fail (declared.where, "'" + shown (declared.name) + "' is one of C's types already, so it can't be declared again");
         const TypeRef type = _types.opaque (declared.name);
         if (const TypeRef existing = find_name (declared.name); existing != nullptr && existing != type)
             fail (declared.where, "the type '" + shown (declared.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as a type from C");
@@ -518,16 +564,23 @@ private:
     void declare_extern (const ExternFunction& function) {
         std::vector<TypeRef> params;
         std::size_t ints = 0, doubles = 0;
+        function.c_params.clear();
         for (const auto& written : function.param_types) {
-            const TypeRef type = resolve (written);
-            if (! c_type (type))
-                fail (written.where, std::string ("a C function's parameter can only be ") + c_types + ", not " + a (type));
+            const auto [type, c] = extern_type (written);
+            // An array of one of C's types is given as the address of its
+            // first element
+            const bool c_array = type->kind == Type::array && type->storage != CType::same;
+            if (! c_type (type) && ! c_array)
+                fail (written.where, std::string ("a C function's parameter can only be ") + c_types + ", or an array of one of C's number types, such as [float], not " + a (type));
             ++(type->kind == Type::real ? doubles : ints);
             params.push_back (type);
+            function.c_params.push_back (c);
         }
         if (ints > max_c_arguments || doubles > max_c_arguments)
             fail (function.where, "'" + shown (function.name) + "' has too many parameters for a C function: it can have up to " + std::to_string (max_c_arguments) + " doubles, and " + std::to_string (max_c_arguments) + " of everything else");
-        const TypeRef result = function.result ? resolve (*function.result) : _types.none();
+        TypeRef result = _types.none();
+        if (function.result)
+            std::tie (result, function.c_result) = extern_type (*function.result);
         if (result->kind != Type::none && ! c_type (result))
             fail (function.result->where, std::string ("a C function can only return ") + c_types + ", not " + a (result));
 
@@ -568,7 +621,7 @@ private:
         node.to_double.assign (params.size(), false);
         for (std::size_t i = 0; i < params.size(); ++i) {
             const TypeRef type = value (*node.args[i], params[i]);
-            if (! assignable (type, params[i]))
+            if (! c_assignable (type, params[i]))
                 fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
             node.to_double[i] = to_double (type, params[i]);
         }
@@ -580,7 +633,7 @@ private:
     void operator() (const TypeDecl& node, const Stmt& stmt) {
         if (! _scopes.empty())
             fail (stmt.where, "a type can only be declared at the top level of a program");
-        if (basic_type (node.name) != nullptr)
+        if (basic_type (node.name) != nullptr || c_only (shown (node.name)))
             fail (stmt.where, "'" + node.name + "' is a built-in type, and can't be declared again");
         const TypeRef type = resolve (node.type);
         if (const TypeRef existing = find_name (node.name); existing != nullptr && existing != type)
@@ -895,6 +948,8 @@ private:
             if (expected == nullptr || expected->kind == Type::record)
                 fail (expr.where, "the type of {} can't be worked out here: write it, as in var notes: [int] = {}");
             node.array = expected->kind == Type::array;
+            if (node.array)
+                node.storage = expected->storage;
             return expected;
         }
 
@@ -918,6 +973,10 @@ private:
                 const TypeRef type    = entries_type (node, element, "an array's elements", [] (const auto& entry) -> const Expr& { return *entry.value; });
                 for (const auto& entry : node.entries)
                     entry.to_double = to_double (entry.value->type, type);
+                if (expected != nullptr && expected->storage != CType::same) {
+                    node.storage = expected->storage;
+                    return expected;
+                }
                 return _types.array (type);
             }
             case Type::map: {
@@ -1038,7 +1097,7 @@ private:
             const ExternFunction* finalizer = named != nullptr && find_local (named->name) == nullptr ? find_extern (named->name) : nullptr;
             if (finalizer == nullptr)
                 fail (free.where, "the second argument of 'gc' is the C function that frees the value, or nil to take it back");
-            if (! frees_pointers (*finalizer) || ! assignable (base (type), finalizer->type->items[0]))
+            if (! frees_pointers (*finalizer) || ! c_assignable (base (type), finalizer->type->items[0]))
                 fail (free.where, "'" + shown (named->name) + "' can't free " + a (base (type)) + ": it has to take one, and only that");
             free.type      = finalizer->type;
             node.finalizer = finalizer;
@@ -1314,10 +1373,16 @@ private:
                     return type;
                 if (const TypeRef type = find_name (written.name))
                     return type;
+                if (c_only (written.name))
+                    fail (written.where, "'" + written.name + "' is one of C's types, so it's only written in an extern declaration");
                 fail (written.where, "unknown type '" + shown (written.name) + "'");
             case TypeExpr::optional:
                 return _types.optional (resolve (written.items[0]));
             case TypeExpr::array:
+                if (written.items[0].kind == TypeExpr::named) {
+                    if (const CType c = c_number (written.items[0].name); c != CType::same)
+                        return _types.array (c);
+                }
                 return _types.array (resolve (written.items[0]));
             case TypeExpr::map: {
                 const TypeRef key = resolve (written.items[0]);

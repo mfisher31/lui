@@ -37,11 +37,96 @@ The types a C function can take and return are:
 | `string` | `const char*` (see [Strings](#strings)) |
 | a type declared in an `extern` block | a pointer (see [Opaque Types](#opaque-types)) |
 
+C also has types that Lui doesn't, which a declaration can use (see [C's Own Types](#cs-own-types)):
+
+| C's type | Written | Lui code sees |
+|---|---|---|
+| `int8_t`, or `signed char` | `int8` | `int` |
+| `uint8_t`, or `unsigned char` | `uint8` | `int` |
+| `int16_t`, or `short` | `int16` | `int` |
+| `uint16_t`, or `unsigned short` | `uint16` | `int` |
+| `int32_t`, or `int` | `int32` | `int` |
+| `uint32_t`, or `unsigned int` | `uint32` | `int` |
+| `float` | `float` | `double` |
+| `void*`, any pointer | `pointer` | a pointer |
+
 A `string` or an opaque type can be optional, written with `?`, where C can give or take `NULL` (see [NULL Is nil](#null-is-nil)).
+
+A parameter can also be an array of one of C's number types, such as `[float]`, which C takes as a pointer to its first element (see [Arrays](#arrays)).
 
 A declaration has to match the C function. Lui can't see the C code, so it can't check that it does: if a declaration says `double` where the C function takes an `int64_t`, calls to it pass the wrong value. A C function's documentation, or the header file that declares it, gives its types.
 
-A C function can have up to 8 parameters that are `double`s, and up to 8 of every other type together.
+A C function can have up to 8 parameters that are `double`s or `float`s, and up to 8 of every other type together.
+
+## C's Own Types
+
+A number in C has a size: how many bits hold it. Lui's `int` is 64 bits, and so is its `double`. C uses smaller numbers too, and a declaration has to say which one a C function uses, because a 32-bit number is passed and returned differently from a 64-bit one.
+
+Take `strcmp`, which compares two strings. C declares it as returning an `int`, which is 32 bits:
+
+```c
+int strcmp (const char* a, const char* b);
+```
+
+Declared with Lui's `int`, the result would be read as 64 bits, and the half C never set would hold whatever was left there. Declared with `int32`, it's read as 32 bits:
+
+```
+extern
+    function strcmp (a: string, b: string): int32
+end
+
+print (strcmp ("a", "b") < 0)   # true
+```
+
+`int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `float` and `pointer` are C's types. On their own, they're written only in `extern` declarations, and each call converts between them and Lui's own types:
+
+- **`int8`, `int16` and `int32`** are 8, 16 and 32-bit ints, and **`uint8`, `uint16` and `uint32`** are the same sizes without a sign. Lui code sees each one as an `int`. A result is widened to 64 bits: a signed one keeps its sign, and an unsigned one is always 0 or more, up to 255, 65535 or 4294967295. An argument is cut to its low bits, as a cast in C does, so an `int` too big for the type wraps around: 300 as a `uint8` is 44, and 255 as an `int8` is -1.
+- **`float`** is a 32-bit floating-point number, which Lui code sees as a `double`. An argument is rounded to the nearest `float`, so it can lose precision: `0.1` isn't exactly a `float`. A result is exact as a `double`.
+- **`pointer`** is any pointer, which C writes as `void*`. A C function that takes a `pointer` takes a value of any opaque type. One that gives a `pointer` gives a value of the type `pointer`, which can only be given back to C functions that take one. It can be optional, as `pointer?`.
+
+Audio libraries use all of these: `float` for samples and gains, and `uint32_t` for port numbers and sample counts.
+
+## Arrays
+
+C functions often work on many numbers at once: a block of audio samples, or the bytes read from a file. C passes them as a pointer to the first one, with the rest following it in memory, each the size of its type. A C function that fills a buffer of samples looks like this:
+
+```c
+void fill_ramp (float* out, int64_t count);
+```
+
+An array of one of C's number types keeps its elements the same way, so C can read and write them where they are. It's written with the C type in brackets: `[float]`, `[uint8]`, `[int16]`. Any Lui code can make one; it's only the types on their own that are kept for `extern` declarations.
+
+```
+extern "ramps"
+    function fill_ramp (out: [float], count: int)
+end
+
+var samples: [float] = { 0, 0, 0, 0 }
+fill_ramp (samples, len (samples))
+print (samples[1])
+```
+
+Step by step:
+
+1. `var samples: [float] = { 0, 0, 0, 0 }` makes an array of four floats, stored one after another in 16 bytes, as C stores a `float[4]`.
+2. `fill_ramp (samples, len (samples))` gives C the address of `samples[0]`. C writes its numbers there, straight into the array: nothing is copied either way.
+3. `samples[1]` reads the second float back. Lui code sees it as a `double`.
+
+Lui code uses one of these arrays like any other array: it indexes it, adds elements to the end, and passes it to `len`. Each element is converted when it's stored, the same way an argument is: an `int` is cut to the type's bits, and a `double` rounded to a `float`.
+
+```
+var bytes: [uint8] = { 300, -1 }
+print (bytes[0], bytes[1])      # 44   255
+```
+
+An array of a C type is a type of its own. A `[float]` can't be stored where a `[double]` is expected, or the other way around, because their elements are stored differently.
+
+Two rules keep a C function's use of an array safe:
+
+- **C writes only inside it.** C knows only the address of the first element, not how many there are, so pass the length too, and make the array long enough first. Writing past the end overwrites other memory.
+- **C doesn't keep the address after the call returns.** The array moves when it grows, and the collector frees it once Lui code can't reach it.
+
+An array can only be given to C, not taken from it: a C function can't return one, because a pointer doesn't say how many elements follow it.
 
 ## Calling a C Function
 
@@ -207,16 +292,20 @@ Freeing a value by hand that's still handed to the collector frees it twice when
 
 ### C's free
 
-C's `free` takes a `void*`, which is a pointer of any type. Each opaque type is a different type in Lui, so `free` is declared once for each type it frees, with a different name each time, using `=` to give the C name:
+C's `free` takes a `void*`, a pointer of any type. Declared as taking a `pointer`, it frees values of every opaque type, so it's declared once:
 
 ```
 extern
     type Buffer
+    type Text
     function make_buffer (size: int): Buffer? = "malloc"
-    function free_buffer (buffer: Buffer) = "free"
+    function strdup (text: string): Text?
+    function free (p: pointer?)
 end
 
-var buffer = gc (make_buffer (1024), free_buffer)
+var buffer = gc (make_buffer (1024), free)
+var text = strdup ("hello")
+free (text)
 ```
 
 ### Strings From C

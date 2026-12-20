@@ -42,7 +42,7 @@ class LuiLexer(RegexLexer):
             (r"(if|then|elseif|else|end|while|do|for|break|continue|return)\b", token.Keyword),
             (r"(and|or|not)\b", token.Operator.Word),
             (r"(true|false|nil)\b", token.Keyword.Constant),
-            (r"(int|double|bool|string)\b", token.Keyword.Type),
+            (r"(int8|uint8|int16|uint16|int32|uint32|int|double|bool|string|float|pointer)\b", token.Keyword.Type),
             (r"(print|len|gc)\b", token.Name.Builtin),
             (r"[A-Za-z_]\w*", token.Name),
             (r"->|\.\.=?|\+\+|--|<<=?|>>=?|[-+*/%=!<>&|^]=?|~|\?", token.Operator),

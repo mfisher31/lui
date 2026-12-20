@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "closure.hpp"
+#include "ctype.hpp"
 #include "source.hpp"
 #include "token.hpp"
 #include "value.hpp"
@@ -158,8 +159,9 @@ struct TableConstructor {
         mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
     };
     std::vector<Entry> entries;
-    std::size_t positional { 0 }; // how many entries are positional
-    mutable bool array { false }; // it makes an array, which keeps nil elements (set by the type checker)
+    std::size_t positional { 0 };          // how many entries are positional
+    mutable bool array { false };          // it makes an array, which keeps nil elements (set by the type checker)
+    mutable CType storage { CType::same }; // and for an array of one of C's types, how it stores its elements
 };
 
 // `object[key]`, or `object.name`, which is `object["name"]`
@@ -180,8 +182,10 @@ struct ExternFunction {
     bool exported { false }; // `export function`: other files can import it
     SourceLocation where {};
 
-    mutable const Type* type { nullptr }; // its function type (set by the type checker)
-    mutable void* address { nullptr };    // where the function is (set when its file is loaded)
+    mutable const Type* type { nullptr };   // its function type (set by the type checker)
+    mutable std::vector<CType> c_params {}; // and how each parameter, and the result, is converted
+    mutable CType c_result { CType::same };
+    mutable void* address { nullptr }; // where the function is (set when its file is loaded)
 };
 
 struct Call {

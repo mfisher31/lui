@@ -46,6 +46,40 @@ LUI_TEST_EXPORT void lui_library_free_thing (int64_t* thing) {
     delete thing;
 }
 
+// C's 32-bit types
+LUI_TEST_EXPORT int32_t lui_library_negate32 (int32_t x) { return -x; }
+LUI_TEST_EXPORT uint32_t lui_library_uint32_max() { return UINT32_MAX; }
+LUI_TEST_EXPORT int64_t lui_library_widen32 (int32_t x) { return x; }
+LUI_TEST_EXPORT int64_t lui_library_widen_u32 (uint32_t x) { return x; }
+LUI_TEST_EXPORT float lui_library_halve (float x) { return x / 2; }
+LUI_TEST_EXPORT double lui_library_floats (float a, double b, float c) { return a * 100 + b * 10 + c; }
+LUI_TEST_EXPORT int8_t lui_library_negate8 (int8_t x) { return static_cast<int8_t> (-x); }
+LUI_TEST_EXPORT uint16_t lui_library_uint16_max() { return UINT16_MAX; }
+LUI_TEST_EXPORT int64_t lui_library_widen8 (int8_t x) { return x; }
+LUI_TEST_EXPORT int64_t lui_library_widen_u16 (uint16_t x) { return x; }
+
+// Arrays: C reads and writes the elements where Lui keeps them
+LUI_TEST_EXPORT double lui_library_sum_floats (const float* values, int64_t count) {
+    double sum = 0;
+    for (int64_t i = 0; i < count; ++i)
+        sum += values[i];
+    return sum;
+}
+LUI_TEST_EXPORT void lui_library_ramp (float* out, int64_t count) {
+    for (int64_t i = 0; i < count; ++i)
+        out[i] = static_cast<float> (i) * 0.5f;
+}
+LUI_TEST_EXPORT int64_t lui_library_sum_int16 (const int16_t* values, int64_t count) {
+    int64_t sum = 0;
+    for (int64_t i = 0; i < count; ++i)
+        sum += values[i];
+    return sum;
+}
+LUI_TEST_EXPORT void lui_library_fill_bytes (uint8_t* out, int64_t count, uint8_t value) {
+    for (int64_t i = 0; i < count; ++i)
+        out[i] = value;
+}
+
 // A string's length in bytes, or -1 for NULL
 LUI_TEST_EXPORT int64_t lui_library_length (const char* text) { return text != nullptr ? static_cast<int64_t> (std::strlen (text)) : -1; }
 }

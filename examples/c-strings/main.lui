@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# C strings: how Lui strings go to C, and how C's strings come back.
+# Every function here is in the C library, which every program has.
+
+extern
+    function strlen (text: string): int
+    function atoll (text: string): int
+    function strcmp (a: string, b: string): int32
+    function setenv (name: string, value: string, overwrite: int)
+    function getenv (name: string): string?
+    function strstr (text: string, part: string): string?
+    function strrchr (text: string, c: int): string?
+end
+
+# 1. Lui strings to C
+#
+# A string parameter gives C the address of the string's bytes, with no
+# copy. Every Lui string ends with a '\0' byte that C stops at, which its
+# length doesn't count.
+
+print ("strlen:", strlen ("hello"))
+
+# strlen and len both count bytes, not letters: é is two bytes in UTF-8
+print ("strlen of héllo:", strlen ("héllo"), "len:", len ("héllo"))
+
+# A string made while running ends with '\0' too
+var name = "kick" .. 2
+print ("strlen of", name .. ":", strlen (name))
+
+# C can read numbers out of text
+print ("atoll:", atoll ("440") + 1)
+
+# strcmp gives C's 32-bit int, written int32: less than 0, 0 or more than
+# 0, as the first string sorts before, the same as, or after the second
+print ("strcmp:", strcmp ("kick", "snare") < 0, strcmp ("kick", "kick"))
+
+# 2. C strings to Lui
+#
+# A string result is copied into a new Lui string, up to C's '\0'. The
+# copy is Lui's, and C's string is left as it was.
+
+setenv ("LUI_EXAMPLE", "hello from C", 1)
+var greeting = getenv ("LUI_EXAMPLE")
+if greeting != nil then
+    print ("getenv:", greeting, len (greeting))
+end
+
+# C gives NULL for a variable that isn't set, which is nil in Lui
+print ("getenv of a missing variable:", getenv ("LUI_EXAMPLE_NOT_SET"))
+
+# strstr gives the address inside the text where part starts. Lui copies
+# from there to the end straight away, while the text is still there.
+var path = "samples/drums/kick.wav"
+print ("strstr:", strstr (path, "kick"))
+print ("strstr of a missing part:", strstr (path, "snare"))
+
+# strrchr finds a character's last place: 46 is '.' and 47 is '/'
+print ("extension:", strrchr (path, 46))
+print ("file:", strrchr (path, 47))
+
+# 3. C strings the caller frees
+#
+# strdup gives a copy of a string, which the caller has to give back with
+# free. As a string result it would be copied and the pointer lost, so it
+# would never be freed. Declared as an opaque type, the pointer is kept,
+# and freeing it is up to the code: by hand, or through the collector.
+
+extern
+    type Text
+    function strdup (text: string): Text?
+    function text_length (text: Text): int = "strlen"
+    function free_text (text: Text) = "free"
+end
+
+# Freed by hand, at a point the code chooses
+var copy = strdup ("owned by C")
+if copy != nil then
+    print ("C's copy has", text_length (copy), "bytes")
+    free_text (copy)
+end
+
+# Freed by the collector, once nothing refers to it, or when the program ends
+var kept = gc (strdup ("freed by the collector"), free_text)
+if kept != nil then
+    print ("the collector's copy has", text_length (kept), "bytes")
+end

@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "ctype.hpp"
+
 namespace lui {
 
 struct Type;
@@ -29,7 +31,7 @@ struct Type {
         real,     // double
         string,   // string
         optional, // T?: items[0] is T
-        array,    // [T]: items[0] is T
+        array,    // [T]: items[0] is T, and storage how its elements are stored
         map,      // [K: V]: items[0] is K and items[1] is V
         record,   // { a: A, b: B }: fields sorted by name, with their types in items
         function, // (A, B) -> R: the parameters in items, and the result
@@ -42,6 +44,8 @@ struct Type {
     std::vector<std::string> fields {}; // for record
     TypeRef result { nullptr };         // for function: the result, or the none type
     std::string name {};                // for builtin, and for opaque: its global name, such as lilv.World in a module
+    CType storage { CType::same };      // for array: one of C's types, as in [float], whose elements C can read;
+                                        // items[0] is then the int or double Lui code sees
 
     bool is_number() const noexcept { return kind == integer || kind == real; }
 };
@@ -77,6 +81,14 @@ public:
     }
 
     TypeRef array (TypeRef element) { return make ({ Type::array, { element } }); }
+
+    /** An array of one of C's types, such as [float]: Lui code sees each
+        element as an int or a double, and it's stored as C stores it. */
+    TypeRef array (CType storage) {
+        Type type { Type::array, { c_is_int (storage) ? _integer : _real } };
+        type.storage = storage;
+        return make (std::move (type));
+    }
     TypeRef map (TypeRef key, TypeRef value) { return make ({ Type::map, { key, value } }); }
 
     /** A record with these fields, in any order: they're sorted by name, so
@@ -129,7 +141,7 @@ public:
                 return type->items[0]->kind == Type::function ? "(" + inner + ")?" : inner + "?";
             }
             case Type::array:
-                return "[" + describe (type->items[0]) + "]";
+                return "[" + (type->storage != CType::same ? std::string (c_name (type->storage)) : describe (type->items[0])) + "]";
             case Type::map:
                 return "[" + describe (type->items[0]) + ": " + describe (type->items[1]) + "]";
             case Type::record: {

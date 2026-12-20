@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -373,6 +374,7 @@ public:
         Table* table     = _state.new_table();
         Value* const top = _top;
         root (table);
+        table->store_as (node.storage);
         table->reserve (node.positional, node.entries.size() - node.positional);
 
         int64_t next = 0;
@@ -528,22 +530,36 @@ private:
         return c.builtin->call (_state, { args, c.args.size() });
     }
 
-    // A C function. Its doubles go in one array, and everything else in
-    // another: ints, bools, and strings and pointers as addresses, with nil
-    // as NULL. The call fills a register from each slot.
+    // A float in a double's slot: its bits in the low half, which is the
+    // part of the register C reads for a float
+    static double float_slot (double value) {
+        return std::bit_cast<double> (static_cast<uint64_t> (std::bit_cast<uint32_t> (static_cast<float> (value))));
+    }
+
+    // The float C gave, from the low half of a double's register
+    static double from_float_slot (double slot) {
+        return static_cast<double> (std::bit_cast<float> (static_cast<uint32_t> (std::bit_cast<uint64_t> (slot))));
+    }
+
+    // A C function. Its doubles and floats go in one array, and everything
+    // else in another: ints, bools, and strings and pointers as addresses,
+    // with nil as NULL. The call fills a register from each slot. An int
+    // for a smaller C type is cut to its bits and widened back, as C widens
+    // it, and an array of one of C's types is the address of its first
+    // element.
     Value call_external (const Call& c) {
+        const ExternFunction& function = *c.external;
         int64_t ints[ffi::max_ints] {};
         double doubles[ffi::max_doubles] {};
         std::size_t int_count = 0, double_count = 0;
         Value* const top = _top;
         for (std::size_t i = 0; i < c.args.size(); ++i) {
             const Value value = evaluate (*c.args[i]);
-            if (c.to_double[i])
-                doubles[double_count++] = static_cast<double> (value.as_int());
-            else if (value.is_double())
-                doubles[double_count++] = value.as_double();
-            else if (value.is_int())
-                ints[int_count++] = value.as_int();
+            if (c.to_double[i] || value.is_double()) {
+                const double d          = c.to_double[i] ? static_cast<double> (value.as_int()) : value.as_double();
+                doubles[double_count++] = function.c_params[i] == CType::float32 ? float_slot (d) : d;
+            } else if (value.is_int())
+                ints[int_count++] = c_cut (function.c_params[i], value.as_int());
             else if (value.is_bool())
                 ints[int_count++] = value.as_bool() ? 1 : 0;
             else if (value.is_string()) {
@@ -554,20 +570,25 @@ private:
                 ints[int_count++] = static_cast<int64_t> (reinterpret_cast<std::intptr_t> (value.as_string()->data()));
             } else if (value.is_pointer())
                 ints[int_count++] = static_cast<int64_t> (reinterpret_cast<std::intptr_t> (value.as_pointer()));
-            else
+            else if (value.is_table()) {
+                // Kept from the collector until the call, as a string is
+                root (value);
+                ints[int_count++] = static_cast<int64_t> (reinterpret_cast<std::intptr_t> (value.as_table()->c_data()));
+            } else
                 ints[int_count++] = 0; // nil
         }
         _top = top;
 
-        const ExternFunction& function = *c.external;
         if constexpr (! ffi::supported)
             throw std::runtime_error ("calling C functions isn't supported on this platform yet");
         const TypeRef result = function.type->result;
         switch (result->kind) {
-            case Type::real:
-                return ffi::call_double (function.address, ints, doubles);
-            case Type::integer:
-                return ffi::call_int (function.address, ints, doubles);
+            case Type::real: {
+                const double d = ffi::call_double (function.address, ints, doubles);
+                return function.c_result == CType::float32 ? from_float_slot (d) : d;
+            }
+            case Type::integer: // only the low bits of a smaller C type's result are C's
+                return c_cut (function.c_result, ffi::call_int (function.address, ints, doubles));
             case Type::boolean: // only its lowest byte is set
                 return (ffi::call_int (function.address, ints, doubles) & 0xff) != 0;
             case Type::none:
