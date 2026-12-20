@@ -54,20 +54,6 @@ public:
     Path()  = default;
     ~Path() = default;
 
-    /** Copy a path */
-    Path (const Path& o) { operator= (o); }
-    Path& operator= (const Path& o) {
-        std::copy (o._data.begin(), o._data.end(), _data.begin());
-        return *this;
-    }
-
-    /** Move a path */
-    Path (Path&& o) noexcept : _data (std::move (o._data)) {}
-    Path& operator= (Path&& o) noexcept {
-        this->_data = std::move (o._data);
-        return *this;
-    }
-
     /** Clear the path */
     void clear() noexcept { _data.clear(); }
 
