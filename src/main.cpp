@@ -23,7 +23,7 @@ constexpr std::string_view author = "Michael Fisher";
 constexpr std::string_view years  = "2026";
 
 std::string_view trim (std::string_view str) {
-    constexpr std::string_view whitespace = " \t\r\n";
+    constexpr std::string_view whitespace = " \t\r\n\v\f";
 
     const auto b = str.find_first_not_of (whitespace);
     if (b == std::string_view::npos)
