@@ -17,6 +17,14 @@
 namespace fs = std::filesystem;
 
 namespace {
+void print_help (std::ostream& out) {
+    out << "usage: lui [script]\n"
+           "       lui --version\n"
+           "       lui --emit-llvm script\n"
+           "       lui --compile script [-o binary]"
+        << std::endl;
+}
+
 int run_file (const fs::path& path) {
     if (! fs::is_regular_file (path)) {
         std::cerr << "lui: cannot open " << path.string() << std::endl;
@@ -114,12 +122,9 @@ int main (int argc, char* argv[]) {
         return compile_file (argv[2], &output);
     }
     if (argc > 2 || option.starts_with ("--")) {
-        std::cerr << "usage: lui [script]\n"
-                     "       lui --version\n"
-                     "       lui --emit-llvm script\n"
-                     "       lui --compile script [-o binary]"
-                  << std::endl;
+        print_help (std::cerr);
         return 1;
     }
+
     return argc == 2 ? run_file (argv[1]) : repl();
 }
