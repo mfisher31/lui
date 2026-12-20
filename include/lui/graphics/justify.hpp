@@ -42,7 +42,7 @@ public:
         /// @brief Shortcut to align to bottom-left corner
         BOTTOM_LEFT = BOTTOM | LEFT,
         /// @brief Shortcut to align center at the bottom
-        BOTTOM_CENTER = BOTTOM | MID_Y,
+        BOTTOM_CENTER = BOTTOM | MID_X,
         /// @brief Shortcut to align to bottom-right corner
         BOTTOM_RIGHT = BOTTOM | RIGHT
     };
