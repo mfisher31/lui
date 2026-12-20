@@ -311,9 +311,12 @@ bool Widget::obstructed (int x, int y) {
 
 Widget* Widget::widget_at (Point<float> pos) {
     if (visible() && detail::test_pos (*this, pos)) {
-        for (auto child : impl->widgets) {
+        auto it = impl->widgets.rbegin();
+        while (it != impl->widgets.rend()) {
+            auto child = *it;
             if (auto c2 = child->widget_at (convert::from_parent_space (*child, pos)))
                 return c2;
+            ++it;
         }
         return this;
     }
