@@ -56,7 +56,7 @@ A number literal's type is decided by its form:
 
 Division by zero follows IEEE 754 and is never an error: `1 / 0` is infinity, and `0 / 0` is NaN. Integer remainder by zero (`7 % 0`) is a runtime error.
 
-There is no power operator, and no built-in function for powers yet. See [](open-questions.md).
+There is no power operator. The `math` module has `pow`, and functions to round a `double` to an `int`: see [](math.md).
 
 ## Integer Overflow
 

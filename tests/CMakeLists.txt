@@ -40,6 +40,8 @@ add_library(lui-test-library SHARED library.cpp)
 target_link_libraries(lui-test-library PRIVATE lui-warnings)
 add_dependencies(lui-tests lui-test-library)
 target_compile_definitions(lui-tests PRIVATE LUI_TEST_LIBRARY="$<TARGET_FILE:lui-test-library>")
+# The modules that come with Lui, from the source tree
+target_compile_definitions(lui-tests PRIVATE LUI_MODULES_DIR="${PROJECT_SOURCE_DIR}/modules")
 
 include(GoogleTest)
 gtest_discover_tests(lui-tests)

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <format>
 #include <map>
 #include <optional>
@@ -1095,4 +1096,20 @@ TEST (Compiler, ACFunctionIsDeclaredOnceWhereItsCalled) {
 TEST (Compiler, BuiltInModuleConstants) {
     EXPECT_SAME ("import testlib print (testlib.size, testlib.rate, testlib.on, testlib.size * 2)");
     EXPECT_SAME ("from testlib import rate var r: double = rate / 2 print (r)");
+}
+
+TEST (Compiler, MathModule) {
+    std::ifstream file { fs::path (LUI_MODULES_DIR) / "math.lui" };
+    std::ostringstream source;
+    source << file.rdbuf();
+    EXPECT_SAME (R"(import math
+print (math.sin (math.pi / 2), math.cos (0.0), math.atan2 (1.0, 1.0) * 4)
+print (math.pow (2, 10), math.sqrt (2.0), math.cbrt (27.0), math.hypot (3.0, 4.0))
+print (math.exp (0.0), math.exp2 (10.0), math.log (math.e), math.log2 (8.0), math.log10 (1000.0))
+print (math.floor (-2.5), math.ceil (-2.5), math.round (-2.5), math.trunc (-2.5))
+print (math.round_int (2.5), math.round_int (-2.5), math.floor_int (-2.5), math.ceil_int (-2.5), math.trunc_int (-2.7))
+print (math.abs (-3.5), math.abs_int (-7), math.min (1.5, 2.0), math.max (1.5, 2.0), math.min_int (3, -4), math.max_int (3, -4))
+print (math.clamp (5.0, 0.0, 1.0), math.clamp (-1.0, 0.0, 1.0), math.lerp (10.0, 20.0, 0.25), math.tau / math.pi)
+print (math.asin (1.0) * 2, math.acos (-1.0), math.atan (1.0) * 4, math.tan (0.0), math.sinh (0.0), math.cosh (0.0), math.tanh (0.0))
+)", Modules { { "math", source.str() } });
 }

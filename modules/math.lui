@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# Math: the C library's math functions, and a few more written in Lui.
+# Angles are in radians.
+
+extern "m"
+    # Trigonometry
+    export function sin (x: double): double
+    export function cos (x: double): double
+    export function tan (x: double): double
+    export function asin (x: double): double
+    export function acos (x: double): double
+    export function atan (x: double): double
+    export function atan2 (y: double, x: double): double
+    export function sinh (x: double): double
+    export function cosh (x: double): double
+    export function tanh (x: double): double
+
+    # Powers and logarithms
+    export function pow (base: double, exponent: double): double
+    export function sqrt (x: double): double
+    export function cbrt (x: double): double
+    export function hypot (x: double, y: double): double
+    export function exp (x: double): double
+    export function exp2 (x: double): double
+    export function log (x: double): double
+    export function log2 (x: double): double
+    export function log10 (x: double): double
+
+    # Rounding, to a whole-number double
+    export function floor (x: double): double
+    export function ceil (x: double): double
+    export function round (x: double): double
+    export function trunc (x: double): double
+
+    # Rounding to an int: half away from zero
+    export function round_int (x: double): int = "llround"
+
+    # Absolute values, and the smaller or larger of two doubles
+    export function abs (x: double): double = "fabs"
+    export function abs_int (x: int): int = "llabs"
+    export function min (a: double, b: double): double = "fmin"
+    export function max (a: double, b: double): double = "fmax"
+end
+
+export var pi  = 3.141592653589793
+export var tau = 6.283185307179586 # a whole turn: 2 * pi
+export var e   = 2.718281828459045
+
+# The largest whole number at or below x, as an int
+export function floor_int (x: double): int
+    return round_int (floor (x))
+end
+
+# The smallest whole number at or above x, as an int
+export function ceil_int (x: double): int
+    return round_int (ceil (x))
+end
+
+# x with its fraction dropped, toward zero, as an int
+export function trunc_int (x: double): int
+    return round_int (trunc (x))
+end
+
+export function min_int (a: int, b: int): int
+    return if a < b then a else b
+end
+
+export function max_int (a: int, b: int): int
+    return if a > b then a else b
+end
+
+# v kept between lo and hi
+export function clamp (v: double, lo: double, hi: double): double
+    return if v < lo then lo elseif v > hi then hi else v
+end
+
+# The value a fraction t of the way from a to b: a at 0, and b at 1
+export function lerp (a: double, b: double, t: double): double
+    return a + (b - a) * t
+end

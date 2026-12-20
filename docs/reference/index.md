@@ -10,6 +10,7 @@ statements
 types
 static-types
 modules
+math
 c-functions
 memory
 concurrency

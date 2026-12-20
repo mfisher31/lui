@@ -1,7 +1,8 @@
 # Open Questions
 
 - **Integer division:** an operator, `//`, rounding down (`-7 // 2` is `-4`); or a function, `div (a, b)`, truncating toward zero to match `%`
-- **Math functions:** built-in functions for what the operators don't cover: powers (`pow (x, y)`), turning a `double` into an `int` with a choice of rounding (`floor`, `round`), comparing `int`s as unsigned, and writing an `int` in hex. They'll be a module, `math`, that code imports. Which functions it has is open.
+- **More number functions:** the `math` module (see [](math.md)) has powers, trigonometry and rounding. Still open: comparing `int`s as unsigned, writing an `int` in hex, and whether `min`, `max` and `abs` should take both `int`s and `double`s under one name, which an `extern` declaration can't do, rather than having `_int` versions
+- **Constants:** a `const` declaration, as in `export const pi = 3.141592653589793`, which can't be assigned again and whose value both engines know before the program runs. Built-in modules have constants already; a `.lui` file can only export a variable, which other code can change. Open: whether a constant holds only literals and arithmetic on other constants, or any value; and whether one can be a fixed-size array's length, as in `[float, BLOCK_SIZE]`
 - **String literals:** more escape sequences, such as `\0`, `\r` and `\x41`; and whether single quotes are also allowed
 - **Short string length:** the cut-off for interning
 - **Coroutine syntax:** library functions (`coroutine.create`, `coroutine.resume`, `coroutine.yield`) or keywords built into the language (such as `yield`); and whether promises get an `await` keyword

@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include "ffi.hpp"
 #include "stateimpl.hpp"
 #include "testlib.hpp"
 
@@ -297,4 +298,33 @@ TEST (Module, FoundInTheScriptsFolderThenEachModulePath) {
     impl (state).run ("import near import shared.one import far print (near.where, one.where, far.where)");
     EXPECT_EQ (out.str(), "script\tfirst\tsecond\n");
     EXPECT_THROW (impl (state).run ("import nowhere"), std::runtime_error);
+}
+
+// ---------------------------------------------------------------------------
+// The modules that come with Lui
+
+namespace {
+    // A script that calls every function in math, and what it prints
+    const char* const math_script = R"(import math
+print (math.sin (math.pi / 2), math.cos (0.0), math.atan2 (1.0, 1.0) * 4)
+print (math.pow (2, 10), math.sqrt (2.0), math.cbrt (27.0), math.hypot (3.0, 4.0))
+print (math.exp (0.0), math.exp2 (10.0), math.log (math.e), math.log2 (8.0), math.log10 (1000.0))
+print (math.floor (-2.5), math.ceil (-2.5), math.round (-2.5), math.trunc (-2.5))
+print (math.round_int (2.5), math.round_int (-2.5), math.floor_int (-2.5), math.ceil_int (-2.5), math.trunc_int (-2.7))
+print (math.abs (-3.5), math.abs_int (-7), math.min (1.5, 2.0), math.max (1.5, 2.0), math.min_int (3, -4), math.max_int (3, -4))
+print (math.clamp (5.0, 0.0, 1.0), math.clamp (-1.0, 0.0, 1.0), math.lerp (10.0, 20.0, 0.25), math.tau / math.pi)
+print (math.asin (1.0) * 2, math.acos (-1.0), math.atan (1.0) * 4, math.tan (0.0), math.sinh (0.0), math.cosh (0.0), math.tanh (0.0))
+)";
+    const char* const math_printed = "1.0\t1.0\t3.141592653589793\n1024.0\t1.4142135623730951\t3.0\t5.0\n1.0\t1024.0\t1.0\t3.0\t3.0\n-3.0\t-2.0\t-3.0\t-2.0\n3\t-3\t-3\t-2\t-2\n3.5\t7\t1.5\t2.0\t-4\t3\n1.0\t0.0\t12.5\t2.0\n3.141592653589793\t3.141592653589793\t3.141592653589793\t0.0\t0.0\t1.0\t0.0\n";
+}
+
+TEST (Module, Math) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    impl (state).module_paths = { LUI_MODULES_DIR };
+    impl (state).run (math_script);
+    EXPECT_EQ (out.str(), math_printed);
 }
