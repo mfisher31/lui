@@ -3,27 +3,26 @@
 
 #pragma once
 
+#include <lui/widgets/export.hpp>
 #include <set>
 
-#include <lui/lui.h>
+#include <lui/graphics/color.hpp>
+#include <lui/graphics/graphics.hpp>
+#include <lui/widgets/weak_ref.hpp>
 
-#include <lui/color.hpp>
-#include <lui/graphics.hpp>
-#include <lui/weak_ref.hpp>
-
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 class Button;
 class Dial;
 class Entry;
-class Graphics;
 class Slider;
 class TextButton;
 class Widget;
 
 /** ColorID's for theming
     @ingroup widgets
-    @headerfile lui/style.hpp
+    @headerfile lui/widgets/style.hpp
 */
 struct ColorID final {
     ColorID()  = delete;
@@ -49,9 +48,9 @@ struct ColorID final {
 
 /** Style used to draw common widgets.
     @ingroup widgets
-    @headerfile lui/style.hpp
+    @headerfile lui/widgets/style.hpp
 */
-class LUI_API Style {
+class LUI_WIDGETS_API Style {
 public:
     Style();
 
@@ -108,7 +107,8 @@ private:
 
     std::set<ColorItem> _colors;
     LUI_WEAK_REFABLE (Style)
-    LUI_DISABLE_COPY (Style)
+    Style (const Style&)            = delete;
+    Style& operator= (const Style&) = delete;
 };
 
-} // namespace lui
+} // namespace lui::widgets

@@ -6,13 +6,13 @@
 #include <cstdint> // for uint8_t
 #include <utility> // for std::move
 
-namespace lui {
+namespace lui::graphics {
 
 /** A utility class to help aligning text within its container. This is similar
     to Fitment, but does not imply any kind of scale-to-fit logic.
 
     @ingroup graphics
-    @headerfile lui/justify.hpp
+    @headerfile lui/graphics/justify.hpp
 */
 class Justify final {
 public:
@@ -73,4 +73,4 @@ private:
     uint8_t _flags = 0;
 };
 
-} // namespace lui
+} // namespace lui::graphics

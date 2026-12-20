@@ -6,12 +6,12 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace lui {
+namespace lui::graphics {
 
 /** A 32bit color value.
     The value represented by a uint32_t. e.g. 0xAARRGGBB
     @ingroup graphics
-    @headerfile lui/color.hpp
+    @headerfile lui/graphics/color.hpp
  */
 class Color {
 public:
@@ -175,4 +175,4 @@ private:
     }
 };
 
-} // namespace lui
+} // namespace lui::graphics

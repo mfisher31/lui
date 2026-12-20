@@ -3,15 +3,16 @@
 
 #pragma once
 
-#include <lui/lui.hpp>
-#include <lui/rectangle.hpp>
+#include <lui/graphics/rectangle.hpp>
+#include <lui/widgets/export.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
-struct LUI_API Display {
+struct LUI_WIDGETS_API Display {
     bool primary { false };
     double scale { 1.0 };
     double dpi { 96.0 };
 };
 
-} // namespace lui
+} // namespace lui::widgets

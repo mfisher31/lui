@@ -1,20 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/ranged.hpp>
+#include <lui/widgets/ranged.hpp>
 
 #include "detail/util.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 
 class Ranged {
 public:
-    Ranged (lui::Ranged& o) : owner (o) {}
+    Ranged (lui::widgets::Ranged& o) : owner (o) {}
 
 private:
-    friend class lui::Ranged;
-    lui::Ranged& owner;
+    friend class lui::widgets::Ranged;
+    lui::widgets::Ranged& owner;
     Range<double> range;
     double value = 0.0;
 };
@@ -56,4 +57,4 @@ void Ranged::set_range (double min, double max) {
     }
 }
 
-} // namespace lui
+} // namespace lui::widgets

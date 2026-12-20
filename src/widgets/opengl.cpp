@@ -4,19 +4,20 @@
 #include <cassert>
 #include <iostream>
 
-#include <lui/opengl.hpp>
-#include <lui/widget.hpp>
+#include <lui/widgets/opengl.hpp>
+#include <lui/widgets/widget.hpp>
 
 #include "gl.hpp"
 #include "nanovg.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 using OpenGLContext = nvg::Context;
 
 /** Surf template param must be an OpenGLView of some kind */
 template <class Ctx>
-class OpenGLView : public lui::View {
+class OpenGLView : public lui::widgets::View {
 public:
     using context_type = Ctx;
 
@@ -25,7 +26,7 @@ public:
         @param widget  The widget being elevated that will own this view;
      */
     OpenGLView (Main& context, Widget& widget)
-        : lui::View (context, widget) {
+        : lui::widgets::View (context, widget) {
         set_backend ((uintptr_t) puglGlBackend());
 #if defined(NANOVG_GL3)
         set_view_hint (PUGL_CONTEXT_VERSION_MAJOR, 3);
@@ -95,4 +96,4 @@ std::unique_ptr<View> OpenGL::create_view (Main& c, Widget& w) {
     return std::make_unique<OpenGLView<OpenGLContext>> (c, w);
 }
 
-} // namespace lui
+} // namespace lui::widgets

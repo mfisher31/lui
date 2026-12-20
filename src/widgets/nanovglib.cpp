@@ -9,5 +9,5 @@
 #include "gl.hpp"
 
 // Include the nanovg C sources directly
-#include "../nanovg/nanovg.c"
-#include "../nanovg/nanovg_gl.c"
+#include "nanovg/nanovg.c"
+#include "nanovg/nanovg_gl.c"

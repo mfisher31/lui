@@ -3,7 +3,6 @@
 
 #include <gtest/gtest.h>
 
-TEST(Observer, connectivity) {
-    EXPECT_TRUE(true);
+TEST (Observer, connectivity) {
+    EXPECT_TRUE (true);
 }
-

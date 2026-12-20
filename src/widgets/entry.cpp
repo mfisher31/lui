@@ -1,18 +1,17 @@
 // SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/lui.h>
-
-#include <lui/entry.hpp>
+#include <lui/widgets/entry.hpp>
 
 #define PUGL_DISABLE_DEPRECATED
 #include <pugl/pugl.h>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 class Entry {
 public:
-    Entry (lui::Entry& o) : owner (o) {}
+    Entry (lui::widgets::Entry& o) : owner (o) {}
 
     void paint (Graphics& g) {
         owner.style().draw_entry_background (g, owner, owner.bounds().at (0));
@@ -84,13 +83,14 @@ public:
     }
 
 private:
-    friend class lui::Entry;
-    lui::Entry& owner;
+    friend class lui::widgets::Entry;
+    lui::widgets::Entry& owner;
     std::string current_text;
     uint32_t cursor = 0;
-    lui::Font font;
+    lui::graphics::Font font;
 
-    LUI_DISABLE_COPY (Entry)
+    Entry (const Entry&)            = delete;
+    Entry& operator= (const Entry&) = delete;
 };
 
 } // namespace detail
@@ -108,4 +108,4 @@ bool Entry::obstructed (int x, int y) { return true; }
 bool Entry::key_down (const KeyEvent& ev) { return impl->key_down (ev); }
 bool Entry::text_entry (const TextEvent& ev) { return impl->text_entry (ev); }
 
-} // namespace lui
+} // namespace lui::widgets

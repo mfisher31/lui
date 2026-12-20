@@ -3,21 +3,23 @@
 
 #pragma once
 
-#include <lui/ranged.hpp>
+#include <lui/widgets/export.hpp>
+#include <lui/widgets/ranged.hpp>
 
 // clang-format off
-namespace lui::detail { class Slider; }
+namespace lui::widgets::detail { class Slider; }
 // clang-format on
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 /** A typical Slider control.
     Can be styled as linear bar or thumb on a track
 
     @ingroup widgets
-    @headerfile lui/slider.hpp
+    @headerfile lui/widgets/slider.hpp
 */
-class LUI_API Slider : public Ranged {
+class LUI_WIDGETS_API Slider : public Ranged {
 public:
     Slider();
     virtual ~Slider();
@@ -54,4 +56,4 @@ private:
     std::unique_ptr<detail::Slider> impl;
 };
 
-} // namespace lui
+} // namespace lui::widgets

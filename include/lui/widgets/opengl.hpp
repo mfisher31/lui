@@ -3,10 +3,11 @@
 
 #pragma once
 
-#include <lui/lui.h>
-#include <lui/main.hpp>
+#include <lui/widgets/export.hpp>
+#include <lui/widgets/main.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 class Main;
 class Widget;
@@ -16,11 +17,11 @@ class Widget;
 
     @ingroup widgets
     @ingroup graphics
-    @headerfile lui/opengl.hpp 
+    @headerfile lui/widgets/opengl.hpp 
 */
-struct LUI_API OpenGL : public Backend {
+struct LUI_WIDGETS_API OpenGL : public Backend {
     OpenGL() : Backend ("OpenGL") {}
     std::unique_ptr<View> create_view (Main& c, Widget& w) override;
 };
 
-} // namespace lui
+} // namespace lui::widgets

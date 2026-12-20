@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: ISC
 
 #include "tests.hpp"
-#include "lui/weak_ref.hpp"
+#include <lui/widgets/weak_ref.hpp>
 #include <memory>
 
 class TestObject {
@@ -16,9 +16,9 @@ private:
 
 class SubObject : public TestObject {};
 
-using TestRef = lui::WeakRef<TestObject>;
+using TestRef = lui::widgets::WeakRef<TestObject>;
 
-TEST(WeakRef, basics) {
+TEST (WeakRef, basics) {
     auto uptr1   = std::make_unique<TestObject>();
     TestRef ref1 = uptr1.get();
     EXPECT_NE (ref1.lock(), nullptr);
@@ -30,7 +30,7 @@ TEST(WeakRef, basics) {
     EXPECT_EQ (ref1, nullptr);
 }
 
-TEST(WeakRef, subclass) {
+TEST (WeakRef, subclass) {
     auto uptr1   = std::make_unique<SubObject>();
     TestRef ref1 = uptr1.get();
     EXPECT_NE (ref1.lock(), nullptr);

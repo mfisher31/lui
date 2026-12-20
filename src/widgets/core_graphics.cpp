@@ -26,11 +26,12 @@
 
 #define LUI_CG_DEFAULT_FONT "Helvetica"
 
-#include <lui/core_graphics.hpp>
-#include <lui/graphics.hpp>
-#include <lui/widget.hpp>
+#include <lui/graphics/graphics.hpp>
+#include <lui/widgets/core_graphics.hpp>
+#include <lui/widgets/widget.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace cg {
 
 class Context : public DrawingContext {
@@ -44,7 +45,7 @@ public:
         cg = nullptr;
     }
 
-    bool begin_frame (CGContextRef _cg, lui::Bounds bounds) {
+    bool begin_frame (CGContextRef _cg, lui::graphics::Bounds bounds) {
         cg    = _cg;
         state = {};
         stack.clear();
@@ -144,7 +145,7 @@ public:
 
     void exclude_clip (const Rectangle<int>& r) override {
         // TODO: Implement clip exclusion for CoreGraphics
-        lui::ignore (r);
+        (void) r;
     }
 
     Rectangle<int> last_clip() const override {
@@ -379,10 +380,10 @@ private:
     bool _fill_dirty { false };
 };
 
-class View : public lui::View {
+class View : public lui::widgets::View {
 public:
     View (Main& m, Widget& w)
-        : lui::View (m, w) {
+        : lui::widgets::View (m, w) {
         set_backend ((uintptr_t) puglCGBackend());
         set_view_hint (PUGL_DOUBLE_BUFFER, PUGL_FALSE);
         set_view_hint (PUGL_RESIZABLE, PUGL_TRUE);
@@ -424,7 +425,7 @@ public:
     }
 
 private:
-    using Parent = lui::View;
+    using Parent = lui::widgets::View;
     PuglView* _view;
     std::unique_ptr<Context> _context;
     bool _scale_set { false };
@@ -433,8 +434,8 @@ private:
 
 } // namespace cg
 
-std::unique_ptr<lui::View> CoreGraphics::create_view (Main& c, Widget& w) {
+std::unique_ptr<lui::widgets::View> CoreGraphics::create_view (Main& c, Widget& w) {
     return std::make_unique<cg::View> (c, w);
 }
 
-} // namespace lui
+} // namespace lui::widgets

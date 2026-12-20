@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/graphics.hpp>
-#include <lui/path.hpp>
+#include <lui/graphics/graphics.hpp>
+#include <lui/graphics/path.hpp>
 
 #include <iostream>
 
-namespace lui {
+namespace lui::graphics {
 
 Graphics::Graphics (DrawingContext& d)
     : _context (d) {}
@@ -168,8 +168,8 @@ void Graphics::draw_text (const std::string& text, Rectangle<float> area, Justif
 
     const auto fe = _context.font_metrics();
     const auto te = _context.text_metrics (text);
-    double x       = area.x;
-    double y       = area.y;
+    double x      = area.x;
+    double y      = area.y;
 
     if (align.flags() & Justify::MID_X)
         x = (area.x + te.x_offset) + (area.width * 0.5f) - (te.width * 0.5f);
@@ -198,4 +198,4 @@ void Graphics::draw_image (Image image, Transform transform) {
     _context.restore();
 }
 
-} // namespace lui
+} // namespace lui::graphics

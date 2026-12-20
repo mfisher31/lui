@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2019 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/dial.hpp>
+#include <lui/widgets/dial.hpp>
 
 #include "demo.hpp"
 #include "utils.hpp"
 
-namespace lui::demo {
+namespace lui::widgets::demo {
+using namespace lui::graphics;
 
 class Dials : public DemoWidget {
 public:
@@ -115,4 +116,4 @@ std::unique_ptr<Widget> create_dials_demo() {
     return std::make_unique<Dials>();
 }
 
-} // namespace lui::demo
+} // namespace lui::widgets::demo

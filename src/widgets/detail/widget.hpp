@@ -5,8 +5,8 @@
 
 #include <cassert>
 
-#include <lui/point.hpp>
-#include <lui/rectangle.hpp>
+#include <lui/graphics/point.hpp>
+#include <lui/graphics/rectangle.hpp>
 
 // =================== widget debugging =======================//
 #define DBG_WIDGET 0
@@ -19,7 +19,8 @@
 #endif
 // =================== end widget debugging ===================//
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace convert {
 #if 0 // disabled until needed
 /** From pyhsical to logical coordinats. */
@@ -89,7 +90,7 @@ namespace detail {
 template <typename T>
 static int round_int (T v) { return static_cast<int> (v); }
 
-static inline bool test_pos (lui::Widget& widget, Point<float> pos) {
+static inline bool test_pos (lui::widgets::Widget& widget, Point<float> pos) {
     auto ipos = pos.as<int>();
     return widget.bounds().at (0, 0).contains (ipos)
            && widget.obstructed (ipos.x, ipos.y);
@@ -99,9 +100,9 @@ class View;
 
 class Widget {
 public:
-    using Owner = lui::Widget;
+    using Owner = lui::widgets::Widget;
 
-    Widget (lui::Widget& o) : owner (o) {}
+    Widget (lui::widgets::Widget& o) : owner (o) {}
     ~Widget() {}
 
     void grab_focus();
@@ -115,26 +116,26 @@ public:
     void notify_moved_resized (bool was_moved, bool was_resized);
 
 private:
-    friend class lui::Widget;
-    friend class lui::Main;
+    friend class lui::widgets::Widget;
+    friend class lui::widgets::Main;
     friend class detail::Main;
-    friend class lui::View;
+    friend class lui::widgets::View;
     friend class detail::View;
 
-    lui::Widget& owner;
+    lui::widgets::Widget& owner;
     std::string name;
-    lui::Widget* parent = nullptr;
-    std::unique_ptr<lui::View> view;
-    std::vector<lui::Widget*> widgets;
+    lui::widgets::Widget* parent = nullptr;
+    std::unique_ptr<lui::widgets::View> view;
+    std::vector<lui::widgets::Widget*> widgets;
     Rectangle<int> bounds;
     bool visible { false };
     bool opaque { false };
     bool dont_clip { false };
 
-    static bool clip_widgets_blocking (const lui::Widget& w, Graphics& g, const Rectangle<int> cr, Point<int> delta);
-    static void render_child (lui::Widget& cw, Graphics& g);
-    static void render_all (lui::Widget& widget, Graphics& g);
+    static bool clip_widgets_blocking (const lui::widgets::Widget& w, Graphics& g, const Rectangle<int> cr, Point<int> delta);
+    static void render_child (lui::widgets::Widget& cw, Graphics& g);
+    static void render_all (lui::widgets::Widget& widget, Graphics& g);
 };
 
 } // namespace detail
-} // namespace lui
+} // namespace lui::widgets

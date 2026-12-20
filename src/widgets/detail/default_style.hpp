@@ -3,15 +3,14 @@
 
 #pragma once
 
-#include <lui/lui.hpp>
+#include <lui/graphics/graphics.hpp>
+#include <lui/graphics/path.hpp>
+#include <lui/widgets/dial.hpp>
+#include <lui/widgets/slider.hpp>
+#include <lui/widgets/style.hpp>
 
-#include <lui/dial.hpp>
-#include <lui/graphics.hpp>
-#include <lui/path.hpp>
-#include <lui/slider.hpp>
-#include <lui/style.hpp>
-
-namespace lui::detail {
+namespace lui::widgets::detail {
+using namespace lui::graphics;
 
 class DefaultStyle : public Style {
 public:
@@ -34,7 +33,7 @@ public:
 
     ~DefaultStyle() {}
 
-    void draw_button_shape (Graphics& g, lui::Button& w, bool highlight, bool down) override {
+    void draw_button_shape (Graphics& g, lui::widgets::Button& w, bool highlight, bool down) override {
         auto bc = w.toggled() ? find_color (ColorID::BUTTON_ON) : find_color (ColorID::BUTTON_BASE);
         if (! w.toggled() && (highlight || down)) {
             if (! down)
@@ -57,7 +56,7 @@ public:
         g.draw_rounded_rect (r, cs);
     }
 
-    void draw_button_text (Graphics& g, lui::TextButton& w, bool highlight, bool down) override {
+    void draw_button_text (Graphics& g, lui::widgets::TextButton& w, bool highlight, bool down) override {
         auto c = find_color (w.toggled() ? ColorID::BUTTON_TEXT_ON : ColorID::BUTTON_TEXT_OFF);
         if (! w.toggled() && (highlight || down))
             c = c.brighter (0.05f);
@@ -71,12 +70,12 @@ public:
         g.draw_text (w.text(), r, Justify::CENTERED);
     }
 
-    void draw_slider (Graphics& g, lui::Slider& slider, Bounds bounds, float pos) override {
+    void draw_slider (Graphics& g, lui::widgets::Slider& slider, Bounds bounds, float pos) override {
         auto r = bounds.as<float>();
 
         switch (slider.type()) {
-            case lui::Slider::HORIZONTAL_BAR:
-            case lui::Slider::VERTICAL_BAR: {
+            case lui::widgets::Slider::HORIZONTAL_BAR:
+            case lui::widgets::Slider::VERTICAL_BAR: {
                 g.set_color (find_color (ColorID::SLIDER_BASE));
                 g.fill_rect (r);
 
@@ -91,8 +90,8 @@ public:
                 break;
             }
 
-            case lui::Slider::HORIZONTAL:
-            case lui::Slider::VERTICAL: {
+            case lui::widgets::Slider::HORIZONTAL:
+            case lui::widgets::Slider::VERTICAL: {
                 g.save();
                 draw_slider_background (g, slider, bounds, pos);
                 g.restore();
@@ -102,7 +101,7 @@ public:
         }
     }
 
-    void draw_slider_background (Graphics& g, lui::Slider& slider, Bounds bounds, float pos) override {
+    void draw_slider_background (Graphics& g, lui::widgets::Slider& slider, Bounds bounds, float pos) override {
         (void) pos;
 
         int track_size = 4;
@@ -117,7 +116,7 @@ public:
         g.fill_rect (bounds);
     }
 
-    void draw_slider_thumb (Graphics& g, lui::Slider& slider, Bounds bounds, float pos) override {
+    void draw_slider_thumb (Graphics& g, lui::widgets::Slider& slider, Bounds bounds, float pos) override {
         float thumb_size  = 16.f;
         float corner_size = 6.f;
         float x = 0.f, y = 0.f;
@@ -159,13 +158,14 @@ public:
         const float anchor = da0 + anchorPos * (da1 - da0);
         const float a1     = angle < anchor ? angle : anchor;
         const float a2     = angle < anchor ? anchor : angle;
-        lui::ignore (a1, a2);
+        (void) a1;
+        (void) a2;
 
         const bool is_mouse_over = false;
 
         if (radius > 12.0f) {
             int line_size = (int) std::max (2.0, std::min (20.0, radius * 0.085));
-            lui::ignore (line_size);
+            (void) line_size;
             float line_trim       = radius > 32.f ? -3.0f : -2.f;
             float line_offset     = radius > 32.f ? -4.f : -1.f;
             const float thickness = 0.82f;
@@ -202,17 +202,17 @@ public:
     }
 
     void draw_entry_background (Graphics& g, Entry& entry, Bounds bounds) override {
-        lui::ignore (entry);
+        (void) entry;
         g.set_color (0xff000000);
         g.fill_rect (bounds);
     }
 
     void draw_entry_outline (Graphics& g, Entry& entry, Bounds bounds) override {
-        lui::ignore (entry);
+        (void) entry;
         g.set_color (Color (0xff000000).brighter());
         g.context().set_line_width (3.0);
         g.draw_rect (bounds);
     }
 };
 
-} // namespace lui::detail
+} // namespace lui::widgets::detail

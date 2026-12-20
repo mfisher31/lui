@@ -4,26 +4,28 @@
 #pragma once
 
 #include <functional>
+#include <lui/widgets/export.hpp>
 #include <memory>
 
-#include <lui/notify.hpp>
-#include <lui/range.hpp>
-#include <lui/widget.hpp>
+#include <lui/widgets/notify.hpp>
+#include <lui/widgets/range.hpp>
+#include <lui/widgets/widget.hpp>
 
 // clang-format off
-namespace lui::detail { class Ranged; }
+namespace lui::widgets::detail { class Ranged; }
 // clang-format on
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 /** A generic ranged Widget.
     Use  for base classes that need a min/max/value
     setup
 
     @ingroup widgets
-    @headerfile lui/slider.hpp
+    @headerfile lui/widgets/slider.hpp
     @see Slider,Dial
 */
-class LUI_API Ranged : public Widget {
+class LUI_WIDGETS_API Ranged : public Widget {
 public:
     /** Create a new ranged */
     Ranged();
@@ -58,4 +60,4 @@ private:
     std::unique_ptr<detail::Ranged> impl;
 };
 
-} // namespace lui
+} // namespace lui::widgets

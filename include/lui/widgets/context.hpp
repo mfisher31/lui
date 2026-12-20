@@ -3,11 +3,11 @@
 
 #pragma once
 
-#include <lui/lui.h>
+#include <lui/widgets/export.hpp>
 
-namespace lui {
+namespace lui::widgets {
 
-class LUI_API Context {
+class LUI_WIDGETS_API Context {
 protected:
     Context() = default;
 
@@ -15,4 +15,4 @@ public:
     ~Context() = default;
 };
 
-} // namespace lui
+} // namespace lui::widgets

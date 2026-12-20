@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/font.hpp>
+#include <lui/graphics/font.hpp>
 
-namespace lui {
+namespace lui::graphics {
 namespace detail {
 
 static constexpr float default_height = 15.f;
@@ -12,7 +12,7 @@ class Font {
 public:
     Font() {}
     float height { default_height };
-    uint8_t flags { lui::Font::NORMAL };
+    uint8_t flags { lui::graphics::Font::NORMAL };
     std::shared_ptr<Typeface> face;
     Font (const Font& o) { operator= (o); }
     Font& operator= (const Font& o) {
@@ -89,4 +89,4 @@ bool Font::operator!= (const Font& o) const noexcept {
     return impl != o.impl || *impl != *o.impl;
 }
 
-} // namespace lui
+} // namespace lui::graphics

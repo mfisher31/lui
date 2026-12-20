@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: ISC
 
 #include <gtest/gtest.h>
-#include <lui/string.hpp>
+#include <lui/graphics/string.hpp>
 
 #define LOREM_IPSUM \
     R"(Lorem ipsum dolor sit amet, consectetur adipiscing elit. In ut dolor sed lectus condimentum scelerisque ut at ex. Aenean feugiat velit sodales tempus condimentum. Nam sed neque velit. Nulla pretium ut nulla a placerat. Aliquam erat volutpat. Fusce volutpat, urna ut aliquet finibus, nunc mauris porta lacus, ut lacinia dolor sapien ut enim. Vestibulum quis diam mattis, laoreet augue ut, tincidunt magna. Duis semper sit amet leo gravida semper. Lorem ipsum dolor sit amet, consectetur adipiscing elit.)"
 
-using namespace lui;
+using namespace lui::graphics;
 
-TEST(String, ctors) {
-    using lui::String;
+TEST (String, ctors) {
+    using lui::graphics::String;
     auto a = String();
     a      = String ("lv2");
     EXPECT_EQ (a, "lv2");
@@ -26,9 +26,9 @@ TEST(String, ctors) {
     EXPECT_NE (a, String ("test_1 "));
 }
 
-TEST(String, move_semantics) {
-    using lui::String;
-    
+TEST (String, move_semantics) {
+    using lui::graphics::String;
+
     // Test move constructor
     std::string tmp = "moved_content";
     String s1 (std::move (tmp));
@@ -41,12 +41,12 @@ TEST(String, move_semantics) {
 
     // Test move assignment from std::string
     std::string tmp2 = "std_move";
-    s2 = std::move (tmp2);
+    s2               = std::move (tmp2);
     EXPECT_EQ (s2, "std_move");
 }
 
-TEST(String, streams) {
-    using lui::String;
+TEST (String, streams) {
+    using lui::graphics::String;
     String s1 = "hello";
     EXPECT_EQ (s1, "hello");
     s1 << " " << String ("world");
@@ -87,9 +87,9 @@ TEST(String, streams) {
     EXPECT_EQ (s1, LOREM_IPSUM);
 }
 
-TEST(String, formatted) {
-    using lui::String;
-    
+TEST (String, formatted) {
+    using lui::graphics::String;
+
 #if __has_include(<format>)
     // Test formatted method
     auto s1 = String::formatted ("Number: {}, Float: {:.2f}", 42, 3.14159);
@@ -106,18 +106,18 @@ TEST(String, formatted) {
 #endif
 }
 
-TEST(String, utf8_basics) {
-    using lui::String;
-    
+TEST (String, utf8_basics) {
+    using lui::graphics::String;
+
     String ascii = "hello";
     EXPECT_EQ (ascii.charCount(), 5);
     EXPECT_EQ (ascii.length(), 5);
     EXPECT_TRUE (ascii.valid_utf8());
 
     // UTF-8: é (C3 A9), ñ (C3 B1), ü (C3 BC)
-    String utf8 = "café";  // é is 2 bytes in UTF-8
-    EXPECT_EQ (utf8.charCount(), 4);  // 4 characters
-    EXPECT_EQ (utf8.length(), 5);  // 5 bytes
+    String utf8 = "café";            // é is 2 bytes in UTF-8
+    EXPECT_EQ (utf8.charCount(), 4); // 4 characters
+    EXPECT_EQ (utf8.length(), 5);    // 5 bytes
     EXPECT_TRUE (utf8.valid_utf8());
 
     String emoji = "Hello🎉";
@@ -125,10 +125,10 @@ TEST(String, utf8_basics) {
     EXPECT_GT (emoji.length(), emoji.charCount());
 }
 
-TEST(String, substring) {
-    using lui::String;
-    
-    String s = "hello world";
+TEST (String, substring) {
+    using lui::graphics::String;
+
+    String s   = "hello world";
     String sub = s.substring (0, 5);
     EXPECT_EQ (sub, "hello");
 
@@ -139,20 +139,20 @@ TEST(String, substring) {
     EXPECT_TRUE (empty.empty());
 }
 
-TEST(String, contains) {
-    using lui::String;
-    
+TEST (String, contains) {
+    using lui::graphics::String;
+
     String s = "hello world";
     EXPECT_TRUE (s.contains ("world"));
     EXPECT_TRUE (s.contains ("hello"));
     EXPECT_TRUE (s.contains ("o w"));
     EXPECT_FALSE (s.contains ("xyz"));
-    EXPECT_FALSE (s.contains ("World"));  // case sensitive
+    EXPECT_FALSE (s.contains ("World")); // case sensitive
 }
 
-TEST(String, startswith_endswith) {
-    using lui::String;
-    
+TEST (String, startswith_endswith) {
+    using lui::graphics::String;
+
     String s = "hello world";
     EXPECT_TRUE (s.starts_with ("hello"));
     EXPECT_TRUE (s.starts_with ("hello world"));
@@ -165,53 +165,53 @@ TEST(String, startswith_endswith) {
     EXPECT_FALSE (s.ends_with ("World"));
 }
 
-TEST(String, trim) {
-    using lui::String;
-    
-    String s1 = "  hello world  ";
+TEST (String, trim) {
+    using lui::graphics::String;
+
+    String s1      = "  hello world  ";
     String trimmed = s1.trim();
     EXPECT_EQ (trimmed, "hello world");
 
-    String s2 = "\t\n  content  \n\t";
+    String s2       = "\t\n  content  \n\t";
     String trimmed2 = s2.trim();
     EXPECT_EQ (trimmed2, "content");
 
-    String s3 = "no_whitespace";
+    String s3       = "no_whitespace";
     String trimmed3 = s3.trim();
     EXPECT_EQ (trimmed3, "no_whitespace");
 
-    String s4 = "   ";
+    String s4       = "   ";
     String trimmed4 = s4.trim();
     EXPECT_TRUE (trimmed4.empty());
 }
 
-TEST(String, replace) {
-    using lui::String;
-    
-    String s = "hello hello world";
+TEST (String, replace) {
+    using lui::graphics::String;
+
+    String s      = "hello hello world";
     String result = s;
     result.replace ("hello", "hi");
     EXPECT_EQ (result, "hi hi world");
 
-    String s2 = "aaa";
+    String s2      = "aaa";
     String result2 = s2;
     result2.replace ("a", "b");
     EXPECT_EQ (result2, "bbb");
 
-    String s3 = "no match";
+    String s3      = "no match";
     String result3 = s3;
     result3.replace ("xyz", "abc");
     EXPECT_EQ (result3, "no match");
 }
 
-TEST(String, case_conversion) {
-    using lui::String;
-    
-    String lower = "Hello World";
+TEST (String, case_conversion) {
+    using lui::graphics::String;
+
+    String lower        = "Hello World";
     String lower_result = lower.to_lower();
     EXPECT_EQ (lower_result, "hello world");
 
-    String upper = "Hello World";
+    String upper        = "Hello World";
     String upper_result = upper.to_upper();
     EXPECT_EQ (upper_result, "HELLO WORLD");
 

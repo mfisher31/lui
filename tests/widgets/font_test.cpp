@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: ISC
 
 #include "tests.hpp"
-#include <lui/font.hpp>
+#include <lui/graphics/font.hpp>
 
-TEST(Font, styles) {
-    using Font = lui::Font;
+TEST (Font, styles) {
+    using Font = lui::graphics::Font;
 
     auto f = Font();
     EXPECT_EQ (f.normal(), true);

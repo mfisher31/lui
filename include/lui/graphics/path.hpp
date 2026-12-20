@@ -5,13 +5,13 @@
 
 #include <vector>
 
-#include <lui/rectangle.hpp>
+#include <lui/graphics/rectangle.hpp>
 
-namespace lui {
+namespace lui::graphics {
 
 /** A type of operation used when processing path data
     @ingroup graphics
-    @headerfile lui/path.hpp
+    @headerfile lui/graphics/path.hpp
 */
 enum class PathOp : int {
     MOVE = 100000, ///< Move to
@@ -23,7 +23,7 @@ enum class PathOp : int {
 
 /** The element_type for Path<T>::iterator
     @ingroup graphics
-    @headerfile lui/path.hpp
+    @headerfile lui/graphics/path.hpp
 */
 struct PathItem final {
     /** Type of operation */
@@ -44,7 +44,7 @@ struct PathItem final {
 
 /** Drawable path.
     @ingroup graphics
-    @headerfile lui/path.hpp
+    @headerfile lui/graphics/path.hpp
 */
 class Path {
 public:
@@ -212,8 +212,6 @@ private:
     }
 };
 
-namespace graphics {
-
 /** Add a rounded rectangle to something.
     
     @tparam Pth object implementing path methods
@@ -298,10 +296,17 @@ inline static Pth&& rounded_rect (Pth&& po, const float x, const float y,
                                   const float width, const float height,
                                   float corner_size) {
     return rounded_rect (
-        std::forward<Pth> (po), 
-        x, y, width, height, 
-        corner_size, corner_size,
-        true, true, true, true);
+        std::forward<Pth> (po),
+        x,
+        y,
+        width,
+        height,
+        corner_size,
+        corner_size,
+        true,
+        true,
+        true,
+        true);
 }
 
 template <class Pth>
@@ -315,5 +320,4 @@ inline static Pth&& rect (Pth&& po, const float x, const float y,
     return std::forward<Pth> (po);
 }
 
-} // namespace graphics
-} // namespace lui
+} // namespace lui::graphics

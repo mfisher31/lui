@@ -14,3 +14,68 @@ path = [
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Michael Fisher"
 SPDX-License-Identifier = "ISC"
+
+# The widgets toolkit's own files that can't hold a comment
+[[annotations]]
+path = [
+    "docs/widgets-rst/**",
+    "demo/Info.plist.in",
+    "resources/icon.png",
+    "resources/icon.svg",
+    "src/graphics/stb/.clang-format",
+    "src/widgets/nanovg/.clang-format",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Michael Fisher"
+SPDX-License-Identifier = "ISC"
+
+# The libraries the widgets toolkit is built with. Each keeps its own
+# copyright and license.
+
+[[annotations]]
+path = "src/widgets/pugl/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2012-2023 David Robillard <d@drobilla.net>"
+SPDX-License-Identifier = "ISC"
+
+[[annotations]]
+path = [
+    "src/widgets/pugl/.clant.json",
+    "src/widgets/pugl/.editorconfig",
+    "src/widgets/pugl/.includes.imp",
+    "src/widgets/pugl/AUTHORS",
+    "src/widgets/pugl/resources/Info.plist.in",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2012-2022 David Robillard <d@drobilla.net>"
+SPDX-License-Identifier = "0BSD OR ISC"
+
+[[annotations]]
+path = ["src/widgets/nanovg/KHR/khrplatform.h", "src/widgets/pugl/examples/glad/khrplatform.h"]
+precedence = "override"
+SPDX-FileCopyrightText = "2008-2018 The Khronos Group Inc."
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["src/widgets/nanovg/*.c", "src/widgets/nanovg/*.h", "src/widgets/nanovg/glad/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2009-2013 Mikko Mononen <memon@inside.org>"
+SPDX-License-Identifier = "Zlib"
+
+[[annotations]]
+path = "src/graphics/stb/stb_*.h"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2009-2021 Sean Barrett"
+SPDX-License-Identifier = "MIT OR Unlicense"
+
+[[annotations]]
+path = "src/widgets/res/Roboto-*.ttf"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2011 Christian Robertson"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "demo/res/lv2_logo.png"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2010-2024 David Robillard <d@drobilla.net>"
+SPDX-License-Identifier = "ISC"

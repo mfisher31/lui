@@ -3,7 +3,8 @@
 
 #include "detail/embed.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 Embed::Embed() {
     impl = detail::Embed::create (*this);
@@ -35,4 +36,4 @@ void Embed::parent_structure_changed() {
     impl->create_proxy_view();
 }
 
-} // namespace lui
+} // namespace lui::widgets

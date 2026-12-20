@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/view.hpp>
+#include <lui/widgets/view.hpp>
 
 #include "detail/main.hpp"
 #include "detail/view.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 namespace detail {
 
-View::View (lui::View& o, lui::Main& m, lui::Widget& w)
+View::View (lui::widgets::View& o, lui::widgets::Main& m, lui::widgets::Widget& w)
     : owner (o), main (m), widget (w), buttons(), keyboard() {
     view       = puglNewView (m.impl->world);
     pugl_scale = puglGetScaleFactor (view);
@@ -69,7 +70,7 @@ void View::set_position (int x, int y) {
         static_cast<int> (x * scale_factor()), 
         static_cast<int> (y * scale_factor()));
     // clang-format on
-    lui::ignore (st);
+    (void) st;
 }
 
 void View::set_size (int width, int height) {
@@ -78,7 +79,7 @@ void View::set_size (int width, int height) {
         static_cast<unsigned int> (width * scale_factor()),
         static_cast<unsigned int> (height * scale_factor()));
     // clang-format on
-    lui::ignore (st);
+    (void) st;
 }
 
 Rectangle<int> View::bounds() const {
@@ -125,4 +126,4 @@ boost::signals2::connection View::connect_idle (const IdleSlot& slot) {
 }
 #endif
 
-} // namespace lui
+} // namespace lui::widgets

@@ -7,7 +7,7 @@
 #include <memory>
 #include <utility>
 
-namespace lui {
+namespace lui::widgets {
 
 /** Status of a weak-referenced object.
     Used by WeakRef to monitor deleted pointers.
@@ -149,13 +149,13 @@ private:
     WeakStatus<Obj> _status;
 };
 
-} // namespace lui
+} // namespace lui::widgets
 
-#define LUI_WEAK_REFABLE_WITH_MEMBER(klass, member)              \
-    friend class lui::WeakRef<klass>;                            \
-    lui::WeakStatus<klass> member;                               \
-    static lui::WeakStatus<klass> lui_weak_status (klass* obj) { \
-        return obj->member;                                      \
+#define LUI_WEAK_REFABLE_WITH_MEMBER(klass, member)                       \
+    friend class lui::widgets::WeakRef<klass>;                            \
+    lui::widgets::WeakStatus<klass> member;                               \
+    static lui::widgets::WeakStatus<klass> lui_weak_status (klass* obj) { \
+        return obj->member;                                               \
     }
 
 /**

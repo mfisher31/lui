@@ -3,16 +3,17 @@
 
 #pragma once
 
-#include <lui/graphics.hpp>
-#include <lui/lui.h>
-#include <lui/style.hpp>
-#include <lui/weak_ref.hpp>
+#include <lui/graphics/graphics.hpp>
+#include <lui/widgets/export.hpp>
+#include <lui/widgets/style.hpp>
+#include <lui/widgets/weak_ref.hpp>
 
 /** @ingroup widgets 
     @{ 
 */
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 class Main;
 class View;
@@ -24,15 +25,15 @@ class Widget;
 
 /** Flag type for views.
     @ingroup widgets
-    @headerfile lui/view.hpp 
+    @headerfile lui/widgets/view.hpp 
 */
 using ViewFlags = uint32_t;
 
 /** A View.  e.g. OS window that renders a Widget.
     @ingroup widgets
-    @headerfile lui/view.hpp 
+    @headerfile lui/widgets/view.hpp 
 */
-class LUI_API View {
+class LUI_WIDGETS_API View {
 public:
     /** Flags */
     enum Flag : ViewFlags {
@@ -133,6 +134,6 @@ private:
 
 using ViewRef = WeakRef<View>;
 
-} // namespace lui
+} // namespace lui::widgets
 
 /** @} */

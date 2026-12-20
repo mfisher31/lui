@@ -6,10 +6,11 @@
 #include <functional>
 
 #include "demo.hpp"
-#include <lui/button.hpp>
-#include <lui/image.hpp>
+#include <lui/graphics/image.hpp>
+#include <lui/widgets/button.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace demo {
 
 class Buttons : public DemoWidget {
@@ -68,4 +69,4 @@ private:
 };
 
 } // namespace demo
-} // namespace lui
+} // namespace lui::widgets

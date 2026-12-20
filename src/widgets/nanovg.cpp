@@ -4,18 +4,19 @@
 #include <unordered_map>
 #include <vector>
 
-#include <lui/font.hpp>
+#include <lui/graphics/font.hpp>
 
 #include "gl.hpp"
 
-#include "../nanovg/nanovg.h"
-#include "../nanovg/nanovg_gl.h"
+#include "nanovg/nanovg.h"
+#include "nanovg/nanovg_gl.h"
 
 #include "Roboto-Bold.h"
 #include "Roboto-Regular.h"
 #include "nanovg.hpp"
 
-namespace lui::nvg {
+namespace lui::widgets::nvg {
+using namespace lui::graphics;
 namespace detail {
 
 static constexpr const char* default_font_face      = "Roboto-Normal";
@@ -296,7 +297,7 @@ void Context::clip (const Rectangle<int>& r) {
 
 void Context::exclude_clip (const Rectangle<int>& r) {
 #if 1
-    lui::ignore (r);
+    (void) r;
 #else
     auto rf = r.as<float>();
 
@@ -393,7 +394,7 @@ FontMetrics Context::font_metrics() const noexcept {
 }
 
 TextMetrics Context::text_metrics (std::string_view text) const noexcept {
-    lui::Point<float> pt { 0.f, 0.f };
+    lui::graphics::Point<float> pt { 0.f, 0.f };
     TextMetrics te;
     float b[4] = { 0.f };
     float ascent, descent, lineheight;
@@ -462,4 +463,4 @@ void Context::draw_image (Image i, Transform matrix) {
     fill();
 }
 
-} // namespace lui::nvg
+} // namespace lui::widgets::nvg

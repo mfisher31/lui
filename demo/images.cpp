@@ -7,10 +7,11 @@
 #include <functional>
 
 #include "demo.hpp"
-#include <lui/button.hpp>
-#include <lui/image.hpp>
+#include <lui/graphics/image.hpp>
+#include <lui/widgets/button.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace demo {
 namespace res {
 #include "lv2_logo.png.h"
@@ -142,4 +143,4 @@ std::unique_ptr<Widget> create_images_demo() {
 }
 
 } // namespace demo
-} // namespace lui
+} // namespace lui::widgets

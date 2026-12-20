@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/style.hpp>
+#include <lui/widgets/style.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 Style::Style() {
     _weak_status.reset (this);
@@ -26,4 +27,4 @@ Color Style::find_color (int ID) const noexcept {
     return {};
 }
 
-} // namespace lui
+} // namespace lui::widgets

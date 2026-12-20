@@ -19,6 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DIRS = [ROOT / "src"]
 EXTENSIONS = {".cpp", ".cc", ".cxx", ".h", ".hpp", ".hxx"}
+# Libraries copied in from elsewhere keep their own formatting
+VENDORED = [ROOT / "src/widgets/pugl", ROOT / "src/widgets/nanovg"]
 
 
 def main() -> int:
@@ -34,7 +36,9 @@ def main() -> int:
         print(f"error: '{args.clang_format}' not found on PATH", file=sys.stderr)
         return 2
 
-    files = sorted(p for d in DIRS for p in d.rglob("*") if p.suffix in EXTENSIONS)
+    files = sorted(p for d in DIRS for p in d.rglob("*")
+                   if p.suffix in EXTENSIONS and not p.name.startswith("stb_")
+                   and not any(p.is_relative_to(v) for v in VENDORED))
     if not files:
         print("no source files found")
         return 0

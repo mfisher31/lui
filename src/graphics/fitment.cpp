@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2024 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/fitment.hpp>
+#include <lui/graphics/fitment.hpp>
 
-namespace lui {
+namespace lui::graphics {
 
 bool Fitment::operator== (const Fitment& o) const noexcept {
     return _flags == o._flags;
@@ -91,4 +91,4 @@ Transform Fitment::transform (const Rectangle<double>& src, const Rectangle<doub
         .translated (new_x, new_y);
 }
 
-} // namespace lui
+} // namespace lui::graphics

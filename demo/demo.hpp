@@ -5,14 +5,15 @@
 
 #include <memory>
 
-#include <lui/button.hpp>
-#include <lui/main.hpp>
-#include <lui/widget.hpp>
+#include <lui/widgets/button.hpp>
+#include <lui/widgets/main.hpp>
+#include <lui/widgets/widget.hpp>
 
 #include "menu_bar.hpp"
 #include "utils.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace demo {
 
 #define SIDEBAR_WIDTH 200
@@ -135,4 +136,4 @@ private:
 };
 
 } // namespace demo
-} // namespace lui
+} // namespace lui::widgets

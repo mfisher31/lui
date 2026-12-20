@@ -4,9 +4,11 @@
 #pragma once
 
 #include <functional>
-#include <lui/widget.hpp>
+#include <lui/widgets/export.hpp>
+#include <lui/widgets/widget.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 class Button;
 class TextButton;
@@ -14,9 +16,9 @@ class TextButton;
 
 /** A generic button. 
     @ingroup widgets
-    @headerfile lui/button.hpp
+    @headerfile lui/widgets/button.hpp
 */
-class LUI_API Button : public lui::Widget {
+class LUI_WIDGETS_API Button : public lui::widgets::Widget {
 public:
     virtual ~Button();
 
@@ -43,7 +45,9 @@ protected:
         @param down True if currently pressed
     */
     virtual void paint_button (Graphics& g, bool highlight, bool down) {
-        lui::ignore (g, highlight, down);
+        (void) g;
+        (void) highlight;
+        (void) down;
     }
 
     /** @private */
@@ -65,7 +69,7 @@ private:
 };
 
 /** A button which displays some text */
-class LUI_API TextButton : public Button {
+class LUI_WIDGETS_API TextButton : public Button {
 public:
     TextButton();
     TextButton (const String& text);
@@ -85,7 +89,8 @@ protected:
 private:
     friend class detail::TextButton;
     std::unique_ptr<detail::TextButton> impl;
-    LUI_DISABLE_COPY (TextButton)
+    TextButton (const TextButton&)            = delete;
+    TextButton& operator= (const TextButton&) = delete;
 };
 
-} // namespace lui
+} // namespace lui::widgets

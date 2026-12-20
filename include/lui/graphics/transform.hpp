@@ -4,18 +4,18 @@
 #pragma once
 
 #include <cmath>
+#include <lui/graphics/export.hpp>
 
-#include <lui/lui.h>
-#include <lui/point.hpp>
+#include <lui/graphics/point.hpp>
 
-namespace lui {
+namespace lui::graphics {
 
 /** An affine transformation matrix.
   
     @ingroup graphics
-    @headerfile lui/graphics.hpp
+    @headerfile lui/graphics/graphics.hpp
 */
-class LUI_API Transform final {
+class LUI_GRAPHICS_API Transform final {
 public:
     Transform() = default;
 
@@ -86,4 +86,4 @@ public:
     // clang-format on
 };
 
-} // namespace lui
+} // namespace lui::graphics

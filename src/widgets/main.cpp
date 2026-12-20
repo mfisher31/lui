@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/button.hpp>
-#include <lui/main.hpp>
-#include <lui/style.hpp>
+#include <lui/widgets/button.hpp>
+#include <lui/widgets/main.hpp>
+#include <lui/widgets/style.hpp>
 
 #define PUGL_DISABLE_DEPRECATED
 #include <pugl/pugl.h>
@@ -13,17 +13,18 @@
 #include "detail/view.hpp"
 #include "detail/widget.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 
-Main::Main (lui::Main& o, const Mode m, std::unique_ptr<lui::Backend> b)
+Main::Main (lui::widgets::Main& o, const Mode m, std::unique_ptr<lui::widgets::Backend> b)
     : owner (o),
       mode (m),
       world (puglNewWorld (detail::world_type (m), detail::world_flags())),
       backend (std::move (b)),
       style (std::make_unique<DefaultStyle>()) {}
 
-std::unique_ptr<lui::View> Main::create_view (lui::Widget& widget, ViewFlags flags, uintptr_t parent) {
+std::unique_ptr<lui::widgets::View> Main::create_view (lui::widgets::Widget& widget, ViewFlags flags, uintptr_t parent) {
     auto view = backend->create_view (owner, widget);
     if (! view)
         return nullptr;
@@ -33,7 +34,7 @@ std::unique_ptr<lui::View> Main::create_view (lui::Widget& widget, ViewFlags fla
     if (view && parent)
         view->impl->set_parent (parent, transient);
 
-    view->set_view_hint (PUGL_RESIZABLE, (int) (flags & lui::View::RESIZABLE));
+    view->set_view_hint (PUGL_RESIZABLE, (int) (flags & lui::widgets::View::RESIZABLE));
     // if (flags & ViewFlag::POPUP)
     //     view->set_view_hint (PUGL_VIEW_TYPE, PUGL_POPUP_MENU_VIEW);
 
@@ -110,4 +111,4 @@ void* Main::handle() const noexcept {
 Style& Main::style() noexcept { return *impl->style; }
 const Style& Main::style() const noexcept { return *impl->style; }
 
-} // namespace lui
+} // namespace lui::widgets

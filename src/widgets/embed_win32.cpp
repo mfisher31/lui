@@ -5,12 +5,13 @@
 
 #include "detail/embed.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 
 class HWNDEmbed : public detail::Embed {
 public:
-    HWNDEmbed (lui::Embed& o) : detail::Embed (o) {}
+    HWNDEmbed (lui::widgets::Embed& o) : detail::Embed (o) {}
     ~HWNDEmbed() = default;
 
     void* native_view() const noexcept { return nullptr; }
@@ -37,13 +38,13 @@ private:
         ~Attachment() {}
     };
 
-    lui::View* current_view { nullptr };
+    lui::widgets::View* current_view { nullptr };
     std::shared_ptr<Attachment> attachment;
 };
 
-std::unique_ptr<detail::Embed> Embed::create (lui::Embed& owner) {
+std::unique_ptr<detail::Embed> Embed::create (lui::widgets::Embed& owner) {
     return std::make_unique<detail::HWNDEmbed> (owner);
 }
 
 } // namespace detail
-} // namespace lui
+} // namespace lui::widgets

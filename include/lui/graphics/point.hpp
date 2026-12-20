@@ -6,13 +6,13 @@
 #include <algorithm>
 #include <type_traits>
 
-#include <lui/string.hpp>
+#include <lui/graphics/string.hpp>
 
-namespace lui {
+namespace lui::graphics {
 
 /** A point. x y coordinate.
     @ingroup graphics
-    @headerfile lui/point.hpp
+    @headerfile lui/graphics/point.hpp
 */
 template <typename Val>
 struct Point {
@@ -92,4 +92,4 @@ struct Point {
     }
 };
 
-} // namespace lui
+} // namespace lui::graphics

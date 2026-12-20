@@ -3,10 +3,11 @@
 
 #pragma once
 
-#include <lui/lui.h>
-#include <lui/main.hpp>
+#include <lui/widgets/export.hpp>
+#include <lui/widgets/main.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 class Main;
 class Widget;
@@ -18,9 +19,9 @@ class Widget;
     @ingroup graphics
     @headerfile lui/direct2d.hpp 
 */
-struct LUI_API Direct2D : public Backend {
+struct LUI_WIDGETS_API Direct2D : public Backend {
     Direct2D() : Backend ("Direct2D") {}
     std::unique_ptr<View> create_view (Main& c, Widget& w) override;
 };
 
-} // namespace lui
+} // namespace lui::widgets

@@ -5,13 +5,13 @@
 
 #include <fstream>
 
-#include <lui/font.hpp>
+#include <lui/graphics/font.hpp>
 #include <stb/stb_truetype.h>
 
-namespace lui {
+namespace lui::graphics {
 namespace stb {
 
-class Typeface : public lui::Typeface {
+class Typeface : public lui::graphics::Typeface {
 public:
     Typeface() {}
     ~Typeface() {

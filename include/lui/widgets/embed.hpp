@@ -3,10 +3,11 @@
 
 #pragma once
 
-#include <lui/lui.h>
-#include <lui/widget.hpp>
+#include <lui/widgets/export.hpp>
+#include <lui/widgets/widget.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 /** @private */
 class Embed;
@@ -14,9 +15,9 @@ class Embed;
 
 /** Embed native views in another Widget. 
     @ingroup widgets
-    @headerfile lui/embed.hpp
+    @headerfile lui/widgets/embed.hpp
  */
-class LUI_API Embed final : public Widget {
+class LUI_WIDGETS_API Embed final : public Widget {
 public:
     /** Initialize an embeddable widget */
     Embed();
@@ -39,7 +40,8 @@ protected:
 
 private:
     std::unique_ptr<detail::Embed> impl;
-    LUI_DISABLE_COPY (Embed)
+    Embed (const Embed&)            = delete;
+    Embed& operator= (const Embed&) = delete;
 };
 
-} // namespace lui
+} // namespace lui::widgets

@@ -4,21 +4,20 @@
 #pragma once
 
 #include <cstdint>
+#include <lui/graphics/export.hpp>
 #include <memory>
 #include <string>
 
-#include <lui/lui.h>
-
-namespace lui {
+namespace lui::graphics {
 namespace detail {
 class Font;
 }
 
 /** A typeface 
     @ingroup graphics
-    @headerfile lui/font.hpp
+    @headerfile lui/graphics/font.hpp
 */
-class LUI_API Typeface {
+class LUI_GRAPHICS_API Typeface {
 public:
     Typeface()          = default;
     virtual ~Typeface() = default;
@@ -30,7 +29,7 @@ public:
 
 /** Shared Typeface ptr.
     @ingroup graphics
-    @headerfile lui/font.hpp
+    @headerfile lui/graphics/font.hpp
  */
 using TypefacePtr = std::shared_ptr<Typeface>;
 
@@ -39,9 +38,9 @@ using FontFlags = uint8_t;
 
 /** A font.
     @ingroup graphics
-    @headerfile lui/font.hpp
+    @headerfile lui/graphics/font.hpp
 */
-class LUI_API Font final {
+class LUI_GRAPHICS_API Font final {
 public:
     enum StyleFlag : FontFlags {
         NORMAL    = 0u,         ///< Normal font
@@ -110,4 +109,4 @@ private:
     std::shared_ptr<detail::Font> impl;
 };
 
-} // namespace lui
+} // namespace lui::graphics

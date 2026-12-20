@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: ISC
 
 #include <gtest/gtest.h>
-#include <lui/color.hpp>
+#include <lui/graphics/color.hpp>
 
-using namespace lui;
+using namespace lui::graphics;
 
 TEST (Color, uint32_constructor_format) {
     // format is 0xAARRGGBB
@@ -72,7 +72,7 @@ TEST (Color, float_accessors) {
 TEST (Color, brighter) {
     Color c (100, 50, 25, 255);
     Color brighter_color = c.brighter();
-    
+
     // Brighter should increase RGB values
     EXPECT_GT (brighter_color.red(), c.red());
     EXPECT_GT (brighter_color.green(), c.green());
@@ -83,7 +83,7 @@ TEST (Color, brighter) {
 TEST (Color, darker) {
     Color c (200, 150, 100, 255);
     Color darker_color = c.darker();
-    
+
     // Darker should decrease RGB values
     EXPECT_LT (darker_color.red(), c.red());
     EXPECT_LT (darker_color.green(), c.green());
@@ -94,7 +94,7 @@ TEST (Color, darker) {
 TEST (Color, with_alpha_float) {
     Color c (255, 128, 64, 255);
     Color semi = c.with_alpha (0.5f);
-    
+
     EXPECT_EQ (semi.red(), 255);
     EXPECT_EQ (semi.green(), 128);
     EXPECT_EQ (semi.blue(), 64);
@@ -104,7 +104,7 @@ TEST (Color, with_alpha_float) {
 TEST (Color, with_alpha_int) {
     Color c (255, 128, 64, 255);
     Color semi = c.with_alpha (128);
-    
+
     EXPECT_EQ (semi.red(), 255);
     EXPECT_EQ (semi.green(), 128);
     EXPECT_EQ (semi.blue(), 64);
@@ -115,7 +115,7 @@ TEST (Color, equality_operators) {
     Color c1 (255, 128, 64, 32);
     Color c2 (255, 128, 64, 32);
     Color c3 (255, 128, 64, 33);
-    
+
     EXPECT_EQ (c1, c2);
     EXPECT_NE (c1, c3);
 }
@@ -124,7 +124,7 @@ TEST (Color, copy_constructor_and_assignment) {
     Color c1 (255, 128, 64, 32);
     Color c2 (c1);
     Color c3 = c1;
-    
+
     EXPECT_EQ (c1, c2);
     EXPECT_EQ (c1, c3);
     EXPECT_EQ (c2.red(), 255);

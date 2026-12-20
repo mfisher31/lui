@@ -30,8 +30,8 @@
 #include "pugl/pugl.h"
 
 #include <lui/direct2d.hpp>
-#include <lui/graphics.hpp>
-#include <lui/widget.hpp>
+#include <lui/graphics/graphics.hpp>
+#include <lui/widgets/widget.hpp>
 
 // Forward declare the pugl surface structure
 typedef struct {
@@ -53,9 +53,10 @@ void SafeRelease (Interface** ppInterfaceToRelease) {
         (*ppInterfaceToRelease) = nullptr;
     }
 }
-}
+} // namespace
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace d2d {
 
 class Context : public DrawingContext {
@@ -68,7 +69,7 @@ public:
         release_resources();
     }
 
-    bool begin_frame (ID2D1RenderTarget* renderTarget, IDWriteFactory* dwFactory, lui::Bounds bounds) {
+    bool begin_frame (ID2D1RenderTarget* renderTarget, IDWriteFactory* dwFactory, lui::graphics::Bounds bounds) {
         rt           = renderTarget;
         writeFactory = dwFactory;
         state        = {};
@@ -93,7 +94,7 @@ public:
                 static_cast<float> (bounds.x + bounds.width),
                 static_cast<float> (bounds.y + bounds.height)),
             D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        state.clip = bounds.as<double>();
+        state.clip       = bounds.as<double>();
         state.clip_depth = 1;
         return true;
     }
@@ -129,18 +130,18 @@ public:
     void restore() override {
         if (stack.empty())
             return;
-        
+
         // Pop any extra clips that were pushed since save
         while (state.clip_depth > stack.back().clip_depth) {
             rt->PopAxisAlignedClip();
             state.clip_depth--;
         }
-        
+
         // Restore the transform matrix from saved state
         if (rt) {
             rt->SetTransform (stack.back().transform);
         }
-        
+
         std::swap (state, stack.back());
         stack.pop_back();
     }
@@ -158,7 +159,7 @@ public:
     void move_to (double x1, double y1) override {
         // Always update current position (needed for text rendering)
         current_pos = D2D1::Point2F (static_cast<float> (x1), static_cast<float> (y1));
-        
+
         if (! geometrySink)
             return;
 
@@ -219,7 +220,7 @@ public:
 
         finalize_path();
 
-        auto c = state.color;
+        auto c                      = state.color;
         ID2D1SolidColorBrush* brush = nullptr;
         HRESULT hr                  = rt->CreateSolidColorBrush (
             D2D1::ColorF (c.red() / 255.0f, c.green() / 255.0f, c.blue() / 255.0f, c.alpha() / 255.0f),
@@ -237,7 +238,7 @@ public:
 
         finalize_path();
 
-        auto c = state.color;
+        auto c                      = state.color;
         ID2D1SolidColorBrush* brush = nullptr;
         HRESULT hr                  = rt->CreateSolidColorBrush (
             D2D1::ColorF (c.red() / 255.0f, c.green() / 255.0f, c.blue() / 255.0f, c.alpha() / 255.0f),
@@ -346,7 +347,7 @@ public:
         if (! rt)
             return;
 
-        auto c = state.color;
+        auto c                      = state.color;
         ID2D1SolidColorBrush* brush = nullptr;
         HRESULT hr                  = rt->CreateSolidColorBrush (
             D2D1::ColorF (c.red() / 255.0f, c.green() / 255.0f, c.blue() / 255.0f, c.alpha() / 255.0f),
@@ -530,7 +531,7 @@ public:
         // Get font metrics to calculate baseline adjustment
         auto metrics = font_metrics();
 
-        auto c = state.color;
+        auto c                      = state.color;
         ID2D1SolidColorBrush* brush = nullptr;
         hr                          = rt->CreateSolidColorBrush (
             D2D1::ColorF (c.red() / 255.0f, c.green() / 255.0f, c.blue() / 255.0f, c.alpha() / 255.0f),
@@ -539,7 +540,7 @@ public:
         if (SUCCEEDED (hr)) {
             // Get font metrics to calculate baseline adjustment (same as GDI approach)
             auto fm = font_metrics();
-            
+
             // DirectWrite DrawTextLayout uses top-left positioning
             // current_pos is the baseline position from Graphics layer
             // So subtract ascent to convert baseline to top-left
@@ -685,10 +686,10 @@ private:
     std::vector<State> stack;
 };
 
-class View : public lui::View {
+class View : public lui::widgets::View {
 public:
     View (Main& m, Widget& w)
-        : lui::View (m, w) {
+        : lui::widgets::View (m, w) {
         set_backend ((uintptr_t) puglDirect2DBackend());
         set_view_hint (PUGL_DOUBLE_BUFFER, PUGL_FALSE);
         set_view_hint (PUGL_RESIZABLE, PUGL_TRUE);
@@ -702,7 +703,7 @@ public:
         if (! surface || ! surface->renderTarget)
             return;
 
-        auto rt = surface->renderTarget;
+        auto rt           = surface->renderTarget;
         auto writeFactory = surface->writeFactory;
 
         if (_context->begin_frame (rt, writeFactory, frame)) {
@@ -723,15 +724,15 @@ public:
     }
 
 private:
-    using Parent = lui::View;
+    using Parent = lui::widgets::View;
     PuglView* _view { nullptr };
     std::unique_ptr<Context> _context;
 };
 
 } // namespace d2d
 
-std::unique_ptr<lui::View> Direct2D::create_view (Main& c, Widget& w) {
+std::unique_ptr<lui::widgets::View> Direct2D::create_view (Main& c, Widget& w) {
     return std::make_unique<d2d::View> (c, w);
 }
 
-} // namespace lui
+} // namespace lui::widgets

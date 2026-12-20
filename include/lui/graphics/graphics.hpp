@@ -3,17 +3,17 @@
 
 #pragma once
 
-#include <lui/color.hpp>
-#include <lui/fill.hpp>
-#include <lui/fitment.hpp>
-#include <lui/font.hpp>
-#include <lui/image.hpp>
-#include <lui/justify.hpp>
-#include <lui/lui.h>
-#include <lui/rectangle.hpp>
-#include <lui/transform.hpp>
+#include <lui/graphics/color.hpp>
+#include <lui/graphics/export.hpp>
+#include <lui/graphics/fill.hpp>
+#include <lui/graphics/fitment.hpp>
+#include <lui/graphics/font.hpp>
+#include <lui/graphics/image.hpp>
+#include <lui/graphics/justify.hpp>
+#include <lui/graphics/rectangle.hpp>
+#include <lui/graphics/transform.hpp>
 
-namespace lui {
+namespace lui::graphics {
 
 class Path;
 
@@ -36,8 +36,10 @@ struct ScopedSave {
 
 private:
     Save& _ref;
-    LUI_DISABLE_COPY (ScopedSave)
-    LUI_DISABLE_MOVE (ScopedSave)
+    ScopedSave (const ScopedSave&)            = delete;
+    ScopedSave& operator= (const ScopedSave&) = delete;
+    ScopedSave (ScopedSave&&)                 = delete;
+    ScopedSave& operator= (ScopedSave&&)      = delete;
 };
 
 struct FontMetrics {
@@ -59,9 +61,9 @@ struct TextMetrics {
 
 /** Lower level graphics context.
     @ingroup graphics
-    @headerfile lui/graphics.hpp
+    @headerfile lui/graphics/graphics.hpp
 */
-class LUI_API DrawingContext {
+class LUI_GRAPHICS_API DrawingContext {
 public:
     DrawingContext()          = default;
     virtual ~DrawingContext() = default;
@@ -155,12 +157,13 @@ public:
         @param text The text to draw.
      */
     virtual bool show_text (const std::string_view text) {
-        lui::ignore (text);
+        (void) text;
         return false;
     }
 
     virtual void draw_image (Image image, Transform transform) {
-        lui::ignore (image, transform);
+        (void) image;
+        (void) transform;
     }
 };
 
@@ -169,7 +172,7 @@ public:
     until we approach an alpha status.
 
     @ingroup graphics
-    @headerfile lui/graphics.hpp
+    @headerfile lui/graphics/graphics.hpp
  */
 /**
  * @class Graphics
@@ -182,7 +185,7 @@ public:
  * @note This class cannot be instantiated without a DrawingContext.
  * @note Instances are non-copyable.
  */
-class LUI_API Graphics final {
+class LUI_GRAPHICS_API Graphics final {
 public:
     Graphics (DrawingContext& d);
     Graphics()  = delete;
@@ -419,7 +422,8 @@ public:
 
 private:
     DrawingContext& _context;
-    LUI_DISABLE_COPY (Graphics)
+    Graphics (const Graphics&)            = delete;
+    Graphics& operator= (const Graphics&) = delete;
 };
 
-} // namespace lui
+} // namespace lui::graphics

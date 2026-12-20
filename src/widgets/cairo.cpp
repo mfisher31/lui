@@ -18,10 +18,11 @@
 
 #include <pugl/cairo.h>
 
-#include <lui/cairo.hpp>
-#include <lui/widget.hpp>
+#include <lui/widgets/cairo.hpp>
+#include <lui/widgets/widget.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace cairo {
 
 class Context : public DrawingContext {
@@ -35,7 +36,7 @@ public:
         cr = nullptr;
     }
 
-    bool begin_frame (cairo_t* _cr, lui::Bounds bounds) {
+    bool begin_frame (cairo_t* _cr, lui::graphics::Bounds bounds) {
         cr    = _cr;
         state = {};
         stack.clear();
@@ -147,7 +148,7 @@ public:
 
     void exclude_clip (const Rectangle<int>& r) override {
 #if 1 // FIXME: exlusions still aren't quite right.
-        lui::ignore (r);
+        (void) r;
 #else
         // Create a clipping region that excludes the specified rectangle
         // Uses even-odd fill rule to create a hole in the clip region
@@ -176,7 +177,7 @@ public:
 
     Font font() const noexcept override { return state.font; }
     void set_font (const Font& f) override {
-        // TODO: equals operator is not yet reliable in lui::Font
+        // TODO: equals operator is not yet reliable in lui::graphics::Font
         // if (state.font == f)
         //     return;
         state.font = f;
@@ -266,7 +267,7 @@ public:
 private:
     cairo_t* cr { nullptr };
     struct State {
-        lui::Color color;
+        lui::graphics::Color color;
         Rectangle<double> clip;
         Font font;
 
@@ -296,10 +297,10 @@ private:
     }
 };
 
-class View : public lui::View {
+class View : public lui::widgets::View {
 public:
     View (Main& m, Widget& w)
-        : lui::View (m, w) {
+        : lui::widgets::View (m, w) {
         set_backend ((uintptr_t) puglCairoBackend());
         set_view_hint (PUGL_DOUBLE_BUFFER, PUGL_FALSE);
         set_view_hint (PUGL_RESIZABLE, PUGL_TRUE);
@@ -345,7 +346,7 @@ public:
     }
 
 private:
-    using Parent = lui::View;
+    using Parent = lui::widgets::View;
     PuglView* _view;
     std::unique_ptr<Context> _context;
     bool _scale_set { false };
@@ -353,8 +354,8 @@ private:
 };
 } // namespace cairo
 
-std::unique_ptr<lui::View> Cairo::create_view (Main& c, Widget& w) {
+std::unique_ptr<lui::widgets::View> Cairo::create_view (Main& c, Widget& w) {
     return std::make_unique<cairo::View> (c, w);
 }
 
-} // namespace lui
+} // namespace lui::widgets

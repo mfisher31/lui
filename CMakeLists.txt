@@ -114,6 +114,24 @@ target_link_libraries(lui PRIVATE lui-core lui-warnings)
 file(RELATIVE_PATH LUI_BIN_TO_MODULES "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_DATADIR}/lui/modules")
 target_compile_definitions(lui PRIVATE LUI_BIN_TO_MODULES="${LUI_BIN_TO_MODULES}")
 
+# The toolkit for user interfaces: lui-graphics draws, lui-widgets puts it in
+# windows. pugl, which opens the windows, is C, and Objective-C on macOS.
+option(LUI_BUILD_WIDGETS "Build lui-graphics and lui-widgets, the user interface toolkit" ${PROJECT_IS_TOP_LEVEL})
+if(LUI_BUILD_WIDGETS)
+    enable_language(C)
+    if(APPLE)
+        enable_language(OBJC)
+        enable_language(OBJCXX)
+    endif()
+    add_subdirectory(src/graphics)
+    add_subdirectory(src/widgets)
+
+    option(LUI_BUILD_WIDGETS_DEMO "Build the widgets demo" ${PROJECT_IS_TOP_LEVEL})
+    if(LUI_BUILD_WIDGETS_DEMO)
+        add_subdirectory(demo)
+    endif()
+endif()
+
 if(LUI_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
@@ -187,7 +205,29 @@ if(LUI_INSTALL)
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     )
-    install(DIRECTORY include/lui DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    if(LUI_BUILD_WIDGETS)
+        install(DIRECTORY include/lui DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+        install(FILES "${CMAKE_CURRENT_BINARY_DIR}/include/lui/graphics/export.hpp"
+                DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/lui/graphics)
+        install(FILES "${CMAKE_CURRENT_BINARY_DIR}/include/lui/widgets/export.hpp"
+                DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/lui/widgets)
+        set(LUI_WIDGETS_TARGETS lui-graphics lui-widgets)
+        foreach(backend lui-widgets-cairo lui-widgets-opengl)
+            if(TARGET ${backend})
+                list(APPEND LUI_WIDGETS_TARGETS ${backend})
+            endif()
+        endforeach()
+        install(TARGETS ${LUI_WIDGETS_TARGETS} EXPORT lui-targets
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        )
+    else()
+        install(DIRECTORY include/lui DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            PATTERN graphics EXCLUDE
+            PATTERN widgets EXCLUDE
+        )
+    endif()
     install(DIRECTORY modules/ DESTINATION ${CMAKE_INSTALL_DATADIR}/lui/modules)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/include/lui/version.h"
             DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/lui)
@@ -233,6 +273,43 @@ if(LUI_INSTALL)
     endforeach()
     configure_file(cmake/lui.pc.in ${CMAKE_CURRENT_BINARY_DIR}/lui.pc @ONLY)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/lui.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+
+    # pkg-config --cflags --libs lui-widgets, and the same for lui-graphics
+    # and each backend that's built
+    if(LUI_BUILD_WIDGETS)
+        set(LUI_PC_STATIC_CFLAGS "")
+        if(NOT BUILD_SHARED_LIBS)
+            set(LUI_PC_STATIC_CFLAGS " -DLUI_GRAPHICS_STATIC_DEFINE -DLUI_WIDGETS_STATIC_DEFINE")
+        endif()
+        set(LUI_PC_FRAMEWORKS "")
+        set(LUI_PC_X11 "")
+        if(APPLE)
+            set(LUI_PC_FRAMEWORKS " -framework Cocoa -framework CoreGraphics -framework CoreVideo -framework Foundation")
+        elseif(UNIX)
+            set(LUI_PC_X11 " x11 xcursor xext xrandr")
+        endif()
+        function(lui_widgets_pc name description requires requires_private libs_private)
+            set(LUI_PC_NAME ${name})
+            set(LUI_PC_DESCRIPTION ${description})
+            set(LUI_PC_REQUIRES ${requires})
+            set(LUI_PC_REQUIRES_PRIVATE ${requires_private})
+            set(LUI_PC_MODULE_LIBS_PRIVATE ${libs_private})
+            configure_file(cmake/lui-widgets.pc.in ${CMAKE_CURRENT_BINARY_DIR}/${name}.pc @ONLY)
+            install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${name}.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+        endfunction()
+        lui_widgets_pc(lui-graphics "Lui's graphics: colors, shapes, paths, fonts and images" "" "" "")
+        lui_widgets_pc(lui-widgets "Lui's widgets: windows, events and controls" "lui-graphics" "${LUI_PC_X11}" "${LUI_PC_FRAMEWORKS}")
+        if(TARGET lui-widgets-cairo)
+            lui_widgets_pc(lui-widgets-cairo "Lui's widgets, drawn with Cairo" "lui-widgets" " cairo" "")
+        endif()
+        if(TARGET lui-widgets-opengl)
+            if(APPLE)
+                lui_widgets_pc(lui-widgets-opengl "Lui's widgets, drawn with OpenGL" "lui-widgets" "" " -framework OpenGL")
+            else()
+                lui_widgets_pc(lui-widgets-opengl "Lui's widgets, drawn with OpenGL" "lui-widgets" " epoxy gl x11" "")
+            endif()
+        endif()
+    endif()
 
     install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
     install(DIRECTORY LICENSES DESTINATION ${CMAKE_INSTALL_DOCDIR})

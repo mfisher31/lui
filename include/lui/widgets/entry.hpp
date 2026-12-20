@@ -3,19 +3,21 @@
 
 #pragma once
 
-#include <lui/widget.hpp>
+#include <lui/widgets/export.hpp>
+#include <lui/widgets/widget.hpp>
 
 // clang-format off
-namespace lui::detail { class Entry; }
+namespace lui::widgets::detail { class Entry; }
 // clang-format on
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 /** Single line text entry widget 
     @ingroup widgets
-    @headerfile lui/entry.hpp
+    @headerfile lui/widgets/entry.hpp
 */
-class LUI_API Entry : public Widget {
+class LUI_WIDGETS_API Entry : public Widget {
 public:
     Entry();
     virtual ~Entry();
@@ -36,4 +38,4 @@ private:
     void pressed (const Event& ev) override;
 };
 
-} // namespace lui
+} // namespace lui::widgets

@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/image.hpp>
+#include <lui/graphics/image.hpp>
 
 #include "stb/image.hpp"
 
-namespace lui {
+namespace lui::graphics {
 namespace detail {
 static inline bool pixels_valid (const Pixels& pix) {
     return pix.format() != PixelFormat::INVALID && pix.height() > 0 && pix.width() > 0 && pix.stride() > 0;
@@ -34,6 +34,6 @@ bool Image::valid() const noexcept {
     return _pixels != nullptr;
 }
 
-} // namespace lui
+} // namespace lui::graphics
 
 #include "stb/image.ipp"

@@ -9,14 +9,15 @@
 
 #pragma once
 
-#include <lui/lui.h>
+#include <lui/widgets/export.hpp>
 
-#include <lui/graphics.hpp>
-#include <lui/input.hpp>
-#include <lui/view.hpp>
-#include <lui/weak_ref.hpp>
+#include <lui/graphics/graphics.hpp>
+#include <lui/widgets/input.hpp>
+#include <lui/widgets/view.hpp>
+#include <lui/widgets/weak_ref.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 /** @private */
 class Widget;
@@ -24,9 +25,9 @@ class Widget;
 
 /** Base class for all Widgets and Windows.
     @ingroup widgets
-    @headerfile lui/widget.hpp
+    @headerfile lui/widgets/widget.hpp
 */
-class LUI_API Widget {
+class LUI_WIDGETS_API Widget {
 public:
     /** Create a blank Widget */
     Widget();
@@ -254,7 +255,7 @@ protected:
     virtual void children_changed() {}
     virtual void parent_structure_changed() {}
     virtual void parent_size_changed() {}
-    virtual void child_size_changed (Widget* child) { lui::ignore (child); }
+    virtual void child_size_changed (Widget* child) { (void) child; }
 
 private:
     friend class detail::Widget;
@@ -271,6 +272,6 @@ private:
 
 /** A Weak Reference to a Widget. */
 using WidgetRef = WeakRef<Widget>;
-} // namespace lui
+} // namespace lui::widgets
 
 /** @} */

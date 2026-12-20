@@ -1,18 +1,19 @@
 // SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/button.hpp>
+#include <lui/widgets/button.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 
 class Button {
 public:
-    Button (lui::Button& b) : owner (b) {}
+    Button (lui::widgets::Button& b) : owner (b) {}
 
 private:
-    lui::Button& owner;
-    friend class lui::Button;
+    lui::widgets::Button& owner;
+    friend class lui::widgets::Button;
     bool toggled = false;
     bool down = false, over = false;
 
@@ -24,11 +25,11 @@ private:
 
 class TextButton {
 public:
-    TextButton (lui::TextButton& o) : owner (o) {}
+    TextButton (lui::widgets::TextButton& o) : owner (o) {}
 
 private:
-    lui::TextButton& owner;
-    friend class lui::TextButton;
+    lui::widgets::TextButton& owner;
+    friend class lui::widgets::TextButton;
     std::string text;
 };
 
@@ -97,4 +98,4 @@ void TextButton::set_text (const String& text) {
     repaint();
 }
 
-} // namespace lui
+} // namespace lui::widgets

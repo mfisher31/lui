@@ -5,11 +5,11 @@
 
 #include <algorithm>
 
-namespace lui::detail {
+namespace lui::widgets::detail {
 
 template <typename T>
 static inline T limit (const T& v, const T& a, const T& b) {
     return std::min (b, std::max (a, v));
 }
 
-} // namespace lui::detail
+} // namespace lui::widgets::detail

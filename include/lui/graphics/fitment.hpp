@@ -3,18 +3,18 @@
 
 #pragma once
 
-#include <lui/justify.hpp>
-#include <lui/lui.h>
-#include <lui/rectangle.hpp>
-#include <lui/transform.hpp>
+#include <lui/graphics/export.hpp>
+#include <lui/graphics/justify.hpp>
+#include <lui/graphics/rectangle.hpp>
+#include <lui/graphics/transform.hpp>
 
-namespace lui {
+namespace lui::graphics {
 
 /** Flags to use when fitting a rectangle within another. This is an extension 
     to Justify adding options specific to rectangle scale-to-fit logic. The flag
     set starts where Justify leaves off and the two can be mixed.
 */
-struct LUI_API Fitment {
+struct LUI_GRAPHICS_API Fitment {
     using flag_type = int;
 
     /** Makes a fitment. 
@@ -83,4 +83,4 @@ private:
     flag_type _flags { CENTERED };
 };
 
-} // namespace lui
+} // namespace lui::graphics

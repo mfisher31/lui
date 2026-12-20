@@ -3,37 +3,38 @@
 
 #include <iostream>
 
-#include <lui/main.hpp>
-#include <lui/view.hpp>
+#include <lui/widgets/main.hpp>
+#include <lui/widgets/view.hpp>
 
 #if LUI_DEMO_CAIRO
-#    include <lui/cairo.hpp>
+#    include <lui/widgets/cairo.hpp>
 #    define LUI_DEMO_TITLE "LUI Cairo Demo"
 #elif LUI_DEMO_OPENGL
-#    include <lui/opengl.hpp>
+#    include <lui/widgets/opengl.hpp>
 #    define LUI_DEMO_TITLE "LUI OpenGL Demo"
 #elif LUI_DEMO_CG
-#    include <lui/core_graphics.hpp>
+#    include <lui/widgets/core_graphics.hpp>
 #    define LUI_DEMO_TITLE "LUI Core Graphics Demo"
 #elif LUI_DEMO_D2D
-#    include <lui/direct2d.hpp>
+#    include <lui/widgets/direct2d.hpp>
 #    define LUI_DEMO_TITLE "LUI Direct2D Demo"
 #elif LUI_DEMO_GDI
-#    include <lui/gdi.hpp>
+#    include <lui/widgets/gdi.hpp>
 #    define LUI_DEMO_TITLE "LUI GDI Demo"
 #endif
 
 #include "demo.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace demo {
 
 template <class Wgt>
-static int run (lui::Main& context) {
+static int run (lui::widgets::Main& context) {
     try {
         auto content = std::make_unique<Wgt>();
         content->set_name (LUI_DEMO_TITLE);
-        if (auto view = context.elevate (*content, lui::View::RESIZABLE, 0)) {
+        if (auto view = context.elevate (*content, lui::widgets::View::RESIZABLE, 0)) {
             view->set_position ((1920 / 2) - (view->bounds().width / 2),
                                 (1080 / 2) - (view->bounds().height / 2));
         }
@@ -54,7 +55,7 @@ static int run (lui::Main& context) {
 }
 
 } // namespace demo
-} // namespace lui
+} // namespace lui::widgets
 
 #ifdef _WIN32
 #    include <windows.h>
@@ -76,18 +77,18 @@ int WinMain (HINSTANCE hInstance,
     auto clogbuf = std::clog.rdbuf (&dbgbuf);
 
 #    if LUI_DEMO_CAIRO
-    lui::Main context (lui::Mode::PROGRAM, std::make_unique<lui::Cairo>());
+    lui::widgets::Main context (lui::widgets::Mode::PROGRAM, std::make_unique<lui::widgets::Cairo>());
 #    elif LUI_DEMO_VULKAN
-    lui::Main context (lui::Mode::PROGRAM, std::make_unique<lui::Vulkan>());
+    lui::widgets::Main context (lui::widgets::Mode::PROGRAM, std::make_unique<lui::widgets::Vulkan>());
 #    elif LUI_DEMO_D2D
-    lui::Main context (lui::Mode::PROGRAM, std::make_unique<lui::Direct2D>());
+    lui::widgets::Main context (lui::widgets::Mode::PROGRAM, std::make_unique<lui::widgets::Direct2D>());
 #    elif LUI_DEMO_GDI
-    lui::Main context (lui::Mode::PROGRAM, std::make_unique<lui::GDI>());
+    lui::widgets::Main context (lui::widgets::Mode::PROGRAM, std::make_unique<lui::widgets::GDI>());
 #    else
-    lui::Main context (lui::Mode::PROGRAM, std::make_unique<lui::OpenGL>());
+    lui::widgets::Main context (lui::widgets::Mode::PROGRAM, std::make_unique<lui::widgets::OpenGL>());
 #    endif
 
-    auto ret = lui::demo::run<lui::demo::Content> (context);
+    auto ret = lui::widgets::demo::run<lui::widgets::demo::Content> (context);
 
     std::clog.rdbuf (clogbuf);
     return ret;
@@ -95,12 +96,12 @@ int WinMain (HINSTANCE hInstance,
 #else
 int main (int argc, char** argv) {
 #    if LUI_DEMO_CAIRO
-    lui::Main context (lui::Mode::PROGRAM, std::make_unique<lui::Cairo>());
+    lui::widgets::Main context (lui::widgets::Mode::PROGRAM, std::make_unique<lui::widgets::Cairo>());
 #    elif LUI_DEMO_CG
-    lui::Main context (lui::Mode::PROGRAM, std::make_unique<lui::CoreGraphics>());
+    lui::widgets::Main context (lui::widgets::Mode::PROGRAM, std::make_unique<lui::widgets::CoreGraphics>());
 #    else
-    lui::Main context (lui::Mode::PROGRAM, std::make_unique<lui::OpenGL>());
+    lui::widgets::Main context (lui::widgets::Mode::PROGRAM, std::make_unique<lui::widgets::OpenGL>());
 #    endif
-    return lui::demo::run<lui::demo::Content> (context);
+    return lui::widgets::demo::run<lui::widgets::demo::Content> (context);
 }
 #endif

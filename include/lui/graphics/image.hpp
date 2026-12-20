@@ -3,13 +3,13 @@
 
 #pragma once
 
+#include <lui/graphics/export.hpp>
 #include <memory>
 #include <string_view>
 
-#include <lui/lui.h>
-#include <lui/rectangle.hpp>
+#include <lui/graphics/rectangle.hpp>
 
-namespace lui {
+namespace lui::graphics {
 
 /** Format for a single pixel. */
 enum class PixelFormat {
@@ -29,9 +29,9 @@ enum class PixelFormat {
 
 /** Pixel data
     @ingroup graphics
-    @headerfile lui/path.hpp
+    @headerfile lui/graphics/path.hpp
 */
-class LUI_API Pixels {
+class LUI_GRAPHICS_API Pixels {
 public:
     virtual ~Pixels() = default;
 
@@ -48,9 +48,9 @@ public:
 
 /** An image
     @ingroup graphics
-    @headerfile lui/path.hpp
+    @headerfile lui/graphics/path.hpp
 */
-class LUI_API Image {
+class LUI_GRAPHICS_API Image {
 public:
     Image() = default;
     Image& operator= (const Image& o) {
@@ -82,4 +82,4 @@ private:
     std::shared_ptr<Pixels> _pixels;
 };
 
-} // namespace lui
+} // namespace lui::graphics

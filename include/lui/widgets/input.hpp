@@ -3,16 +3,16 @@
 
 #pragma once
 
+#include <lui/widgets/export.hpp>
 #include <sstream>
 #include <string>
 #include <vector>
 
-#include <lui/lui.h>
+#include <lui/graphics/graphics.hpp> // point
+#include <lui/widgets/weak_ref.hpp>
 
-#include <lui/graphics.hpp> // point
-#include <lui/weak_ref.hpp>
-
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 class Main;
 class View;
@@ -20,15 +20,15 @@ class Widget;
 
 /** Alias for Modifier flags
     @ingroup widgets
-    @headerfile lui/input.hpp
+    @headerfile lui/widgets/input.hpp
 */
 using ModifierFlags = uint32_t;
 
 /** Modifier keys
     @ingroup widgets
-    @headerfile lui/input.hpp
+    @headerfile lui/widgets/input.hpp
 */
-class LUI_API Modifier final {
+class LUI_WIDGETS_API Modifier final {
 public:
     enum Flag : ModifierFlags {
         NONE  = 0u,
@@ -122,9 +122,9 @@ private:
 
 /** A KeyPress event
     @ingroup widgets
-    @headerfile lui/input.hpp
+    @headerfile lui/widgets/input.hpp
  */
-class LUI_API KeyEvent {
+class LUI_WIDGETS_API KeyEvent {
 public:
     KeyEvent() {}
     KeyEvent (int key) : _key (key) {}
@@ -160,10 +160,10 @@ private:
 };
 
 /** A KeyPress event
-    @headerfile lui/input.hpp
+    @headerfile lui/widgets/input.hpp
     @ingroup widgets
 */
-class LUI_API TextEvent {
+class LUI_WIDGETS_API TextEvent {
 public:
     TextEvent() : character (0) {}
     TextEvent (const char* txt, Modifier m)
@@ -179,7 +179,7 @@ public:
 /** An event type sent about user input.
     @ingroup widgets
 */
-struct LUI_API Event final {
+struct LUI_WIDGETS_API Event final {
     /** Position of the input when the event occured (high res) */
     const Point<float> pos;
 
@@ -261,4 +261,4 @@ private:
     Event& operator= (const Event& o);
 };
 
-} // namespace lui
+} // namespace lui::widgets

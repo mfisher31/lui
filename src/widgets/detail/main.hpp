@@ -8,14 +8,15 @@
 #define PUGL_DISABLE_DEPRECATED
 #include <pugl/pugl.h>
 
-#include <lui/button.hpp>
-#include <lui/main.hpp>
-#include <lui/slider.hpp>
-#include <lui/view.hpp>
+#include <lui/widgets/button.hpp>
+#include <lui/widgets/main.hpp>
+#include <lui/widgets/slider.hpp>
+#include <lui/widgets/view.hpp>
 
 #include "detail/view.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 
 static inline PuglWorldType world_type (Mode mode) {
@@ -32,8 +33,8 @@ static inline PuglWorldFlags world_flags() {
 
 class Main {
 public:
-    Main (lui::Main& o, const Mode m, std::unique_ptr<lui::Backend> b);
-    std::unique_ptr<lui::View> create_view (lui::Widget& widget, ViewFlags flags, uintptr_t parent);
+    Main (lui::widgets::Main& o, const Mode m, std::unique_ptr<lui::widgets::Backend> b);
+    std::unique_ptr<lui::widgets::View> create_view (lui::widgets::Widget& widget, ViewFlags flags, uintptr_t parent);
 
     bool running() const noexcept {
         return first_loop_called
@@ -44,16 +45,16 @@ public:
     bool loop (double timeout);
 
 private:
-    friend class lui::Main;
-    friend class lui::View;
+    friend class lui::widgets::Main;
+    friend class lui::widgets::View;
     friend class detail::View;
 
-    lui::Main& owner;
+    lui::widgets::Main& owner;
     const Mode mode;
     PuglWorld* world { nullptr };
-    std::unique_ptr<lui::Backend> backend;
-    std::vector<lui::View*> views;
-    std::unique_ptr<lui::Style> style;
+    std::unique_ptr<lui::widgets::Backend> backend;
+    std::vector<lui::widgets::View*> views;
+    std::unique_ptr<lui::widgets::Style> style;
     bool quit_flag { false };
     std::atomic<int> exit_code { 0 };
 
@@ -62,4 +63,4 @@ private:
 };
 
 } // namespace detail
-} // namespace lui
+} // namespace lui::widgets

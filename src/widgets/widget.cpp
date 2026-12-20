@@ -5,14 +5,15 @@
 #include <cassert>
 #include <iostream>
 
-#include <lui/main.hpp>
-#include <lui/style.hpp>
-#include <lui/widget.hpp>
+#include <lui/widgets/main.hpp>
+#include <lui/widgets/style.hpp>
+#include <lui/widgets/widget.hpp>
 
 #include "detail/view.hpp"
 #include "detail/widget.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 namespace detail {
 void Widget::grab_focus() {
@@ -92,7 +93,7 @@ void Widget::notify_moved_resized (bool was_moved, bool was_resized) {
     };
 }
 
-bool Widget::clip_widgets_blocking (const lui::Widget& w,
+bool Widget::clip_widgets_blocking (const lui::widgets::Widget& w,
                                     Graphics& g,
                                     const Rectangle<int> cr,
                                     Point<int> delta) {
@@ -121,12 +122,12 @@ bool Widget::clip_widgets_blocking (const lui::Widget& w,
     return nclips > 0;
 }
 
-void Widget::render_child (lui::Widget& cw, Graphics& g) {
+void Widget::render_child (lui::widgets::Widget& cw, Graphics& g) {
     g.translate (cw.pos());
     cw.render (g);
 }
 
-void Widget::render_all (lui::Widget& widget, Graphics& g) {
+void Widget::render_all (lui::widgets::Widget& widget, Graphics& g) {
     auto& impl = *widget.impl;
     auto cb    = g.last_clip();
 
@@ -408,4 +409,4 @@ bool Widget::contains (Point<float> pt) const noexcept {
     return impl->bounds.at (0, 0).as<float>().contains (pt);
 }
 
-} // namespace lui
+} // namespace lui::widgets

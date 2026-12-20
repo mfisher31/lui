@@ -3,12 +3,12 @@
 
 #pragma once
 
-namespace lui {
+namespace lui::widgets {
 
 /** A range of two values
     E.g. min and max with some conversion helpers
     @ingroup widgets
-    @headerfile lui/slider.hpp
+    @headerfile lui/widgets/slider.hpp
     @tparam Val the value type
  */
 template <typename Val>
@@ -50,4 +50,4 @@ public:
     bool operator!= (const Range& o) const noexcept { return min != o.min || max != o.max; }
 };
 
-} // namespace lui
+} // namespace lui::widgets

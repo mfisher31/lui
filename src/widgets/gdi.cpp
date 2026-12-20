@@ -24,9 +24,9 @@
 #include <gdiplus.h>
 // clang-format on
 
-#include <lui/gdi.hpp>
-#include <lui/graphics.hpp>
-#include <lui/widget.hpp>
+#include <lui/graphics/graphics.hpp>
+#include <lui/widgets/gdi.hpp>
+#include <lui/widgets/widget.hpp>
 
 #include "pugl/src/stub.h"
 
@@ -36,7 +36,8 @@ extern "C" {
 const PuglBackend* puglGdiBackend();
 }
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace gdi {
 
 class Context : public DrawingContext {
@@ -70,7 +71,7 @@ public:
         Gdiplus::GdiplusShutdown (gdiplusToken);
     }
 
-    bool begin_frame (HDC _dc, lui::Bounds bounds) {
+    bool begin_frame (HDC _dc, lui::graphics::Bounds bounds) {
         dc         = _dc;
         state      = {};
         state.font = Font (14.0f);
@@ -398,10 +399,10 @@ private:
     std::vector<Gdiplus::GraphicsState> graphics_states;
 };
 
-class View : public lui::View {
+class View : public lui::widgets::View {
 public:
     View (Main& m, Widget& w)
-        : lui::View (m, w) {
+        : lui::widgets::View (m, w) {
         set_backend ((uintptr_t) puglGdiBackend());
         set_view_hint (PUGL_DOUBLE_BUFFER, PUGL_TRUE);
         set_view_hint (PUGL_RESIZABLE, PUGL_TRUE);
@@ -448,15 +449,15 @@ public:
     }
 
 private:
-    using Parent = lui::View;
+    using Parent = lui::widgets::View;
     PuglView* _view { nullptr };
     std::unique_ptr<Context> _context;
 };
 
 } // namespace gdi
 
-std::unique_ptr<lui::View> GDI::create_view (Main& c, Widget& w) {
+std::unique_ptr<lui::widgets::View> GDI::create_view (Main& c, Widget& w) {
     return std::make_unique<gdi::View> (c, w);
 }
 
-} // namespace lui
+} // namespace lui::widgets

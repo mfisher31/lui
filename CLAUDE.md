@@ -28,7 +28,11 @@ python3 scripts/format.py    # clang-format src/; run before committing
 - `include/lui/`: the public API for hosts, such as `lui::State`
 - `src/`: the implementation: scanner, parser, resolver, type checker, syntax tree, state, garbage collector, tree-walking interpreter, compiler
 - `src/runtime/`: the runtime library built into every compiled program
-- `tests/`: GoogleTest, one file per component
+- `include/lui/graphics/`, `src/graphics/`: `lui-graphics`, in `lui::graphics`: colors, shapes, paths, fonts, images and drawing
+- `include/lui/widgets/`, `src/widgets/`: `lui-widgets`, in `lui::widgets`: windows, events and widgets, and the Cairo and OpenGL backends. `LUI_BUILD_WIDGETS` builds both
+- `src/widgets/pugl/`, `src/widgets/nanovg/`, `src/graphics/stb/stb_*.h`: libraries copied in from elsewhere: leave them as they are
+- `tests/`: GoogleTest, one file per component; `tests/widgets/` tests the toolkit
+- `demo/`: the widgets demo, one program for each backend
 - `examples/`: one folder per example, each a `main.lui` and the `expected.txt` it prints; ctest runs and compiles each
 - `docs/`: Sphinx with MyST Markdown
 - `editors/vscode/`: syntax highlighting

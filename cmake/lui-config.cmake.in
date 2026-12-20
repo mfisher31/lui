@@ -2,9 +2,25 @@
 # SPDX-License-Identifier: ISC
 
 # find_package(lui) reads this. It gives the target lui::lui: link it to
-# embed Lui, and its headers are found as <lui/state.hpp>.
+# embed Lui, and its headers are found as <lui/state.hpp>. When Lui was
+# built with its user interface toolkit, it also gives lui::graphics,
+# lui::widgets, and lui::widgets-cairo and lui::widgets-opengl when those
+# were built.
 
 @PACKAGE_INIT@
+
+# What lui-widgets links to, which a program linking a static lui-widgets
+# links to as well
+if(@LUI_BUILD_WIDGETS@)
+    include(CMakeFindDependencyMacro)
+    find_dependency(Threads)
+    if(UNIX AND NOT APPLE)
+        find_dependency(X11 COMPONENTS Xcursor Xext Xrandr)
+        if(@LUI_WIDGETS_OPENGL@)
+            find_dependency(OpenGL)
+        endif()
+    endif()
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/lui-targets.cmake")
 check_required_components(lui)

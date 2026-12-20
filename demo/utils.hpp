@@ -5,7 +5,7 @@
 
 #include <vector>
 
-namespace lui {
+namespace lui::widgets {
 namespace demo {
 
 template <class Wgt>
@@ -17,4 +17,4 @@ static inline void delete_widgets (std::vector<Wgt*>& vec) {
 }
 
 } // namespace demo
-} // namespace lui
+} // namespace lui::widgets

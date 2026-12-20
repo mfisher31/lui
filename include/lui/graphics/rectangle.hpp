@@ -5,15 +5,15 @@
 
 #include <algorithm>
 
-#include <lui/point.hpp>
-#include <lui/string.hpp>
+#include <lui/graphics/point.hpp>
+#include <lui/graphics/string.hpp>
 
-namespace lui {
+namespace lui::graphics {
 
 /** A rectangle. x y width height.
     @tparam Val the value type of this rectangle.
     @ingroup graphics
-    @headerfile lui/rectangle.hpp
+    @headerfile lui/graphics/rectangle.hpp
 */
 template <typename Val>
 struct Rectangle {
@@ -305,8 +305,8 @@ struct Rectangle {
 /** Bounds alias Rectangle<int>
     @see Rectangle
     @ingroup graphics
-    @headerfile lui/graphics.hpp
+    @headerfile lui/graphics/graphics.hpp
 */
 using Bounds = Rectangle<int>;
 
-} // namespace lui
+} // namespace lui::graphics

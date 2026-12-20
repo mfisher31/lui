@@ -3,12 +3,13 @@
 
 #include <algorithm>
 
-#include <lui/dial.hpp>
-#include <lui/path.hpp>
+#include <lui/graphics/path.hpp>
+#include <lui/widgets/dial.hpp>
 
 #include "detail/util.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 
 class Dial::Impl {
 public:
@@ -55,4 +56,4 @@ void Dial::drag (const Event& ev) {
         set_value (new_pos, Notify::SYNC);
     }
 }
-} // namespace lui
+} // namespace lui::widgets

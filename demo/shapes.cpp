@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2019 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/path.hpp>
+#include <lui/graphics/path.hpp>
 
 #include "demo.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace demo {
 
 class Shapes : public DemoWidget {
@@ -62,4 +63,4 @@ std::unique_ptr<Widget> create_shapes_demo() {
 }
 
 } // namespace demo
-} // namespace lui
+} // namespace lui::widgets

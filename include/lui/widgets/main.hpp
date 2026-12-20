@@ -4,15 +4,15 @@
 #pragma once
 
 #include <cstdint>
+#include <lui/widgets/export.hpp>
 #include <memory>
 #include <string>
 
-#include <lui/lui.h>
+#include <lui/widgets/context.hpp>
+#include <lui/widgets/view.hpp>
 
-#include <lui/context.hpp>
-#include <lui/view.hpp>
-
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 class Backend;
 class Style;
 class Widget;
@@ -25,7 +25,7 @@ class Widget;
 /** The running mode type of a UI context. 
     @see Main
     @ingroup widgets
-    @headerfile lui/main.hpp
+    @headerfile lui/widgets/main.hpp
  */
 enum class Mode {
     PROGRAM = 0, ///< Standalone application
@@ -35,9 +35,9 @@ enum class Mode {
 /** The context in which a UI or GUI app is running.
     Can create views and run the event loop
     @ingroup widgets
-    @headerfile lui/main.hpp
+    @headerfile lui/widgets/main.hpp
  */
-class LUI_API Main : public Context {
+class LUI_WIDGETS_API Main : public Context {
 public:
     enum Status : int {
         RUNNING = 0,
@@ -138,14 +138,15 @@ private:
     friend class detail::View;
 
     std::unique_ptr<detail::Main> impl;
-    LUI_DISABLE_COPY (Main)
+    Main (const Main&)            = delete;
+    Main& operator= (const Main&) = delete;
 };
 
 /** Backend implementation.
-    @headerfile lui/main.hpp
+    @headerfile lui/widgets/main.hpp
     @ingroup widgets
  */
-class LUI_API Backend {
+class LUI_WIDGETS_API Backend {
 public:
     Backend()          = delete;
     virtual ~Backend() = default;
@@ -166,7 +167,8 @@ protected:
 
 private:
     std::string _name;
-    LUI_DISABLE_COPY (Backend)
+    Backend (const Backend&)            = delete;
+    Backend& operator= (const Backend&) = delete;
 };
 
-} // namespace lui
+} // namespace lui::widgets

@@ -50,3 +50,7 @@ gtest_discover_tests(lui-tests)
 add_executable(lui-host-tests state_test.cpp)
 target_link_libraries(lui-host-tests PRIVATE lui-core lui-warnings GTest::gtest_main)
 gtest_discover_tests(lui-host-tests)
+
+if(LUI_BUILD_WIDGETS)
+    add_subdirectory(widgets)
+endif()

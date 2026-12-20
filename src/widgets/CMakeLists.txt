@@ -1,38 +1,42 @@
-
 # SPDX-FileCopyrightText: 2026 Michael Fisher
 # SPDX-License-Identifier: ISC
 
-set(RES_FONTS
-    res/Roboto-Regular.ttf
-    res/Roboto-Bold.ttf
-    res/Roboto-Light.ttf
-)
+# lui-widgets: windows, events, and the widgets drawn in them, on pugl. It
+# draws with the platform's own graphics: Core Graphics on macOS, Direct2D
+# and GDI on Windows. lui-widgets-cairo and lui-widgets-opengl add Cairo and
+# OpenGL. CMake projects use them as lui::widgets, lui::widgets-cairo and
+# lui::widgets-opengl.
 
-set(RES_GENERATED)
-foreach(font ${RES_FONTS})
-    get_filename_component(font_name ${font} NAME_WE)
-    set(output "${CMAKE_CURRENT_BINARY_DIR}/${font_name}.h")
+find_package(Threads REQUIRED)
+if(UNIX AND NOT APPLE)
+    find_package(X11 REQUIRED COMPONENTS Xcursor Xext Xrandr)
+endif()
+
+# Roboto, for the backends that have no system font to fall back on
+set(LUI_WIDGETS_GENERATED ${CMAKE_CURRENT_BINARY_DIR}/generated)
+set(LUI_WIDGETS_FONTS)
+foreach(font Roboto-Regular Roboto-Bold)
+    string(REPLACE "-" "_" name "${font}_ttf")
     add_custom_command(
-        OUTPUT ${output}
-        COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/scripts/bin2c.py"
-                ${CMAKE_CURRENT_SOURCE_DIR}/${font} ${output} ${CMAKE_CURRENT_SOURCE_DIR}/${font}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${font}
-        COMMENT "Generating ${font_name}.h"
+        OUTPUT ${LUI_WIDGETS_GENERATED}/${font}.h
+        COMMAND ${CMAKE_COMMAND}
+            -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/res/${font}.ttf
+            -DOUTPUT=${LUI_WIDGETS_GENERATED}/${font}.h
+            -DNAME=${name}
+            -P ${PROJECT_SOURCE_DIR}/cmake/embed_binary.cmake
+        DEPENDS res/${font}.ttf ${PROJECT_SOURCE_DIR}/cmake/embed_binary.cmake
+        COMMENT "Embedding ${font}"
+        VERBATIM
     )
-    list(APPEND RES_GENERATED ${output})
+    list(APPEND LUI_WIDGETS_FONTS ${LUI_WIDGETS_GENERATED}/${font}.h)
 endforeach()
 
-# Main library sources
-set(LIBLUI_SOURCES
+add_library(lui-widgets
     button.cpp
     dial.cpp
     embed.cpp
     entry.cpp
-    font.cpp
-    graphics.cpp
-    image.cpp
     main.cpp
-    fitment.cpp
     ranged.cpp
     slider.cpp
     style.cpp
@@ -41,255 +45,142 @@ set(LIBLUI_SOURCES
     pugl/src/common.c
     pugl/src/internal.c
 )
-
-# Platform-specific sources and options
 if(APPLE)
-    list(APPEND LIBLUI_SOURCES 
+    target_sources(lui-widgets PRIVATE
         core_graphics.cpp
         embed_mac.mm
         mac_cg.m
-        pugl/src/mac.m)
-    set_source_files_properties(
-        mac_cg.m
         pugl/src/mac.m
-        pugl/src/mac_cairo.m 
-        pugl/src/mac_gl.m PROPERTIES
-            COMPILE_FLAGS "-Wno-deprecated")
-elseif(UNIX AND NOT APPLE)
-    list(APPEND LIBLUI_SOURCES 
-        embed_x11.cpp
-        pugl/src/x11.c)
+    )
+    # pugl uses AppKit calls that newer SDKs deprecate
+    set_source_files_properties(mac_cg.m pugl/src/mac.m pugl/src/mac_cairo.m pugl/src/mac_gl.m
+        PROPERTIES COMPILE_OPTIONS -Wno-deprecated-declarations)
+    target_link_libraries(lui-widgets PRIVATE "-framework CoreVideo" "-framework Foundation")
 elseif(WIN32)
-    list(APPEND LIBLUI_SOURCES 
-        embed_win32.cpp
+    target_sources(lui-widgets PRIVATE
         direct2d.cpp
-        win_direct2d.cpp
+        embed_win32.cpp
         gdi.cpp
+        win_direct2d.cpp
         win_gdi.c
-        pugl/src/win.c)
-endif()
-
-# Create the main library
-add_library(lui-${LUI_ABI_VERSION}
-    ${LIBLUI_SOURCES}
-    ${RES_GENERATED}
-)
-
-# Set properties
-set_target_properties(lui-${LUI_ABI_VERSION} PROPERTIES
-    VERSION ${PROJECT_VERSION}
-    SOVERSION ${LUI_ABI_VERSION}
-    CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN ON
-)
-
-# Add compile definitions
-target_compile_definitions(lui-${LUI_ABI_VERSION}
-    PRIVATE
-        LUI_BUILD
-        PUGL_STATIC
-    PUBLIC
-        $<$<PLATFORM_ID:Windows>:LUI_STATIC>
-)
-
-# Include directories
-target_include_directories(lui-${LUI_ABI_VERSION} PUBLIC
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
-    $<INSTALL_INTERFACE:include>
-)
-
-# Include pugl from subproject and nanovg sources
-target_include_directories(lui-${LUI_ABI_VERSION} PRIVATE
-    ${PROJECT_SOURCE_DIR}/src/pugl/include
-    ${CMAKE_CURRENT_BINARY_DIR})
-
-# Link dependencies
-target_include_directories(lui-${LUI_ABI_VERSION} PRIVATE)
-target_link_directories(lui-${LUI_ABI_VERSION} PRIVATE)
-target_link_libraries(lui-${LUI_ABI_VERSION} 
-    PRIVATE Threads::Threads)
-
-# X11 support for Linux
-if(UNIX AND NOT APPLE)
-    target_compile_options(lui-${LUI_ABI_VERSION} PRIVATE -fPIC)
-    target_link_libraries(lui-${LUI_ABI_VERSION} 
-        PRIVATE 
-            X11::X11 
-            X11::Xcursor
-            X11::Xext
-            X11::Xrandr)
-    # Xsync is optional, may not be available on all systems
+        pugl/src/win.c
+        ${LUI_WIDGETS_FONTS}
+    )
+    target_link_libraries(lui-widgets PRIVATE d2d1 dwmapi dwrite gdi32 gdiplus user32 uuid)
+else()
+    target_sources(lui-widgets PRIVATE embed_x11.cpp pugl/src/x11.c)
+    target_link_libraries(lui-widgets PRIVATE X11::X11 X11::Xcursor X11::Xext X11::Xrandr)
     if(TARGET X11::Xsync)
-        target_link_libraries(lui-${LUI_ABI_VERSION} PRIVATE X11::Xsync)
+        target_link_libraries(lui-widgets PRIVATE X11::Xsync)
     endif()
 endif()
 
-# Apple frameworks
-if(APPLE)
-    target_link_libraries(lui-${LUI_ABI_VERSION} 
-        PUBLIC
-            "-framework Foundation"
-            "-framework CoreVideo"
-            "-framework CoreGraphics"
-            "-framework Cocoa"
-    )
+add_library(lui::widgets ALIAS lui-widgets)
+include(GenerateExportHeader)
+generate_export_header(lui-widgets
+    BASE_NAME LUI_WIDGETS
+    EXPORT_MACRO_NAME LUI_WIDGETS_API
+    EXPORT_FILE_NAME ${PROJECT_BINARY_DIR}/include/lui/widgets/export.hpp
+)
+if(NOT BUILD_SHARED_LIBS)
+    target_compile_definitions(lui-widgets PUBLIC LUI_WIDGETS_STATIC_DEFINE)
 endif()
-
-# Windows Direct2D libraries
-if(WIN32)
-    target_link_libraries(lui-${LUI_ABI_VERSION}
-        PRIVATE
-            uuid
-            d2d1
-            dwrite
-            dwmapi
-            gdi32
-            gdiplus
-            user32
-    )
-endif()
-
-# Install just the main library for now
-install(TARGETS lui-${LUI_ABI_VERSION}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+target_link_libraries(lui-widgets
+    PUBLIC lui-graphics
+    PRIVATE Threads::Threads
 )
 
-# Generate and install pkg-config file for main library
-configure_file(
-    ${CMAKE_SOURCE_DIR}/lui.pc.in
-    ${CMAKE_BINARY_DIR}/lui-${LUI_ABI_VERSION}.pc
-    @ONLY
-)
-install(FILES ${CMAKE_BINARY_DIR}/lui-${LUI_ABI_VERSION}.pc
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
-)
-
-function(lui_add_backend tgt)
-    set_target_properties(${tgt} PROPERTIES
+# Settings each library here shares: the backends are built on the
+# internals of lui-widgets and pugl
+function(lui_widgets_library target export_name)
+    set_target_properties(${target} PROPERTIES
+        EXPORT_NAME ${export_name}
         VERSION ${PROJECT_VERSION}
-        SOVERSION ${LUI_ABI_VERSION}
+        SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
+        POSITION_INDEPENDENT_CODE ON
     )
-
-    target_compile_definitions(${tgt} PRIVATE 
-        PUGL_STATIC 
-        LUI_BUILD
-    )
-
-    target_include_directories(${tgt}
+    target_compile_definitions(${target} PRIVATE PUGL_STATIC)
+    target_include_directories(${target}
         PRIVATE
-            ${PROJECT_SOURCE_DIR}/src/pugl/include
-            $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src>
-        PUBLIC
-            $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include>
-            $<INSTALL_INTERFACE:include>
-            ${CAIRO_INCLUDE_DIRS}
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/pugl/include
+            ${LUI_WIDGETS_GENERATED}
     )
-
-    target_link_libraries(${tgt} PUBLIC lui-${LUI_ABI_VERSION})
-
-    if(UNIX AND NOT APPLE)
-        target_compile_options(${tgt} PRIVATE -fPIC)
+    target_link_libraries(${target} PRIVATE $<BUILD_INTERFACE:lui-warnings>)
+    if(APPLE)
+        # pugl's views are AppKit views
+        target_link_libraries(${target} PRIVATE "-framework Cocoa" "-framework CoreGraphics")
     endif()
-
-    install(TARGETS ${tgt}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    )
 endfunction()
+lui_widgets_library(lui-widgets widgets)
 
-if(NOT WIN32)
-    # OpenGL/NanoVG Backend
-    add_library(lui-gl-${LUI_ABI_VERSION}
+# Cairo, where it's installed
+find_package(PkgConfig QUIET)
+if(PKG_CONFIG_FOUND)
+    pkg_check_modules(LUI_CAIRO QUIET cairo>=1.16.0)
+endif()
+option(LUI_WIDGETS_CAIRO "Build lui-widgets-cairo, which draws with Cairo" ${LUI_CAIRO_FOUND})
+if(LUI_WIDGETS_CAIRO)
+    if(NOT LUI_CAIRO_FOUND)
+        message(FATAL_ERROR "LUI_WIDGETS_CAIRO needs Cairo 1.16 or later, found with pkg-config")
+    endif()
+    add_library(lui-widgets-cairo cairo.cpp)
+    add_library(lui::widgets-cairo ALIAS lui-widgets-cairo)
+    if(APPLE)
+        target_sources(lui-widgets-cairo PRIVATE pugl/src/mac_cairo.m)
+    elseif(WIN32)
+        target_sources(lui-widgets-cairo PRIVATE pugl/src/win_cairo.c)
+    else()
+        target_sources(lui-widgets-cairo PRIVATE pugl/src/x11_cairo.c)
+    endif()
+    lui_widgets_library(lui-widgets-cairo widgets-cairo)
+    target_include_directories(lui-widgets-cairo PRIVATE ${LUI_CAIRO_INCLUDE_DIRS})
+    target_link_libraries(lui-widgets-cairo
+        PUBLIC lui-widgets
+        PRIVATE ${LUI_CAIRO_LINK_LIBRARIES}
+    )
+endif()
+
+# OpenGL, drawn with NanoVG. On Linux, libepoxy loads OpenGL's functions.
+set(LUI_OPENGL_FOUND OFF)
+if(APPLE)
+    set(LUI_OPENGL_FOUND ON)
+elseif(UNIX AND PKG_CONFIG_FOUND)
+    pkg_check_modules(LUI_EPOXY QUIET epoxy)
+    find_package(OpenGL QUIET)
+    if(LUI_EPOXY_FOUND AND OpenGL_FOUND)
+        set(LUI_OPENGL_FOUND ON)
+    endif()
+endif()
+option(LUI_WIDGETS_OPENGL "Build lui-widgets-opengl, which draws with OpenGL" ${LUI_OPENGL_FOUND})
+if(LUI_WIDGETS_OPENGL)
+    if(NOT LUI_OPENGL_FOUND)
+        message(FATAL_ERROR "LUI_WIDGETS_OPENGL needs macOS, or OpenGL and libepoxy on Linux")
+    endif()
+    add_library(lui-widgets-opengl
         nanovg.cpp
         nanovglib.cpp
         opengl.cpp
-        ${RES_GENERATED}
+        ${LUI_WIDGETS_FONTS}
     )
-
+    add_library(lui::widgets-opengl ALIAS lui-widgets-opengl)
+    lui_widgets_library(lui-widgets-opengl widgets-opengl)
+    # NanoVG reads fonts and images with the stb headers lui-graphics has
+    target_include_directories(lui-widgets-opengl PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/nanovg
+        ${PROJECT_SOURCE_DIR}/src/graphics
+    )
+    target_link_libraries(lui-widgets-opengl PUBLIC lui-widgets)
     if(APPLE)
-        target_sources(lui-gl-${LUI_ABI_VERSION} PRIVATE
-            pugl/src/mac_gl.m)
-        target_link_libraries(lui-gl-${LUI_ABI_VERSION} 
-            PRIVATE "-framework OpenGL")
-        target_compile_definitions(lui-gl-${LUI_ABI_VERSION} PRIVATE NANOVG_GL2)
-    elseif(UNIX AND NOT APPLE)
-        # Linux: use libepoxy for OpenGL function loading
-        target_sources(lui-gl-${LUI_ABI_VERSION} PRIVATE
-            pugl/src/x11_gl.c)
-        if(LIBEPOXY_FOUND)
-            target_link_libraries(lui-gl-${LUI_ABI_VERSION} 
-                PRIVATE ${LIBEPOXY_LIBRARIES} GL X11)
-            target_include_directories(lui-gl-${LUI_ABI_VERSION} 
-                PRIVATE ${LIBEPOXY_INCLUDE_DIRS})
-            target_compile_definitions(lui-gl-${LUI_ABI_VERSION} PRIVATE NANOVG_GL3)
-        else()
-            message(FATAL_ERROR "libepoxy not found - required for OpenGL backend on Linux")
-        endif()
+        target_sources(lui-widgets-opengl PRIVATE pugl/src/mac_gl.m)
+        target_compile_definitions(lui-widgets-opengl PRIVATE NANOVG_GL2)
+        target_link_libraries(lui-widgets-opengl PRIVATE "-framework OpenGL")
+    else()
+        target_sources(lui-widgets-opengl PRIVATE pugl/src/x11_gl.c)
+        target_compile_definitions(lui-widgets-opengl PRIVATE NANOVG_GL3)
+        target_include_directories(lui-widgets-opengl PRIVATE ${LUI_EPOXY_INCLUDE_DIRS})
+        target_link_libraries(lui-widgets-opengl PRIVATE ${LUI_EPOXY_LINK_LIBRARIES} OpenGL::GL X11::X11)
     endif()
-
-    lui_add_backend(lui-gl-${LUI_ABI_VERSION})
-    target_include_directories(lui-gl-${LUI_ABI_VERSION} 
-        PRIVATE
-            ${CMAKE_CURRENT_BINARY_DIR}
-            ${CMAKE_CURRENT_SOURCE_DIR}/nanovg)
-
-    # Generate and install pkg-config file for OpenGL backend
-    configure_file(
-        ${CMAKE_SOURCE_DIR}/lui-gl.pc.in
-        ${CMAKE_BINARY_DIR}/lui-gl-${LUI_ABI_VERSION}.pc
-        @ONLY
-    )
-    install(FILES ${CMAKE_BINARY_DIR}/lui-gl-${LUI_ABI_VERSION}.pc
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
-    )
-endif()
-
-# Cairo Backend
-if(CAIRO_FOUND)
-    add_library(lui-cairo-${LUI_ABI_VERSION}
-        cairo.cpp)
-    
-    lui_add_backend(lui-cairo-${LUI_ABI_VERSION})
-    
-    target_include_directories(lui-cairo-${LUI_ABI_VERSION} 
-        PRIVATE ${CAIRO_INCLUDE_DIRS})
-    target_link_directories(lui-cairo-${LUI_ABI_VERSION}
-        PRIVATE ${CAIRO_LIBRARY_DIRS})
-    target_link_libraries(lui-cairo-${LUI_ABI_VERSION}
-        PUBLIC lui-${LUI_ABI_VERSION})
-    target_link_libraries(lui-cairo-${LUI_ABI_VERSION}
-        PRIVATE ${CAIRO_LIBRARIES})
-    
-    # Platform-specific Cairo libraries
-    if(APPLE)
-        target_sources(lui-cairo-${LUI_ABI_VERSION}  PRIVATE pugl/src/mac_cairo.m)
-        target_link_libraries(lui-cairo-${LUI_ABI_VERSION} PRIVATE
-            "-framework CoreGraphics"
-        )
-    elseif(UNIX AND NOT APPLE)
-        target_sources(lui-cairo-${LUI_ABI_VERSION}  PRIVATE pugl/src/x11_cairo.c)
-    elseif(WIN32)
-        target_sources(lui-cairo-${LUI_ABI_VERSION}  PRIVATE pugl/src/win_cairo.c)
-        target_link_libraries(lui-cairo-${LUI_ABI_VERSION} PRIVATE gdi32)
-    endif()
-    
-    message(STATUS "Cairo backend enabled - building lui-cairo-${LUI_ABI_VERSION}")
-    
-    # Generate and install pkg-config file for Cairo backend
-    configure_file(
-        ${PROJECT_SOURCE_DIR}/lui-cairo.pc.in
-        ${PROJECT_BINARY_DIR}/lui-cairo-${LUI_ABI_VERSION}.pc
-        @ONLY
-    )
-    install(FILES ${CMAKE_BINARY_DIR}/lui-cairo-${LUI_ABI_VERSION}.pc
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
-    )
-else()
-    message(STATUS "Cairo not found - Cairo backend will not be built")
 endif()

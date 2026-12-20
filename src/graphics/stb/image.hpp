@@ -7,9 +7,9 @@
 
 #include <stb/stb_image.h>
 
-#include <lui/image.hpp>
+#include <lui/graphics/image.hpp>
 
-namespace lui {
+namespace lui::graphics {
 namespace stb {
 
 /** Prepare for loading. STB doesn't seem to have a way to determine
@@ -22,7 +22,7 @@ static inline void prepare_load() {
     stbi_set_unpremultiply_on_load (true);
 }
 
-/** Converts STBI 4 channel output to premultiplied ARGB as expected by lui::Image. */
+/** Converts STBI 4 channel output to premultiplied ARGB as expected by lui::graphics::Image. */
 template<typename Size>
 static inline void rgba_to_argb_and_premulitply (uint8_t* image, Size size) {
     for (uint32_t i = 0; i < static_cast<uint32_t> (size); i += 4) {
@@ -34,7 +34,7 @@ static inline void rgba_to_argb_and_premulitply (uint8_t* image, Size size) {
     }
 }
 
-/** Converts STBI 4 channel output to premultiplied ARGB as expected by lui::Image. */
+/** Converts STBI 4 channel output to premultiplied ARGB as expected by lui::graphics::Image. */
 inline uint8_t* rgb_to_argb (const uint8_t* image, int width, int height) {
     uint8_t* new_image = (uint8_t*) std::calloc (width * height * 4, sizeof(uint8_t));
     uint32_t ni = 0;
@@ -109,9 +109,9 @@ static inline uint8_t* load_file (std::string_view filename,
     return image;
 }
 
-class Pixels : public lui::Pixels {
+class Pixels : public lui::graphics::Pixels {
 public:
-    Pixels() : lui::Pixels() {}
+    Pixels() : lui::graphics::Pixels() {}
     Pixels (std::string_view filename) { 
         _data = stb::load_file (filename, _width, _height, _n_comps);
         _format = PixelFormat::ARGB32;
@@ -155,4 +155,4 @@ private:
 };
 
 } // namespace stb
-} // namespace lui
+} // namespace lui::graphics

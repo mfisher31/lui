@@ -3,18 +3,18 @@
 
 #pragma once
 
-#include <lui/color.hpp>
-#include <lui/image.hpp>
-#include <lui/lui.h>
+#include <lui/graphics/color.hpp>
+#include <lui/graphics/export.hpp>
+#include <lui/graphics/image.hpp>
 
-namespace lui {
+namespace lui::graphics {
 
 /** A type of Fill used by DrawingContext
     i.e. fill Solid, Image, Gradient.
     @ingroup graphics
-    @headerfile lui/fill.hpp
+    @headerfile lui/graphics/fill.hpp
  */
-class LUI_API Fill {
+class LUI_GRAPHICS_API Fill {
 public:
     Fill() = default;
     void set_color (Color c) {
@@ -38,4 +38,4 @@ private:
     Color _color;
 };
 
-} // namespace lui
+} // namespace lui::graphics

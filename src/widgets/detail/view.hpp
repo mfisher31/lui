@@ -7,10 +7,10 @@
 #include <cmath>
 #include <iostream>
 
-#include <lui/input.hpp>
-#include <lui/main.hpp>
-#include <lui/view.hpp>
-#include <lui/widget.hpp>
+#include <lui/widgets/input.hpp>
+#include <lui/widgets/main.hpp>
+#include <lui/widgets/view.hpp>
+#include <lui/widgets/widget.hpp>
 
 #define PUGL_DISABLE_DEPRECATED
 #include <pugl/pugl.h>
@@ -37,7 +37,8 @@
 // #define VIEW_DBG4(x) std::clog << "[view] " << x << std::endl;
 #define VIEW_DBG4(x)
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 template <typename Tp, class Ev>
 static inline Point<Tp> point (const Ev& ev) {
@@ -76,9 +77,9 @@ inline static void erase (std::vector<Obj*>& views, Obj* view) {
 
 namespace input {
 
-static Event event (lui::Main& m,
-                    lui::Widget& src,
-                    lui::Widget& tgt,
+static Event event (lui::widgets::Main& m,
+                    lui::widgets::Widget& src,
+                    lui::widgets::Widget& tgt,
                     Modifier mods,
                     Point<float> pos,
                     int num_clicks) {
@@ -90,16 +91,16 @@ static Event event (lui::Main& m,
              num_clicks };
 }
 
-static Event event (lui::Main& m,
-                    lui::Widget& src,
-                    lui::Widget& tgt,
+static Event event (lui::widgets::Main& m,
+                    lui::widgets::Widget& src,
+                    lui::widgets::Widget& tgt,
                     Point<float> pos) {
     return event (m, src, tgt, Modifier(), pos, 0);
 }
 
-static Event event (lui::Main& m,
-                    lui::Widget& src,
-                    lui::Widget& tgt,
+static Event event (lui::widgets::Main& m,
+                    lui::widgets::Widget& src,
+                    lui::widgets::Widget& tgt,
                     Modifier mods,
                     Point<float> pos,
                     Point<float> last_pos,
@@ -119,8 +120,8 @@ static Event event (lui::Main& m,
 struct KeyState {
     PuglKeyEvent event;
     bool down = false;
-    lui::Widget* source { nullptr };
-    lui::Widget* target { nullptr };
+    lui::widgets::Widget* source { nullptr };
+    lui::widgets::Widget* target { nullptr };
     KeyState& set (const PuglKeyEvent& pev) {
         event = pev;
         return *this;
@@ -144,25 +145,25 @@ public:
             clear_key (key);
     }
 
-    void press (lui::View& view, const PuglKeyEvent& pev) {
+    void press (lui::widgets::View& view, const PuglKeyEvent& pev) {
         auto& ev  = down[pev.keycode].set (pev);
         ev.down   = true;
         ev.source = &view.widget();
         ev.target = nullptr;
     }
 
-    void release (lui::View& view, const PuglKeyEvent& pev) {
+    void release (lui::widgets::View& view, const PuglKeyEvent& pev) {
         auto& ev  = up[pev.keycode].set (pev);
         ev.down   = false;
         auto& dev = down.at (pev.keycode);
         dev.down  = false;
     }
 
-    lui::Widget* target (uint32_t key) const noexcept {
+    lui::widgets::Widget* target (uint32_t key) const noexcept {
         return down.at (key).target;
     }
 
-    void set_target (uint32_t key, lui::Widget* tgt) {
+    void set_target (uint32_t key, lui::widgets::Widget* tgt) {
         down.at (key).target = tgt;
     }
 
@@ -184,8 +185,8 @@ private:
 struct ButtonState {
     PuglButtonEvent event;
     ViewRef view;
-    lui::Widget* source;
-    lui::Widget* target;
+    lui::widgets::Widget* source;
+    lui::widgets::Widget* target;
 
     bool down = false;
 
@@ -239,7 +240,7 @@ public:
     }
 
     /** returns true if any button is down with widget as the target */
-    bool is_down (lui::Widget& widget) const noexcept {
+    bool is_down (lui::widgets::Widget& widget) const noexcept {
         for (int i = 0; i < LUI_MAX_BUTTONS; ++i)
             if (down[i].down == true && down[i].target == &widget)
                 return true;
@@ -260,7 +261,7 @@ public:
         return Modifier::NONE;
     }
 
-    void pressed (const PuglButtonEvent& pev, lui::View& view) {
+    void pressed (const PuglButtonEvent& pev, lui::widgets::View& view) {
         auto& ev  = down[pev.button].set (pev);
         ev.view   = &view;
         ev.source = &view.widget();
@@ -275,7 +276,7 @@ public:
         clear_state (rev);
     }
 
-    void released (const PuglButtonEvent& pev, lui::View& view) {
+    void released (const PuglButtonEvent& pev, lui::widgets::View& view) {
         auto& ev  = up[pev.button].set (pev);
         ev.down   = false;
         ev.view   = &view;
@@ -299,22 +300,22 @@ public:
         multiple_click_timeout = to;
     }
 
-    void set_target (int button, lui::Widget* widget) {
+    void set_target (int button, lui::widgets::Widget* widget) {
         down[button].target = widget;
         up[button].target   = widget;
     }
 
     Modifier modifiers() const noexcept { return mods; }
 
-    lui::View* view (int button) const noexcept {
+    lui::widgets::View* view (int button) const noexcept {
         return down[button].view.lock();
     }
 
-    lui::Widget* source (int button) const noexcept {
+    lui::widgets::Widget* source (int button) const noexcept {
         return down[button].source;
     }
 
-    lui::Widget* target (int button) const noexcept {
+    lui::widgets::Widget* target (int button) const noexcept {
         return down[button].target;
     }
 
@@ -338,7 +339,7 @@ private:
 // The actual View impl.
 class View {
 public:
-    View (lui::View& o, lui::Main& m, lui::Widget& w);
+    View (lui::widgets::View& o, lui::widgets::Main& m, lui::widgets::Widget& w);
     ~View();
 
     void set_backend (uintptr_t b) {
@@ -362,7 +363,7 @@ public:
         if (view == nullptr)
             return;
         auto status = puglRealize (view);
-        lui::ignore (status);
+        (void) status;
     }
 
     void drag_pressed_widgets (Point<float> pos) {
@@ -377,18 +378,18 @@ public:
         }
     }
 
-    void set_focused_widget (lui::Widget* widget) {
+    void set_focused_widget (lui::widgets::Widget* widget) {
         if (focused == widget)
             return;
         focused = widget;
     }
 
-    bool widget_is_focused (const lui::Widget* widget) const {
+    bool widget_is_focused (const lui::widgets::Widget* widget) const {
         return widget != nullptr && focused == widget;
     }
 
     template <class Fn>
-    static void foreach_widget_recursive (lui::Widget& widget, Fn&& f) {
+    static void foreach_widget_recursive (lui::widgets::Widget& widget, Fn&& f) {
         f (widget);
         for (auto w : widget.impl->widgets)
             foreach_widget_recursive (*w, f);
@@ -400,15 +401,15 @@ public:
     }
 
 private:
-    friend class lui::View;
-    friend class lui::Main;
+    friend class lui::widgets::View;
+    friend class lui::widgets::Main;
 
-    lui::View& owner;
-    lui::Main& main;
-    lui::Widget& widget;
+    lui::widgets::View& owner;
+    lui::widgets::Main& main;
+    lui::widgets::Widget& widget;
     PuglView* view { nullptr };
-    WeakRef<lui::Widget> hovered;
-    WeakRef<lui::Widget> focused;
+    WeakRef<lui::widgets::Widget> hovered;
+    WeakRef<lui::widgets::Widget> focused;
     Buttons buttons;
     Keyboard keyboard;
 
@@ -545,7 +546,7 @@ private:
     static PuglStatus key_press (View& view, const PuglKeyEvent& ev) {
         view.keyboard.press (view.owner, ev);
         if (auto f = view.focused.lock()) {
-            lui::KeyEvent kev (ev.key, Modifier (ev.state));
+            lui::widgets::KeyEvent kev (ev.key, Modifier (ev.state));
             f->key_down (kev);
         }
         return PUGL_SUCCESS;
@@ -554,7 +555,7 @@ private:
     static PuglStatus key_release (View& view, const PuglKeyEvent& ev) {
         view.keyboard.release (view.owner, ev);
         if (auto f = view.focused.lock()) {
-            lui::KeyEvent kev (static_cast<int> (ev.key), Modifier (ev.state));
+            lui::widgets::KeyEvent kev (static_cast<int> (ev.key), Modifier (ev.state));
             f->key_up (kev);
         }
         return PUGL_SUCCESS;
@@ -573,12 +574,12 @@ private:
 
         // if (view.widget.obstructed (pos.as<int>().x, pos.as<int>().y)) {
         if (view.widget.contains (pos)) {
-            lui::Event ev (view.main,
-                           pos,
-                           Modifier(),
-                           &view.widget,
-                           &view.widget,
-                           0);
+            lui::widgets::Event ev (view.main,
+                                    pos,
+                                    Modifier(),
+                                    &view.widget,
+                                    &view.widget,
+                                    0);
             view.widget.exit (ev);
         }
 
@@ -589,12 +590,12 @@ private:
         auto pos = detail::point<float> (pev) / view.scale_factor();
 
         if (view.widget.contains (pos)) {
-            lui::Event ev (view.main,
-                           pos,
-                           Modifier(),
-                           &view.widget,
-                           &view.widget,
-                           0);
+            lui::widgets::Event ev (view.main,
+                                    pos,
+                                    Modifier(),
+                                    &view.widget,
+                                    &view.widget,
+                                    0);
             view.widget.enter (ev);
         }
 
@@ -741,4 +742,4 @@ private:
 };
 
 } // namespace detail
-} // namespace lui
+} // namespace lui::widgets

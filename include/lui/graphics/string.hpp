@@ -14,7 +14,7 @@
 
 #include <string>
 
-namespace lui {
+namespace lui::graphics {
 
 /** A high-performance UTF-8 aware String type.
     
@@ -22,7 +22,7 @@ namespace lui {
     as an argument. Supports UTF-8 operations including character counting,
     validation, and proper substring handling.
 
-    @headerfile lui/string.hpp
+    @headerfile lui/graphics/string.hpp
     @ingroup lvtk
  */
 class String final {
@@ -426,4 +426,4 @@ APPEND (float)
 APPEND (double)
 #undef APPEND
 
-} // namespace lui
+} // namespace lui::graphics

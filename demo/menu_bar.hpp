@@ -3,9 +3,10 @@
 
 #pragma once
 
-#include <lui/widget.hpp>
+#include <lui/widgets/widget.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace demo {
 
 class MenuBar : public Widget {
@@ -79,4 +80,4 @@ private:
 };
 
 } // namespace demo
-} // namespace lui
+} // namespace lui::widgets

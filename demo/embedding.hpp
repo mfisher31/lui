@@ -3,12 +3,13 @@
 
 #pragma once
 
-#include <lui/embed.hpp>
-#include <lui/widget.hpp>
+#include <lui/widgets/embed.hpp>
+#include <lui/widgets/widget.hpp>
 
 #include "utils.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace demo {
 
 class Embedding : public Widget {
@@ -96,7 +97,7 @@ protected:
     void parent_structure_changed() override {
         if (loaded())
             return;
-        if (lui::ViewRef view = find_view()) {
+        if (lui::widgets::ViewRef view = find_view()) {
             // TODO: connect idle handler
         }
     }
@@ -107,4 +108,4 @@ private:
 };
 
 } // namespace demo
-} // namespace lui
+} // namespace lui::widgets

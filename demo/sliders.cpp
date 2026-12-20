@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: 2019 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/entry.hpp>
-#include <lui/slider.hpp>
-#include <lui/widget.hpp>
+#include <lui/widgets/entry.hpp>
+#include <lui/widgets/slider.hpp>
+#include <lui/widgets/widget.hpp>
 
 #include "demo.hpp"
 #include "utils.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace demo {
 
 class Sliders : public DemoWidget {
@@ -164,4 +165,4 @@ std::unique_ptr<Widget> create_sliders_demo() {
 }
 
 } // namespace demo
-} // namespace lui
+} // namespace lui::widgets

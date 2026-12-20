@@ -1,21 +1,22 @@
 // SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/dial.hpp>
-#include <lui/path.hpp>
-#include <lui/ranged.hpp>
-#include <lui/slider.hpp>
+#include <lui/graphics/path.hpp>
+#include <lui/widgets/dial.hpp>
+#include <lui/widgets/ranged.hpp>
+#include <lui/widgets/slider.hpp>
 
 #include "detail/util.hpp"
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace detail {
 
 class Slider {
 public:
-    using Type = lui::Slider::Type;
+    using Type = lui::widgets::Slider::Type;
 
-    Slider (lui::Slider& o) : owner (o) {
+    Slider (lui::widgets::Slider& o) : owner (o) {
     }
 
     void paint (Graphics& g) {
@@ -75,8 +76,8 @@ public:
     }
 
 private:
-    friend class lui::Slider;
-    lui::Slider& owner;
+    friend class lui::widgets::Slider;
+    lui::widgets::Slider& owner;
     float divider = 0.f;
     Type type { Type::VERTICAL_BAR };
 };
@@ -97,4 +98,4 @@ void Slider::resized() { impl->resized(); }
 void Slider::pressed (const Event& ev) { impl->pressed (ev); }
 void Slider::drag (const Event& ev) { impl->drag (ev); }
 
-} // namespace lui
+} // namespace lui::widgets

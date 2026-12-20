@@ -3,13 +3,14 @@
 
 #pragma once
 
-#include <lui/graphics.hpp>
+#include <lui/graphics/graphics.hpp>
 
-namespace lui {
+namespace lui::widgets {
+using namespace lui::graphics;
 namespace nvg {
 
 /** DrawingContext backed by a NanoVG context */
-class Context final : public lui::DrawingContext {
+class Context final : public lui::graphics::DrawingContext {
 public:
     Context();
     ~Context();
@@ -57,4 +58,4 @@ private:
 };
 
 } // namespace nvg
-} // namespace lui
+} // namespace lui::widgets

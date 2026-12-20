@@ -5,11 +5,11 @@
 
 #include <cstdint>
 
-namespace lui {
+namespace lui::widgets {
 
 /** A type of notification
     @ingroup widgets
-    @headerfile lui/slider.hpp
+    @headerfile lui/widgets/slider.hpp
  */
 enum class Notify : uint32_t {
     NONE = 0, ///< Don't send any notification
@@ -17,4 +17,4 @@ enum class Notify : uint32_t {
     ASYNC     ///< Send notification async
 };
 
-} // namespace lui
+} // namespace lui::widgets
