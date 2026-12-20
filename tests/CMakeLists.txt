@@ -2,8 +2,12 @@
 # SPDX-License-Identifier: ISC
 
 include(FetchContent)
+# An installed GoogleTest is used if there is one, so building the tests
+# doesn't need the network, as when a distribution packages Lui
 FetchContent_Declare(googletest
     URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.zip
+    URL_HASH SHA256=40d4ec942217dcc84a9ebe2a68584ada7d4a33a8ee958755763278ea1c5e18ff
+    FIND_PACKAGE_ARGS NAMES GTest
 )
 set(BUILD_GMOCK OFF)
 set(INSTALL_GTEST OFF)

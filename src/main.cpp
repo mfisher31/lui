@@ -102,6 +102,10 @@ int repl() {
 
 int main (int argc, char* argv[]) {
     const std::string_view option = argc > 1 ? argv[1] : "";
+    if (option == "--version" && argc == 2) {
+        std::cout << "lui " << LUI_VERSION << std::endl;
+        return 0;
+    }
     if (option == "--emit-llvm" && argc == 3)
         return compile_file (argv[2], nullptr);
     if (option == "--compile" && (argc == 3 || (argc == 5 && std::string_view (argv[3]) == "-o"))) {
@@ -111,6 +115,7 @@ int main (int argc, char* argv[]) {
     }
     if (argc > 2 || option.starts_with ("--")) {
         std::cerr << "usage: lui [script]\n"
+                     "       lui --version\n"
                      "       lui --emit-llvm script\n"
                      "       lui --compile script [-o binary]"
                   << std::endl;

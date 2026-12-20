@@ -8,6 +8,34 @@ Lui and its C++ API use no global or static mutable data. Everything, including 
 
 C++ modules, once they exist, follow the same rule: a module will store its state in the `lui::State` it's registered with, never in global or static variables.
 
+## Adding Lui to a Build
+
+A host links Lui's library, and includes its headers. There are three ways to get them:
+
+**As part of the host's own build.** CMake builds Lui along with the host, from Lui's source in a folder of the host's project:
+
+```cmake
+add_subdirectory(lui)
+target_link_libraries(my_plugin PRIVATE lui::lui)
+```
+
+Lui's tests and install rules are left out when it's built this way, and every target it adds has a name starting with `lui`, so none clashes with the host's.
+
+**Installed, with CMake.** After Lui is installed (see the README), `find_package` finds it:
+
+```cmake
+find_package(lui 0.1 REQUIRED)
+target_link_libraries(my_plugin PRIVATE lui::lui)
+```
+
+**Installed, with pkg-config**, for builds that don't use CMake:
+
+```sh
+c++ -std=c++17 host.cpp $(pkg-config --cflags --libs lui)
+```
+
+The headers need C++17 or later.
+
 ## Embedding
 
 The host program includes `<lui/state.hpp>`, creates a state, and runs code in it:

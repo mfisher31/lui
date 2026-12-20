@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+prefix=@LUI_PC_PREFIX@
+libdir=@LUI_PC_LIBDIR@
+includedir=@LUI_PC_INCLUDEDIR@
+
+Name: lui
+Description: @PROJECT_DESCRIPTION@
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -llui
+Libs.private:@LUI_PC_LIBS_PRIVATE@

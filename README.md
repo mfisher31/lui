@@ -12,6 +12,31 @@ cmake --build build
 ctest --test-dir build
 ```
 
+## Installing
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix /usr/local
+```
+
+This installs:
+
+- `bin/lui`
+- the library, `liblui`, and its headers in `include/lui/`, for programs that embed Lui
+- `lib/cmake/lui/`, so CMake projects can `find_package(lui)`, and `lib/pkgconfig/lui.pc`
+- the README and the licenses, in `share/doc/lui/`
+
+The library is static unless the build is configured with `-DBUILD_SHARED_LIBS=ON`. Packagers can stage an install with `DESTDIR`, and building the tests uses an installed GoogleTest when there is one, so it needs no network. Options:
+
+| Option | Default | What it does |
+|---|---|---|
+| `LUI_BUILD_TESTS` | on, unless Lui is a subproject | builds the tests, and the tests of the examples |
+| `LUI_INSTALL` | on, unless Lui is a subproject | adds the install rules |
+| `LUI_GC_STRESS` | off | collects garbage at every safe point, to find values the collector misses |
+
+`build/lui --version` prints the version.
+
 ## Running
 
 ```sh

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# find_package(lui) reads this. It gives the target lui::lui: link it to
+# embed Lui, and its headers are found as <lui/state.hpp>.
+
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/lui-targets.cmake")
+check_required_components(lui)

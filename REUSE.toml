@@ -8,6 +8,7 @@ path = [
     "**.md",
     "editors/vscode/**.json",
     "examples/**/expected.txt",
+    ".vscode/**/*.*",
     "LICENSE",
 ]
 precedence = "aggregate"
