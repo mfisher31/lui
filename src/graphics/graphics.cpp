@@ -1,4 +1,4 @@
-// Copyright 2022 Kushview, LLC
+// SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
 #include <lui/graphics.hpp>

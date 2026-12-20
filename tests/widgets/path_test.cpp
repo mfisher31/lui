@@ -1,4 +1,4 @@
-// Copyright 2026 Kushview, LLC
+// SPDX-FileCopyrightText: 2026 Michael Fisher
 // SPDX-License-Identifier: ISC
 
 // Known issues in path.hpp:

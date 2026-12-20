@@ -1,4 +1,4 @@
-// Copyright 2025 Kushview, LLC
+// SPDX-FileCopyrightText: 2025 Michael Fisher
 // SPDX-License-Identifier: ISC
 
 #pragma once

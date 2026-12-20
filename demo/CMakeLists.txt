@@ -1,5 +1,5 @@
 # Demo resources
-# SPDX-FileCopyrightText: 2026 Kushview, LLC
+# SPDX-FileCopyrightText: 2026 Michael Fisher
 # SPDX-License-Identifier: ISC
 
 set(demo_res_files
@@ -74,7 +74,7 @@ function(lui_add_demo tgt)
             MACOSX_BUNDLE_GUI_IDENTIFIER "net.kushview.lui.demo"
             MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
             MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-            MACOSX_BUNDLE_COPYRIGHT "Copyright (c) Kushview, LLC"
+            MACOSX_BUNDLE_COPYRIGHT "Copyright (c) Michael Fisher"
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
         )
     endif()

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 Kushview, LLC
+# SPDX-FileCopyrightText: 2026 Michael Fisher
 # SPDX-License-Identifier: ISC
 
 # MinGW-w64 cross-compilation toolchain file for macOS -> Windows

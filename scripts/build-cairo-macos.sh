@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: ISC
-# Copyright Kushview, LLC
+# SPDX-FileCopyrightText: 2026 Michael Fisher
 
 export PKG_CONFIG_PATH=""
 export PKG_CONFIG_LIBDIR=""

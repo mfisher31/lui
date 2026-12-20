@@ -1,4 +1,4 @@
-// Copyright 2024 Kushview, LLC
+// SPDX-FileCopyrightText: 2024 Michael Fisher
 // SPDX-License-Identifier: ISC
 
 #include <algorithm>
