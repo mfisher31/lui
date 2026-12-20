@@ -1,0 +1,12 @@
+project = "Lui"
+copyright = "Kushview, LLC"
+author = "Michael Fisher"
+version = "@PROJECT_VERSION@"
+release = "@PROJECT_VERSION@"
+
+master_doc = 'index'
+
+html_theme = "sphinx_rtd_theme"
+html_js_files = [
+    'js/custom.js'
+]
