@@ -18,6 +18,7 @@ externFunction  → "export"? "function" IDENTIFIER
                   ( ":" type )? ( "=" STRING )?
 return          → "return" expression?
 varDecl         → "var" IDENTIFIER ( ":" type )? "=" expression
+                  | "var" IDENTIFIER ":" type        (a fixed-size array, which has no value)
 functionDecl    → "function" IDENTIFIER functionBody
 typeDecl        → "type" IDENTIFIER "=" type
 assignment      → target ( assignOp expression | "++" | "--" )
@@ -58,7 +59,7 @@ entry           → "[" expression "]" "=" expression | IDENTIFIER "=" expressio
 
 type            → baseType "?"?
 baseType        → IDENTIFIER ( "." IDENTIFIER )?
-                  | "[" type ( ":" type )? "]"
+                  | "[" type ( ":" type | "," NUMBER )? "]"
                   | "{" field ( "," field )* ","? "}"
                   | "(" types? ")" "->" ( type | "(" ")" )
                   | "(" type ")"

@@ -236,7 +236,9 @@ public:
             }
         }
 
+        _fixed_bytes = 0;
         block_statements (program);
+        program.fixed_bytes = _fixed_bytes;
     }
 
     TypeRef expression (const Expr& expr) {
@@ -293,6 +295,10 @@ private:
         std::string name;
     };
     std::vector<FunctionContext> _functions;
+
+    // The bytes the local fixed-size arrays of the function being checked,
+    // or of the program's blocks, take so far
+    std::size_t _fixed_bytes { 0 };
 
     // The name of the function statement whose function is being checked next
     std::string _naming;
@@ -419,7 +425,24 @@ private:
         }
 
         const TypeRef declared = node.type ? resolve (*node.type) : nullptr;
-        TypeRef type           = value (*node.init, declared);
+        if (declared != nullptr && declared->kind == Type::fixed) {
+            if (node.init)
+                fail (node.init->where, "'" + shown (node.name) + "' is a fixed-size array, which starts with every element zero, so it isn't given a value: set its elements one by one");
+            node.var_type = declared;
+            if (_scopes.empty()) {
+                declare_global (node.name, declared, stmt.where);
+            } else {
+                // Its place among its function's fixed-size arrays, each
+                // starting on a 16-byte boundary
+                node.fixed_offset = _fixed_bytes;
+                _fixed_bytes += (declared->bytes() + 15) / 16 * 16;
+                declare_local (node.name, declared, node.binding);
+            }
+            return;
+        }
+        if (! node.init)
+            fail (stmt.where, "'" + shown (node.name) + "' needs a value: only a fixed-size array, such as [float, 256], is declared without one");
+        TypeRef type = value (*node.init, declared);
         if (declared) {
             if (! assignable (type, declared))
                 fail (node.init->where, "'" + shown (node.name) + "' is " + a (declared) + ", so it can't hold " + a (type) + might_be_nil (type, declared));
@@ -446,6 +469,8 @@ private:
             fail (stmt.where, "cannot assign undefined variable '" + shown (node.name) + "'");
         if (find_local (node.name) == nullptr && find_extern (node.name) != nullptr)
             fail (stmt.where, "'" + shown (node.name) + "' is a C function, so it can't be changed");
+        if (target->kind == Type::fixed)
+            fail (stmt.where, "'" + shown (node.name) + "' is a fixed-size array, so it can't be assigned as a whole: set its elements one by one");
 
         const TypeRef type = value (*node.expr, target);
         if (! assignable (type, target))
@@ -533,6 +558,9 @@ private:
     bool c_assignable (TypeRef from, TypeRef to) {
         if (assignable (from, to))
             return true;
+        // A fixed-size array where C takes an array of the same C type
+        if (to->kind == Type::array && to->storage != CType::same && from->kind == Type::fixed)
+            return from->storage == to->storage;
         if (base (to) == any_pointer() && base (from)->kind == Type::opaque)
             return to->kind == Type::optional || from->kind != Type::optional;
         return false;
@@ -569,7 +597,7 @@ private:
             const auto [type, c] = extern_type (written);
             // An array of one of C's types is given as the address of its
             // first element
-            const bool c_array = type->kind == Type::array && type->storage != CType::same;
+            const bool c_array = (type->kind == Type::array && type->storage != CType::same) || type->kind == Type::fixed;
             if (! c_type (type) && ! c_array)
                 fail (written.where, std::string ("a C function's parameter can only be ") + c_types + ", or an array of one of C's number types, such as [float], not " + a (type));
             ++(type->kind == Type::real ? doubles : ints);
@@ -620,7 +648,7 @@ private:
             fail (expr.where, name + " takes " + std::to_string (params.size()) + (params.size() == 1 ? " argument" : " arguments") + ", not " + std::to_string (node.args.size()));
         node.to_double.assign (params.size(), false);
         for (std::size_t i = 0; i < params.size(); ++i) {
-            const TypeRef type = value (*node.args[i], params[i]);
+            const TypeRef type = argument (*node.args[i], params[i]);
             if (! c_assignable (type, params[i]))
                 fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
             node.to_double[i] = to_double (type, params[i]);
@@ -660,10 +688,33 @@ private:
     // An expression that has to give a value: anything but a call to a
     // function that returns none
     TypeRef value (const Expr& expr, TypeRef expected = nullptr) {
+        const TypeRef type = place (expr, expected);
+        if (type->kind == Type::fixed)
+            fail (expr.where, "this " + TypeTable::describe (type) + " is a fixed-size array, stored in its variable, so it can only be indexed, given to len, or passed to a function");
+        return type;
+    }
+
+    // Like value(), but it can also be a fixed-size array: the array of an
+    // index, the argument of len, or an argument to a function, which all
+    // use it where it's stored
+    TypeRef place (const Expr& expr, TypeRef expected = nullptr) {
         const TypeRef type = check (expr, expected);
         if (type->kind == Type::none)
             fail (expr.where, "this call doesn't give a value");
         return type;
+    }
+
+    // An argument for a parameter: a fixed-size array is passed where it's
+    // stored
+    TypeRef argument (const Expr& expr, TypeRef param) {
+        return param->kind == Type::fixed || (param->kind == Type::array && param->storage != CType::same) ? place (expr, param) : value (expr, param);
+    }
+
+    // The type of a fixed-size array, or of something holding one, which is
+    // only ever a variable's or a parameter's
+    void not_fixed (TypeRef type, const SourceLocation& where) {
+        if (type->kind == Type::fixed)
+            fail (where, TypeTable::describe (type) + " is a fixed-size array, stored in its variable, so it can only be a variable's or a parameter's type, not part of another type");
     }
 
     void condition (const Expr& expr) {
@@ -691,6 +742,8 @@ private:
 
     TypeRef operator() (const lui::Variable& node, const Expr& expr) {
         if (const Variable* var = find_local (node.name)) {
+            if (var->type->kind == Type::fixed && (node.binding.kind == Binding::capture || node.binding.kind == Binding::capture_cell))
+                fail (expr.where, "'" + shown (node.name) + "' is a fixed-size array, which is gone when its function returns, so a function inside it can't use it: pass it as an argument");
             const TypeRef narrowed = known (var->narrowed, var->in_cell);
             return narrowed != nullptr ? narrowed : var->type;
         }
@@ -849,11 +902,13 @@ private:
         }
         _functions.push_back ({ type->result, name });
         const auto loops = std::exchange (_loops, {});
+        const auto fixed = std::exchange (_fixed_bytes, 0);
         // Making a function doesn't run it: calls in its body happen later
         const std::size_t calls = _calls;
         block_statements (node.body);
-        _calls = calls;
-        _loops = loops;
+        node.fixed_bytes = std::exchange (_fixed_bytes, fixed);
+        _calls           = calls;
+        _loops           = loops;
         _functions.pop_back();
         _scopes.pop_back();
 
@@ -886,7 +941,7 @@ private:
             fail (expr.where, name + " takes " + std::to_string (params.size()) + (params.size() == 1 ? " argument" : " arguments") + ", not " + std::to_string (node.args.size()));
         }
         for (std::size_t i = 0; i < params.size(); ++i) {
-            const TypeRef type = value (*node.args[i], params[i]);
+            const TypeRef type = argument (*node.args[i], params[i]);
             if (! assignable (type, params[i])) {
                 fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
             }
@@ -906,8 +961,14 @@ private:
     // The type of `object[key]`, for reading or for storing into. Sets
     // `array` when the object is an array.
     TypeRef element (const Expr& object, const Expr& key, bool& array, bool storing) {
-        const TypeRef table = value (object);
+        const TypeRef table = place (object);
         switch (table->kind) {
+            case Type::fixed: {
+                const TypeRef index = value (key);
+                if (index->kind != Type::integer)
+                    fail (key.where, "an array's index must be an int, not " + a (index));
+                return table->items[0];
+            }
             case Type::array: {
                 const TypeRef index = value (key);
                 if (index->kind != Type::integer)
@@ -1068,8 +1129,10 @@ private:
         if (name == "len") { // the length of a string, or of an array
             if (node.args.size() != 1)
                 fail (expr.where, "'len' takes 1 argument, not " + std::to_string (node.args.size()));
-            const TypeRef type = value (*node.args[0]);
-            if (type->kind != Type::string && type->kind != Type::array)
+            const TypeRef type = place (*node.args[0]);
+            if (type->kind == Type::fixed)
+                node.fixed_length = static_cast<int64_t> (type->length);
+            else if (type->kind != Type::string && type->kind != Type::array)
                 fail (node.args[0]->where, "'len' takes a string or an array, not " + a (type) + (type->kind == Type::optional ? ": it might be nil, so check that it isn't first" : ""));
             return _types.integer();
         }
@@ -1332,7 +1395,7 @@ private:
                 fail (node_where (node), "parameter '" + node.args[i] + "' needs a type, as in " + node.args[i] + ": int");
             params.push_back (resolve (*node.arg_types[i]));
         }
-        const TypeRef result = node.result ? resolve (*node.result) : _types.none();
+        const TypeRef result = node.result ? part (*node.result) : _types.none();
         return _types.function (std::move (params), result);
     }
 
@@ -1365,6 +1428,13 @@ private:
         return nullptr;
     }
 
+    // A written type that's part of another, which can't be a fixed-size array
+    TypeRef part (const TypeExpr& written) {
+        const TypeRef type = resolve (written);
+        not_fixed (type, written.where);
+        return type;
+    }
+
     // The type a written type means
     TypeRef resolve (const TypeExpr& written) {
         switch (written.kind) {
@@ -1377,18 +1447,29 @@ private:
                     fail (written.where, "'" + written.name + "' is one of C's types, so it's only written in an extern declaration");
                 fail (written.where, "unknown type '" + shown (written.name) + "'");
             case TypeExpr::optional:
-                return _types.optional (resolve (written.items[0]));
+                return _types.optional (part (written.items[0]));
+            case TypeExpr::fixed: {
+                const TypeExpr& element = written.items[0];
+                if (element.kind == TypeExpr::named) {
+                    if (const CType c = c_number (element.name); c != CType::same)
+                        return _types.fixed (nullptr, c, written.length);
+                }
+                const TypeRef type = resolve (element);
+                if (type->kind != Type::integer && type->kind != Type::real)
+                    fail (element.where, "a fixed-size array's elements are numbers: ints, doubles, or one of C's number types such as float, not " + plural (type));
+                return _types.fixed (type, CType::same, written.length);
+            }
             case TypeExpr::array:
                 if (written.items[0].kind == TypeExpr::named) {
                     if (const CType c = c_number (written.items[0].name); c != CType::same)
                         return _types.array (c);
                 }
-                return _types.array (resolve (written.items[0]));
+                return _types.array (part (written.items[0]));
             case TypeExpr::map: {
-                const TypeRef key = resolve (written.items[0]);
+                const TypeRef key = part (written.items[0]);
                 if (key->kind != Type::integer && key->kind != Type::string && key->kind != Type::boolean)
                     fail (written.items[0].where, "a map's keys must be ints, strings or bools, not " + TypeTable::describe (key));
-                return _types.map (key, resolve (written.items[1]));
+                return _types.map (key, part (written.items[1]));
             }
             case TypeExpr::record: {
                 std::vector<std::pair<std::string, TypeRef>> fields;
@@ -1397,7 +1478,7 @@ private:
                         if (name == written.fields[i])
                             fail (written.items[i].where, "the field '" + name + "' is written twice");
                     }
-                    fields.emplace_back (written.fields[i], resolve (written.items[i]));
+                    fields.emplace_back (written.fields[i], part (written.items[i]));
                 }
                 return _types.record (std::move (fields));
             }
@@ -1406,7 +1487,7 @@ private:
                 std::vector<TypeRef> params;
                 for (std::size_t i = 0; i < count; ++i)
                     params.push_back (resolve (written.items[i]));
-                const TypeRef result = written.has_result ? resolve (written.items.back()) : _types.none();
+                const TypeRef result = written.has_result ? part (written.items.back()) : _types.none();
                 return _types.function (std::move (params), result);
             }
             case TypeExpr::nothing:

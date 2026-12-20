@@ -160,7 +160,8 @@ public:
         if (_frames.back().scopes.empty())
             node.name = top_level_declaration (node.name, _where);
         if (! node.is_function) {
-            expression (*node.init);
+            if (node.init)
+                expression (*node.init);
             declare (node.name, node.binding);
         } else if (Local* local = declare (node.name, node.binding)) {
             local->initializer = &std::get<Function> (node.init->node);

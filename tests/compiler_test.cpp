@@ -924,6 +924,7 @@ TEST (Compiler, CTypes) {
         function lui_library_sum_floats (values: [float], count: int): double
         function lui_library_ramp (out: [float], count: int)
         function lui_library_sum_int16 (values: [int16], count: int): int
+        function lui_library_sum_doubles (values: [double, 3], count: int): double
         function lui_library_fill_bytes (out: [uint8], count: int, value: uint8)
     end
     extern
@@ -951,6 +952,60 @@ TEST (Compiler, CTypes) {
         lui_library_fill_bytes (bytes, 3, 255)
         print (bytes[0], bytes[2], bytes[3])
     )");
+    EXPECT_SAME (block + R"(
+        var samples: [float, 3]
+        lui_library_ramp (samples, len (samples))
+        print (lui_library_sum_floats (samples, 3), samples[2])
+        var bytes: [uint8, 4]
+        lui_library_fill_bytes (bytes, 2, 7)
+        print (bytes[0], bytes[1], bytes[2])
+        var doubles: [double, 3]
+        doubles[0] = 0.25
+        doubles[2] = 2
+        print (lui_library_sum_doubles (doubles, 3))
+    )");
+}
+
+TEST (Compiler, FixedArrays) {
+    EXPECT_SAME (R"(
+        var counts: [int, 3]
+        function bump (into: [int, 3], at: int)
+            into[at] += 1
+        end
+        bump (counts, 1)
+        bump (counts, 1)
+        bump (counts, 2)
+        print (counts[0], counts[1], counts[2], len (counts))
+
+        function sum(): double
+            var values: [double, 4]
+            var i = 0
+            while i < len (values) do
+                values[i] = i * 0.5
+                i += 1
+            end
+            return values[0] + values[1] + values[2] + values[3]
+        end
+        print (sum(), sum())
+
+        var i = 0
+        while i < 3 do
+            var fresh: [int16, 2]
+            print (fresh[0])
+            fresh[0] = 40000
+            i += 1
+        end
+
+        var small: [float, 2]
+        small[1] = 0.1
+        var bytes: [uint8, 2]
+        bytes[0] = 300
+        print (small[1], bytes[0], bytes[1])
+
+        function read_global(): int return counts[1] end
+        print (read_global())
+)");
+    EXPECT_SAME ("var a: [int, 2] print (a[2])");
 }
 
 TEST (Compiler, CArrays) {

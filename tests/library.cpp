@@ -69,6 +69,12 @@ LUI_TEST_EXPORT void lui_library_ramp (float* out, int64_t count) {
     for (int64_t i = 0; i < count; ++i)
         out[i] = static_cast<float> (i) * 0.5f;
 }
+LUI_TEST_EXPORT double lui_library_sum_doubles (const double* values, int64_t count) {
+    double sum = 0;
+    for (int64_t i = 0; i < count; ++i)
+        sum += values[i];
+    return sum;
+}
 LUI_TEST_EXPORT int64_t lui_library_sum_int16 (const int16_t* values, int64_t count) {
     int64_t sum = 0;
     for (int64_t i = 0; i < count; ++i)

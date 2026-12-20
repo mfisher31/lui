@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <iostream>
 #include <limits>
@@ -57,6 +58,7 @@ public:
         // The program's own frame, for locals in its blocks
         Scope scope { *this };
         enter (scope.base, 0, program.frame_size, nullptr);
+        FixedArea fixed { *this, program.fixed_bytes };
         for (const auto& stmt : program) {
             if (auto outcome = execute (*stmt))
                 return outcome.value;
@@ -139,6 +141,8 @@ public:
     // cell gets a new one each time its declaration runs, so every call, and
     // every pass of a loop, has its own.
     Outcome operator() (const VarAssign& va) {
+        if (! va.init) // a fixed-size array, whose value is where it's stored
+            return declare_fixed (va);
         switch (va.binding.kind) {
             case Binding::local:
                 _frame[va.binding.slot] = initial (va);
@@ -193,6 +197,11 @@ public:
     // The table and the key stay on the stack while later parts are evaluated
     Outcome operator() (const IndexAssign& a) {
         Value object = evaluate (*a.object);
+        if (object.is_pointer()) { // a fixed-size array
+            const Value key = evaluate (*a.key);
+            store_fixed (a.object->type, fixed_element (a.object->type, object, key), evaluate (*a.value));
+            return {};
+        }
         if (! object.is_table())
             throw std::runtime_error (std::format ("attempt to index a {} value", object.type_name()));
         Value* const top = _top;
@@ -214,6 +223,12 @@ public:
     // evaluated only once
     Outcome operator() (const IndexUpdate& u) {
         Value object = evaluate (*u.object);
+        if (object.is_pointer()) { // a fixed-size array
+            std::byte* const at = fixed_element (u.object->type, object, evaluate (*u.key));
+            const Value old     = load_fixed (u.object->type, at);
+            store_fixed (u.object->type, at, binary (u.op, old, evaluate (*u.value)));
+            return {};
+        }
         if (! object.is_table())
             throw std::runtime_error (std::format ("attempt to index a {} value", object.type_name()));
         Value* const top = _top;
@@ -400,6 +415,8 @@ public:
     // The table stays on the stack while the key is evaluated
     Value operator() (const Index& node) {
         Value object = evaluate (*node.object);
+        if (object.is_pointer()) // a fixed-size array
+            return load_fixed (node.object->type, fixed_element (node.object->type, object, evaluate (*node.key)));
         if (! object.is_table())
             throw std::runtime_error (std::format ("attempt to index a {} value", object.type_name()));
         Value* const top = _top;
@@ -418,6 +435,8 @@ public:
             return call_external (c);
         if (c.gc)
             return call_gc (c);
+        if (c.fixed_length != 0)
+            return c.fixed_length;
         const Value f = evaluate (*c.callee);
         if (! f.is_function()) {
             throw std::runtime_error (
@@ -451,6 +470,7 @@ private:
     // safe point, a native call, and when the engine is done.
     Value* _top;                         // one past the last slot in use
     Value* _frame { _stack.bottom };     // the running frame's slots
+    std::byte* _fixed { nullptr };       // the running function's fixed-size arrays' bytes
     const Closure* _closure { nullptr }; // the running function; null in a program itself
     Value* const _limit_slot;
 
@@ -472,6 +492,95 @@ private:
         Scope (const Scope&)            = delete;
         Scope& operator= (const Scope&) = delete;
     };
+
+    // Takes the bytes a function's fixed-size arrays need from the call
+    // stack's fixed area, and gives them back when it goes out of scope,
+    // even if the code throws
+    struct FixedArea {
+        Interpreter& in;
+        std::byte* const fixed;
+        const std::size_t used;
+
+        FixedArea (Interpreter& i, std::size_t bytes)
+            : in (i), fixed (i._fixed), used (i._stack.fixed_used) {
+            if (bytes == 0)
+                return;
+            if (bytes > CallStack::fixed_size - used)
+                throw std::runtime_error ("stack overflow: the fixed-size arrays of the calls in progress need more than 1 MB");
+            in._fixed            = in._stack.fixed_memory.get() + used;
+            in._stack.fixed_used = used + bytes;
+        }
+        ~FixedArea() {
+            in._fixed            = fixed;
+            in._stack.fixed_used = used;
+        }
+        FixedArea (const FixedArea&)            = delete;
+        FixedArea& operator= (const FixedArea&) = delete;
+    };
+
+    // A fixed-size array's declaration: a local's place in its function's
+    // fixed area, set to zero each time the declaration runs, or a new
+    // global's bytes. The variable holds the address.
+    Outcome declare_fixed (const VarAssign& va) {
+        const std::size_t bytes = va.var_type->bytes();
+        if (va.binding.kind == Binding::local) {
+            std::byte* const at = _fixed + va.fixed_offset;
+            std::memset (at, 0, bytes);
+            _frame[va.binding.slot] = Pointer { at };
+        } else {
+            if (va.binding.slot == Binding::unbound)
+                va.binding.slot = _state.define_global (va.name);
+            _state.global_values[va.binding.slot] = Pointer { _state.new_fixed_global (bytes) };
+        }
+        return {};
+    }
+
+    // Where a fixed-size array's element is, with the index checked
+    static std::byte* fixed_element (TypeRef type, const Value& array, const Value& key) {
+        const int64_t index = key.as_int();
+        if (index < 0 || static_cast<uint64_t> (index) >= type->length)
+            throw std::runtime_error (std::format ("index {} is out of range for an array of length {}", index, type->length));
+        return static_cast<std::byte*> (array.as_pointer()) + static_cast<std::size_t> (index) * c_size (type->storage);
+    }
+
+    static Value load_fixed (TypeRef type, const std::byte* at) {
+        switch (type->storage) {
+            case CType::same:
+                if (type->items[0]->kind == Type::integer) {
+                    int64_t n;
+                    std::memcpy (&n, at, sizeof n);
+                    return n;
+                } else {
+                    double d;
+                    std::memcpy (&d, at, sizeof d);
+                    return d;
+                }
+            case CType::float32: {
+                float f;
+                std::memcpy (&f, at, sizeof f);
+                return static_cast<double> (f);
+            }
+            default:
+                return c_load_int (type->storage, at);
+        }
+    }
+
+    static void store_fixed (TypeRef type, std::byte* at, const Value& value) {
+        if (type->items[0]->kind == Type::real) {
+            const double d = value.is_int() ? static_cast<double> (value.as_int()) : value.as_double();
+            if (type->storage == CType::float32) {
+                const auto f = static_cast<float> (d);
+                std::memcpy (at, &f, sizeof f);
+            } else {
+                std::memcpy (at, &d, sizeof d);
+            }
+        } else if (type->storage == CType::same) {
+            const int64_t n = value.as_int();
+            std::memcpy (at, &n, sizeof n);
+        } else {
+            c_store_int (type->storage, at, value.as_int());
+        }
+    }
 
     void push (const Value& value) {
         if (_top >= _limit_slot)
@@ -631,6 +740,7 @@ private:
 
         const Function& f = *closure.function;
         enter (args, std::min (count, f.args.size()), f.frame_size, &closure);
+        FixedArea fixed { *this, f.fixed_bytes };
         for (const uint32_t slot : f.double_params)
             _frame[slot] = as_double (_frame[slot]);
         for (const uint32_t slot : f.cell_params)

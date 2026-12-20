@@ -128,6 +128,21 @@ Two rules keep a C function's use of an array safe:
 
 An array can only be given to C, not taken from it: a C function can't return one, because a pointer doesn't say how many elements follow it.
 
+### Fixed-Size Arrays and C
+
+A [fixed-size array](static-types.md#fixed-size-arrays) can be given to C the same way. Where a C function takes `[uint8]`, it takes a `[uint8, 1024]` too: C gets the address of its first element, which is where the array is stored. Since a fixed-size array never moves, nothing is allocated before, during or after the call, which suits code that reads data as it arrives, such as from a file, a socket or a serial port:
+
+```
+extern
+    function read (fd: int32, into: [uint8], size: int): int
+end
+
+var buffer: [uint8, 1024]
+var got = read (fd, buffer, len (buffer))
+```
+
+Each call reads into the same 1024 bytes. A parameter can also be written with its length, as `[double, 64]`, to take only fixed-size arrays of that type and length. That's also how a C function takes `int`s or `double`s in place, since only fixed-size arrays store those as C does.
+
 ## Calling a C Function
 
 A C function is called like a Lui function, and the type checker checks its arguments the same way. An `int` argument is turned into a `double` where the function takes a `double`, so `pow (2, 10)` is the same as `pow (2.0, 10.0)`.

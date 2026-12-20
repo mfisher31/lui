@@ -466,6 +466,7 @@ std::string c_types_block() {
         function lui_library_sum_floats (values: [float], count: int): double
         function lui_library_ramp (out: [float], count: int)
         function lui_library_sum_int16 (values: [int16], count: int): int
+        function lui_library_sum_doubles (values: [double, 3], count: int): double
         function lui_library_fill_bytes (out: [uint8], count: int, value: uint8)
     )");
 }
@@ -527,6 +528,98 @@ TEST (CArrays, ElementsAreCutToCsType) {
 TEST (CArrays, AreTheirOwnTypes) {
     EXPECT_EQ (run ("var d: [double] = { 1.0 } var f: [float] = d"), "error:1:44 'f' is a value of type [float], so it can't hold a value of type [double]\n");
     EXPECT_EQ (run ("var f: [float] = { \"x\" }"), "error:1:20 an array's elements are doubles, not strings\n");
+}
+
+TEST (FixedArrays, AreStoredInPlace) {
+    EXPECT_EQ (run (R"(
+        var counts: [int, 3]
+        function bump (into: [int, 3], at: int)
+            into[at] += 1
+        end
+        bump (counts, 1)
+        bump (counts, 1)
+        bump (counts, 2)
+        print (counts[0], counts[1], counts[2], len (counts))
+
+        function sum(): double
+            var values: [double, 4]
+            var i = 0
+            while i < len (values) do
+                values[i] = i * 0.5
+                i += 1
+            end
+            return values[0] + values[1] + values[2] + values[3]
+        end
+        print (sum(), sum())
+
+        var i = 0
+        while i < 3 do
+            var fresh: [int16, 2]
+            print (fresh[0])
+            fresh[0] = 40000
+            i += 1
+        end
+
+        var small: [float, 2]
+        small[1] = 0.1
+        var bytes: [uint8, 2]
+        bytes[0] = 300
+        print (small[1], bytes[0], bytes[1])
+
+        function read_global(): int return counts[1] end
+        print (read_global())
+)"),
+               "0\t2\t1\t3\n3.0\t3.0\n0\n0\n0\n0.10000000149011612\t44\t0\n2\n");
+}
+
+TEST (FixedArrays, GoToCWhereTheyAre) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (c_types_block() + R"(
+        var samples: [float, 3]
+        lui_library_ramp (samples, len (samples))
+        print (lui_library_sum_floats (samples, 3), samples[2])
+        var bytes: [uint8, 4]
+        lui_library_fill_bytes (bytes, 2, 7)
+        print (bytes[0], bytes[1], bytes[2])
+        var doubles: [double, 3]
+        doubles[0] = 0.25
+        doubles[2] = 2
+        print (lui_library_sum_doubles (doubles, 3))
+    )"),
+               "1.5\t1.0\n7\t7\t0\n2.25\n");
+}
+
+TEST (FixedArrays, IndexesAreChecked) {
+    EXPECT_EQ (run ("var a: [int, 2] print (a[2])"), "index 2 is out of range for an array of length 2\n");
+    EXPECT_EQ (run ("var a: [int, 2] a[-1] = 1"), "index -1 is out of range for an array of length 2\n");
+}
+
+TEST (FixedArrays, TakeTheirCallsBytes) {
+    // Each call's arrays are given back when it returns, and too many at once is an error
+    const std::string deep = "function deep (n: int) var a: [uint8, 300000] a[0] = n if n > 0 then deep (n - 1) end end ";
+    EXPECT_EQ (run (deep + "deep (2) deep (2) print (\"done\")"), "done\n");
+    EXPECT_EQ (run (deep + "deep (10)"), "stack overflow: the fixed-size arrays of the calls in progress need more than 1 MB\n");
+}
+
+TEST (FixedArrays, StayInTheirVariable) {
+    const std::string stored = "is a fixed-size array, stored in its variable, so it can only ";
+    EXPECT_EQ (run ("var a: [float, 4] var b = a"), "error:1:27 this [float, 4] " + stored + "be indexed, given to len, or passed to a function\n");
+    EXPECT_EQ (run ("var a: [int, 2] print (a)"), "error:1:24 this [int, 2] " + stored + "be indexed, given to len, or passed to a function\n");
+    EXPECT_EQ (run ("function f(): [int, 2] end"), "error:1:15 [int, 2] " + stored + "be a variable's or a parameter's type, not part of another type\n");
+    EXPECT_EQ (run ("var m: [[int, 2]] = {}"), "error:1:9 [int, 2] " + stored + "be a variable's or a parameter's type, not part of another type\n");
+    EXPECT_EQ (run ("var a: [int, 2] a = a"), "error:1:17 'a' is a fixed-size array, so it can't be assigned as a whole: set its elements one by one\n");
+    EXPECT_EQ (run ("function f() var a: [int, 2] var g = function(): int return a[0] end end"),
+               "error:1:61 'a' is a fixed-size array, which is gone when its function returns, so a function inside it can't use it: pass it as an argument\n");
+    EXPECT_EQ (run ("function g (x: [int, 3]) end var a: [int, 2] g (a)"), "error:1:49 argument 1 of 'g' must be a value of type [int, 3], not a value of type [int, 2]\n");
+}
+
+TEST (FixedArrays, AreDeclaredWithoutAValue) {
+    EXPECT_EQ (run ("var a: [float, 4] = {}"), "error:1:21 'a' is a fixed-size array, which starts with every element zero, so it isn't given a value: set its elements one by one\n");
+    EXPECT_EQ (run ("var x: int"), "error:1:1 'x' needs a value: only a fixed-size array, such as [float, 256], is declared without one\n");
+    EXPECT_EQ (run ("var a: [string, 2]"), "error:1:9 a fixed-size array's elements are numbers: ints, doubles, or one of C's number types such as float, not strings\n");
+    EXPECT_EQ (run ("var a: [int, 0]"), "error:1:14 expected a fixed-size array's length, a whole number above 0, as in [float, 256]\n");
+    EXPECT_EQ (run ("var a: [int, 1.5]"), "error:1:14 expected a fixed-size array's length, a whole number above 0, as in [float, 256]\n");
 }
 
 TEST (ExternCTypes, TheCLibrary) {

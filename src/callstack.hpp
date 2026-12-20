@@ -43,6 +43,14 @@ struct CallStack {
     // body roots fewer than 600 between two checked pushes.
     static constexpr std::size_t root_headroom = 1024;
     Value* const limit_slot { bottom + size - root_headroom };
+
+    // The bytes of the fixed-size arrays local to the calls in progress: each
+    // call takes what its function's arrays need on entry, after its
+    // caller's, and gives it back when it returns. It's a fixed size too, so
+    // making an array never allocates.
+    static constexpr std::size_t fixed_size = std::size_t { 1 } << 20; // 1 MB
+    std::unique_ptr<std::byte[]> fixed_memory { std::make_unique_for_overwrite<std::byte[]> (fixed_size) };
+    std::size_t fixed_used { 0 };
 };
 
 } // namespace lui

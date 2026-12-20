@@ -154,6 +154,15 @@ struct State::Impl {
 
     CallStack stack;
 
+    // The bytes of each top-level fixed-size array, which stays as long as
+    // the state does, since a global is never undefined
+    std::vector<std::unique_ptr<std::byte[]>> fixed_globals;
+
+    /** Zeroed bytes for a top-level fixed-size array. */
+    std::byte* new_fixed_global (std::size_t bytes) {
+        return fixed_globals.emplace_back (std::make_unique<std::byte[]> (bytes)).get();
+    }
+
     // The libraries `extern "library"` blocks name, by name, each opened
     // once. They're declared before the programs, so they're closed after
     // them.

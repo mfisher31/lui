@@ -394,6 +394,9 @@ StmtPtr Parser::statement_node() {
             advance();
             type = std::make_unique<TypeExpr> (type_expression());
         }
+        // Only a fixed-size array has no value, which the type checker checks
+        if (type && _current.type != Token::assign)
+            return make_stmt<VarAssign> (name, nullptr, false, std::move (type));
         expect (Token::assign, type ? "'=' after the type" : "'=' after variable name");
         return make_stmt<VarAssign> (name, expression(), false, std::move (type));
     }
@@ -734,12 +737,20 @@ TypeExpr Parser::base_type() {
             }
             return type;
 
-        // [T] or [K: V]
+        // [T], [T, N] or [K: V]
         case Token::lbracket:
             advance();
             type.kind = TypeExpr::array;
             type.items.push_back (type_expression());
-            if (_current.type == Token::colon) {
+            if (_current.type == Token::comma) {
+                advance();
+                const auto length = _current.type == Token::number ? to_number (_current.lexeme) : std::nullopt;
+                if (! length || ! length->is_int() || length->as_int() <= 0)
+                    fail ("expected a fixed-size array's length, a whole number above 0, as in [float, 256]");
+                advance();
+                type.kind   = TypeExpr::fixed;
+                type.length = static_cast<std::size_t> (length->as_int());
+            } else if (_current.type == Token::colon) {
                 advance();
                 type.kind = TypeExpr::map;
                 type.items.push_back (type_expression());

@@ -39,6 +39,7 @@ If step 3 finds an error, step 4 never happens. Nothing in the program runs, not
 | `double` | a 64-bit floating-point number | `0.5` |
 | `string` | an immutable sequence of bytes | `"osc"` |
 | `[T]` | an **array**: a list of values of type `T`, numbered from 0 | `{ 60, 64, 67 }` is `[int]` |
+| `[T, N]` | a **fixed-size array**: exactly `N` numbers of type `T`, stored in its variable | `[float, 256]` |
 | `[K: V]` | a **map**: values of type `V`, looked up by keys of type `K` | `{ ["osc"] = 0.5 }` is `[string: double]` |
 | `{ name: T, ... }` | a **record**: a fixed set of named fields, each with its own type | `{ freq = 440.0 }` is `{ freq: double }` |
 | `(A, B) -> R` | a **function** taking an `A` and a `B`, and returning an `R` | `(double) -> double` |
@@ -215,6 +216,45 @@ var notes = { 60, 64 }
 notes[len (notes)] = 67    # notes is { 60, 64, 67 }
 notes[5] = 72              # error: index 5 is out of range for an array of length 3
 ```
+
+### Fixed-Size Arrays
+
+A **fixed-size array** has its length written in its type: `[float, 256]` is exactly 256 floats. Its elements are numbers: `int`s, `double`s, or one of C's number types such as `float` or `uint8` (see [C's Own Types](c-functions.md#cs-own-types)).
+
+It's declared without a value, and every element starts at zero:
+
+```
+var samples: [double, 4]
+samples[1] = 0.5
+print (samples[0], samples[1], len (samples))   # 0.0   0.5   4
+```
+
+An ordinary array is a table, made on the heap and found through a reference, and it grows as elements are added. A fixed-size array is different: it's stored in its variable itself, the way a number is. A local one is in its function's frame, and a top-level one is in the program's memory. So making one never allocates, and the garbage collector never has to look at it. That matters for audio code, which mustn't allocate while it processes sound, and for embedded code, which often has little memory to spare.
+
+Being stored in its variable has a cost: a local fixed-size array is gone once its function returns, so nothing may refer to it after that. The type checker makes sure nothing can. A fixed-size array can only be:
+
+- **indexed**, to read or write an element, as in `samples[i]`. An index outside the array is an error when the program runs, the same as for any array;
+- **given to `len`**, which gives its length;
+- **passed to a function**, whose parameter has the same type. The function works on the caller's array, where it's stored, so what it writes is there after it returns:
+
+```
+function silence (block: [double, 4])
+    var i = 0
+    while i < len (block) do
+        block[i] = 0.0
+        i += 1
+    end
+end
+
+var block: [double, 4]
+block[2] = 1.0
+silence (block)
+print (block[2])   # 0.0
+```
+
+Anything that would keep it after its variable is gone is an error: assigning it to another variable, assigning a new value to it as a whole, returning it, storing it in a table, or using it inside a function written inside its own. To copy one, copy it element by element.
+
+A local fixed-size array goes back to zero each time its declaration runs, so one declared inside a loop starts empty on every pass.
 
 ### Maps
 

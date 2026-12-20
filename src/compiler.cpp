@@ -335,6 +335,15 @@ public:
         }
         for (const auto& [name, type] : _globals) {
             const auto it = initial.find (name);
+            if (type->kind == Type::fixed) {
+                // A fixed-size array's bytes are a global of their own, which
+                // the variable points to
+                _module += std::format ("@{0}.bytes = internal global [{1} x i8] zeroinitializer, align 16\n"
+                                        "@{0} = internal global ptr @{0}.bytes\n",
+                                        global_name (name),
+                                        type->bytes());
+                continue;
+            }
             _module += std::format ("@{} = internal global {} {}\n", global_name (name), ir_type (type, {}), it != initial.end() ? it->second : zero (type));
         }
         _module += "\n";
@@ -480,6 +489,8 @@ private:
                 return "ptr"; // to its length and bytes
             case Type::opaque:
                 return "ptr"; // as C gave it
+            case Type::fixed:
+                return "ptr"; // to its first element, where it's stored
             case Type::array:
             case Type::map:
             case Type::record:
@@ -566,6 +577,7 @@ private:
             case Type::optional:
                 return flagged (type) ? "zeroinitializer" : "null";
             case Type::opaque:
+            case Type::fixed:
                 return "null";
             default:
                 return "0";
@@ -916,6 +928,21 @@ private:
 
     void operator() (const VarAssign& node, const Stmt& stmt) {
         const bool in_cell = node.binding.kind == Binding::local_cell;
+        if (! node.init) {
+            // A fixed-size array: its bytes are set to zero each time its
+            // declaration runs. A local's are in the function's frame.
+            const std::size_t bytes = node.var_type->bytes();
+            if (_fn.scopes.empty()) {
+                emit (std::format ("call void @llvm.memset.p0.i64(ptr @{}.bytes, i8 0, i64 {}, i1 false)", global_name (node.name), bytes));
+                return;
+            }
+            const auto storage = "%fixed." + std::to_string (_next_label++);
+            _fn.allocas += std::format ("  {} = alloca [{} x i8], align 16\n", storage, bytes);
+            emit (std::format ("call void @llvm.memset.p0.i64(ptr {}, i8 0, i64 {}, i1 false)", storage, bytes));
+            const Local& local = declare_local (node.name, node.var_type, node.binding.slot, in_cell, stmt.where);
+            write_local (local, { storage, node.var_type });
+            return;
+        }
         if (_fn.scopes.empty()) {
             const auto value = convert (expression (*node.init), node.var_type);
             const auto ir    = ir_type (node.var_type, stmt.where);
@@ -1452,7 +1479,10 @@ private:
                 return print (node);
             if (node.gc)
                 return gc (node, expr);
-            // len: a string's length, and an array's, is the first thing in it
+            // len: a fixed-size array's is a constant, and a string's, and an
+            // array's, is the first thing in it
+            if (node.fixed_length != 0)
+                return { std::to_string (node.fixed_length), expr.type };
             const auto value = expression (*node.args[0]);
             return { emit_value ("load i64, ptr " + value.text), expr.type };
         }
@@ -1493,7 +1523,7 @@ private:
             return c_number_ir (c) + c_extension (c, " ");
         if (type->kind == Type::boolean)
             return "i1 zeroext";
-        if (type->kind == Type::optional || type->kind == Type::string || type->kind == Type::opaque || type->kind == Type::array)
+        if (type->kind == Type::optional || type->kind == Type::string || type->kind == Type::opaque || type->kind == Type::array || type->kind == Type::fixed)
             return "ptr";
         return ir_type (type, where);
     }
@@ -1549,7 +1579,7 @@ private:
 
     // How a table keeps one of its values: an array of one of C's types
     // keeps C's type, and anything else the value's own IR type
-    static CType storage (TypeRef table) { return table->kind == Type::array ? table->storage : CType::same; }
+    static CType storage (TypeRef table) { return table->kind == Type::array || table->kind == Type::fixed ? table->storage : CType::same; }
     static std::string stored_ir (TypeRef table, const Expr& key) {
         if (storage (table) != CType::same)
             return c_number_ir (storage (table));
@@ -1591,7 +1621,12 @@ private:
         std::string args;
         for (std::size_t i = 0; i < node.args.size(); ++i) {
             const TypeRef param = type->items[i];
-            auto arg            = convert (expression (*node.args[i]), param);
+            auto arg            = expression (*node.args[i]);
+            if (arg.type->kind == Type::fixed) { // where it's stored
+                args += std::format ("{}ptr {}", i > 0 ? ", " : "", arg.text);
+                continue;
+            }
+            arg = convert (arg, param);
             if (base (param)->kind == Type::string) {
                 // The bytes are 8 past the start, after the length; nil stays NULL
                 const auto bytes = emit_value (std::format ("getelementptr i8, ptr {}, i64 8", arg.text));
@@ -1731,6 +1766,7 @@ private:
     static TypeRef element_type (TypeRef table, const Expr& key) {
         switch (table->kind) {
             case Type::array:
+            case Type::fixed:
                 return table->items[0];
             case Type::map:
                 return table->items[1];
@@ -1745,6 +1781,19 @@ private:
     std::string element_address (const Operand& table, const Operand& key, const Expr& key_expr, bool storing) {
         const auto ir = stored_ir (table.type, key_expr);
         switch (table.type->kind) {
+            case Type::fixed: {
+                // The length is a constant. Compared unsigned, so a negative
+                // index is out of range too.
+                const auto length = std::to_string (table.type->length);
+                const auto inside = new_label ("index.inside");
+                const auto out    = new_label ("index.out");
+                end_block (std::format ("br i1 {}, label %{}, label %{}", emit_value (std::format ("icmp ult i64 {}, {}", key.text, length)), inside, out));
+                label (out);
+                emit (std::format ("call void @lui_index_error(i64 {}, i64 {})", key.text, length));
+                end_block ("unreachable");
+                label (inside);
+                return emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, table.text, key.text));
+            }
             case Type::array: {
                 // Compared unsigned, so a negative index is out of range too
                 const auto length = emit_value ("load i64, ptr " + table.text);

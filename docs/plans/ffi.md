@@ -219,7 +219,7 @@ That suits code that mustn't allocate:
 
 ```
 extern
-    function read (fd: int32, into: pointer, size: int): int
+    function read (fd: int32, into: [uint8], size: int): int
 end
 
 var buffer: [uint8, 1024]
@@ -227,7 +227,7 @@ var got = read (fd, buffer, len (buffer))
 var i = 0
 while i < got do
     handle (buffer[i])
-    i++
+    i += 1
 end
 ```
 
@@ -239,7 +239,8 @@ A fixed-size array is the variable's storage, not a reference to storage elsewhe
 The length is a constant, so `len` costs nothing, and a loop over it can be unrolled or vectorized. The checks on indexes can be left out where the checker can see the index is in range.
 
 - **In compiled code** a local is an `alloca`, a global an LLVM global, and a field part of the struct's LLVM type.
-- **In the interpreter** a local takes slots in its function's frame, on the state's own call stack, so it isn't allocated either. A marker in the first slot tells the collector how many slots after it hold bytes, not values, so it skips them.
+- **In the interpreter** a local's bytes are in a fixed area of 1 MB beside the state's call stack. Each call takes what its function's arrays need from it on entry and gives it back when it returns, so nothing is allocated, and needing more than the area holds is a stack overflow. The variable holds the address, which the collector ignores. A global's bytes are allocated once, when its declaration runs, and kept as long as the state.
+- **Elements** can also be `int`s and `double`s, which are plain numbers too, stored as C's `int64_t` and `double`. A parameter written `[double, 64]` hands one to C in both engines.
 
 ### Structs
 
@@ -394,7 +395,7 @@ Each step works on its own, in both the interpreter and compiled programs:
 5. **C's types and memory laid out as C lays it out:**
    1. **C-only types** *(built)*: `int32`, `uint32`, `float` and `pointer`.
    2. **Arrays of C's types** *(built)*: `[float]` and the rest, with `int8`, `uint8`, `int16` and `uint16`.
-   3. **Fixed-size arrays:** `[float, 256]`, in place and never on the heap.
+   3. **Fixed-size arrays** *(built)*: `[float, 256]`, in place and never on the heap.
    4. **Structs:** `extern struct`, in place, and `Feature*` for C's own.
 6. **Function pointers and callbacks.** *Milestone: run an LV2 plugin over a buffer.*
 7. **Source files in binding modules,** for C layers over C++ and for `static inline` functions.

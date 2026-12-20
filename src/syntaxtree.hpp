@@ -44,6 +44,7 @@ struct TypeExpr {
         named,    // a type's name: a built-in type such as `int`, or one declared with `type`
         optional, // T?: items[0] is T
         array,    // [T]: items[0] is T
+        fixed,    // [T, N]: items[0] is T, and length is N
         map,      // [K: V]: items[0] is K and items[1] is V
         record,   // { a: A, b: B }: one item per field, named in `fields`
         function, // (A, B) -> R: the parameters, then the result if has_result
@@ -55,6 +56,7 @@ struct TypeExpr {
     std::vector<TypeExpr> items {};  // the types it's made of
     std::vector<std::string> fields; // for record: each item's field name
     bool has_result { false };       // for function: whether it returns a value
+    std::size_t length { 0 };        // for fixed: how many elements
     SourceLocation where {};         // where it's written
 };
 
@@ -147,6 +149,8 @@ struct Function {
     // Set by the type checker: the parameters declared double, whose int
     // arguments are converted to double when the function is called
     mutable std::vector<uint32_t> double_params {};
+    // and the bytes its local fixed-size arrays take, together
+    mutable std::size_t fixed_bytes { 0 };
 };
 
 // `{ a, b, name = c, [key] = d }`: makes a new table. Entries are stored
@@ -206,6 +210,9 @@ struct Call {
     // function it gives the value to free it, or null for gc (value, nil)
     mutable bool gc { false };
     mutable const ExternFunction* finalizer { nullptr };
+
+    // `len` of a fixed-size array, which is its length (set by the type checker)
+    mutable int64_t fixed_length { 0 };
 };
 
 using ExprNode = std::variant<Literal, Unary, Binary, Logical, Conditional, Function, TableConstructor, Call, Index, Variable>;
@@ -246,13 +253,14 @@ struct ExprStmt {
 
 struct VarAssign {
     std::string name;
-    ExprPtr init;
-    bool is_function { false };       // `function name() ... end`: the name is visible inside the function
-    TypeExprPtr type {};              // `var name: T = ...`: the written type, null if it's inferred
-    mutable Binding binding {};       // what the declaration creates (set by the resolver)
-    mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
-    mutable const Type* var_type {};  // the variable's type (set by the type checker)
-    bool exported { false };          // `export var` or `export function`: other files can import it
+    ExprPtr init;                        // null for a fixed-size array, which starts with every element zero
+    bool is_function { false };          // `function name() ... end`: the name is visible inside the function
+    TypeExprPtr type {};                 // `var name: T = ...`: the written type, null if it's inferred
+    mutable Binding binding {};          // what the declaration creates (set by the resolver)
+    mutable bool to_double { false };    // an int value is converted to double (set by the type checker)
+    mutable const Type* var_type {};     // the variable's type (set by the type checker)
+    mutable std::size_t fixed_offset {}; // for a local fixed-size array: where its bytes start in its function's (set by the type checker)
+    bool exported { false };             // `export var` or `export function`: other files can import it
 };
 
 // `type Name = T`: gives a type a name. It has no effect while running.
@@ -355,8 +363,9 @@ StmtPtr make_stmt (Args&&... args) {
 
 // A whole script: the top-level block
 struct Program : Block {
-    uint32_t frame_size { 0 };       // slots for the locals in its blocks (set by the resolver)
-    mutable bool calls_gc { false }; // it calls gc, so the collector has to follow C pointers (set by the type checker)
+    uint32_t frame_size { 0 };          // slots for the locals in its blocks (set by the resolver)
+    mutable bool calls_gc { false };    // it calls gc, so the collector has to follow C pointers (set by the type checker)
+    mutable std::size_t fixed_bytes {}; // the bytes the fixed-size arrays local to its blocks take (set by the type checker)
 };
 
 } // namespace lui
