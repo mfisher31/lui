@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: ISC
 
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -9,6 +10,7 @@
 #include <string_view>
 
 #include <lui/state.hpp>
+#include <lui/version.h>
 
 #include "compiler.hpp"
 #include "parser.hpp"
@@ -17,6 +19,24 @@
 namespace fs = std::filesystem;
 
 namespace {
+constexpr std::string_view author = "Michael Fisher";
+constexpr std::string_view years  = "2026";
+
+std::string_view trim (std::string_view str) {
+    constexpr std::string_view whitespace = " \t\r\n";
+
+    const auto b = str.find_first_not_of (whitespace);
+    if (b == std::string_view::npos)
+        return {};
+    const auto e = str.find_last_not_of (whitespace);
+
+    return str.substr (b, (e - b) + 1);
+}
+
+void print_heading (std::ostream& out) {
+    out << std::format ("Lui {}  Copyright (C) {} {}\n", LUI_VERSION, years, author);
+}
+
 void print_help (std::ostream& out) {
     out << "usage: lui [script]\n"
            "       lui --version\n"
@@ -75,12 +95,13 @@ int repl() {
     lui::State state;
     auto& contents = impl (state);
     std::string line;
+    print_heading (std::cout);
     while (true) {
         std::cout << "> " << std::flush;
         if (! std::getline (std::cin, line))
             break;
 
-        if (line == "quit()")
+        if (trim (line) == "exit()")
             break;
 
         // Only a parse failure falls through to statements; an error while

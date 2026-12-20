@@ -8,6 +8,11 @@ project(lui
     LANGUAGES CXX
 )
 
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.h.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/include/lui/version.h"
+)
+
 # Set here, they apply to Lui's own targets, not to a project that includes Lui
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -58,8 +63,8 @@ target_include_directories(lui-core
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    PRIVATE src
-)
+    PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/include")
+
 target_compile_features(lui-core PUBLIC cxx_std_17)
 
 # The runtime library that compiled programs are built with. Its source is
@@ -78,7 +83,11 @@ add_custom_command(
     VERBATIM
 )
 target_sources(lui-core PRIVATE ${LUI_GENERATED_DIR}/runtime_source.hpp)
-target_include_directories(lui-core PRIVATE ${LUI_GENERATED_DIR})
+target_include_directories(lui-core
+    PRIVATE
+        ${LUI_GENERATED_DIR}
+        "${CMAKE_CURRENT_BINARY_DIR}/include"
+)
 
 # Collects at every safe point, so a value the collector can't reach from a
 # root is freed right away, and tests that use it fail
@@ -92,9 +101,13 @@ target_link_libraries(lui-core
 )
 
 add_executable(lui src/main.cpp)
-target_include_directories(lui PRIVATE src) # the console prints values, which are internal
+target_include_directories(lui
+    PRIVATE
+        src
+        "${CMAKE_CURRENT_BINARY_DIR}/include"
+) # the console prints values, which are internal
+
 target_link_libraries(lui PRIVATE lui-core lui-warnings)
-target_compile_definitions(lui PRIVATE LUI_VERSION="${PROJECT_VERSION}")
 
 if(LUI_BUILD_TESTS)
     enable_testing()
@@ -170,6 +183,8 @@ if(LUI_INSTALL)
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     )
     install(DIRECTORY include/lui DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/include/lui/version.h"
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/lui)
 
     # find_package(lui) gives lui::lui
     install(EXPORT lui-targets NAMESPACE lui:: DESTINATION ${LUI_CMAKE_DIR})

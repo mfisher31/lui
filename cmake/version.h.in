@@ -1,0 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Fisher
+// SPDX-License-Identifier: ISC
+
+#pragma once
+
+#define LUI_VERSION "@PROJECT_VERSION@"
