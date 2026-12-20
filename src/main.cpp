@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Michael Fisher
 // SPDX-License-Identifier: ISC
 
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -8,6 +11,14 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <vector>
+
+#if defined(__APPLE__)
+#    include <mach-o/dyld.h>
+#elif defined(_WIN32)
+#    include <windows.h>
+#endif
 
 #include <lui/state.hpp>
 #include <lui/version.h>
@@ -33,6 +44,57 @@ std::string_view trim (std::string_view str) {
     return str.substr (b, (e - b) + 1);
 }
 
+// The folder lui is in, or an empty path if it can't be found
+fs::path executable_directory() {
+#if defined(__APPLE__)
+    uint32_t size = 0;
+    _NSGetExecutablePath (nullptr, &size);
+    std::string path (size, '\0');
+    if (_NSGetExecutablePath (path.data(), &size) != 0)
+        return {};
+    path.resize (std::strlen (path.c_str()));
+    std::error_code error;
+    const auto canonical = fs::canonical (path, error);
+    return error ? fs::path {} : canonical.parent_path();
+#elif defined(_WIN32)
+    std::wstring path (32768, L'\0');
+    const auto length = GetModuleFileNameW (nullptr, path.data(), static_cast<DWORD> (path.size()));
+    if (length == 0)
+        return {};
+    path.resize (length);
+    return fs::path (path).parent_path();
+#else
+    std::error_code error;
+    const auto path = fs::read_symlink ("/proc/self/exe", error);
+    return error ? fs::path {} : path.parent_path();
+#endif
+}
+
+// Where modules are found after the script's own folder: each folder in
+// LUI_PATH, in order, then the modules that come with lui
+std::vector<fs::path> module_paths() {
+#if defined(_WIN32)
+    constexpr char separator = ';';
+#else
+    constexpr char separator = ':';
+#endif
+    std::vector<fs::path> paths;
+    if (const char* variable = std::getenv ("LUI_PATH")) {
+        std::string_view list = variable;
+        while (true) {
+            const auto end = list.find (separator);
+            if (const auto folder = list.substr (0, end); ! folder.empty())
+                paths.emplace_back (folder);
+            if (end == std::string_view::npos)
+                break;
+            list.remove_prefix (end + 1);
+        }
+    }
+    if (const auto directory = executable_directory(); ! directory.empty())
+        paths.push_back ((directory / LUI_BIN_TO_MODULES).lexically_normal());
+    return paths;
+}
+
 void print_heading (std::ostream& out) {
     out << std::format ("Lui {}  Copyright (C) {} {}\n", LUI_VERSION, years, author);
 }
@@ -52,6 +114,7 @@ int run_file (const fs::path& path) {
     }
     try {
         lui::State state;
+        impl (state).module_paths = module_paths();
         state.run_file (path);
     } catch (const std::exception& e) {
         std::cerr << path.string() << ": " << e.what() << std::endl;
@@ -74,6 +137,7 @@ int compile_file (const fs::path& path, const fs::path* output) {
         lui::State state;
         auto& contents             = impl (state);
         contents.module_directory  = path.parent_path();
+        contents.module_paths      = module_paths();
         const lui::Program& script = contents.load (code.str());
         auto programs              = contents.module_programs;
         programs.push_back (&script);
@@ -93,7 +157,8 @@ int compile_file (const fs::path& path, const fs::path* output) {
 // A line that is a single expression has its value printed.
 int repl() {
     lui::State state;
-    auto& contents = impl (state);
+    auto& contents        = impl (state);
+    contents.module_paths = module_paths();
     std::string line;
     print_heading (std::cout);
     while (true) {

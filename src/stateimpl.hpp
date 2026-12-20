@@ -192,9 +192,11 @@ struct State::Impl {
     //
     // Gives a module's source code from its name, or nothing if there's no
     // such module. The default reads a file: filters.biquad is
-    // filters/biquad.lui in module_directory.
+    // filters/biquad.lui in module_directory, or else in the first of
+    // module_paths that has it.
     std::function<std::optional<std::string> (const std::string& name)> find_module;
     std::filesystem::path module_directory;
+    std::vector<std::filesystem::path> module_paths;
     std::unordered_map<std::string, resolver::Module> modules; // loaded and checked, by name
     std::vector<const Program*> module_programs;               // in the order they run: each after the ones it imports
     std::size_t modules_run { 0 };                             // how many of them have run

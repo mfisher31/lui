@@ -76,7 +76,15 @@ std::optional<std::string> read_module (const std::filesystem::path& directory, 
 
 State::Impl::Impl (Allocator& allocator)
     : heap (allocator),
-      find_module ([this] (const std::string& name) { return read_module (module_directory, name); }),
+      find_module ([this] (const std::string& name) {
+          if (auto source = read_module (module_directory, name))
+              return source;
+          for (const auto& directory : module_paths) {
+              if (auto source = read_module (directory, name))
+                  return source;
+          }
+          return std::optional<std::string> {};
+      }),
       output (std::cout) {
     for (const auto& f : native_builtins) {
         global_values[define_global (f.name)] = &f;

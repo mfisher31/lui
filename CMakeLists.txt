@@ -109,6 +109,11 @@ target_include_directories(lui
 
 target_link_libraries(lui PRIVATE lui-core lui-warnings)
 
+# lui finds the modules that come with it from where it's installed, so an
+# install can be moved
+file(RELATIVE_PATH LUI_BIN_TO_MODULES "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_DATADIR}/lui/modules")
+target_compile_definitions(lui PRIVATE LUI_BIN_TO_MODULES="${LUI_BIN_TO_MODULES}")
+
 if(LUI_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)

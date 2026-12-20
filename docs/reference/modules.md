@@ -97,7 +97,20 @@ from filters.biquad import make as make_filter
 
 ## Where Modules Are Found
 
-A module's name is turned into a path: `filters.biquad` is `filters/biquad.lui`. The path is relative to the directory of the script being run. In the console, started with `build/lui` alone, it's relative to the current directory.
+A module's name is turned into a path: `filters.biquad` is `filters/biquad.lui`. Lui looks for that path in a list of folders, in order, and imports the first file it finds:
+
+1. **The script's own folder**, the folder of the script being run. In the console, started with `lui` alone, it's the current folder.
+2. **Each folder in `LUI_PATH`**, an environment variable that lists folders separated by `:` (`;` on Windows). It's how a script uses modules kept somewhere else, such as a project's shared modules:
+
+   ```sh
+   LUI_PATH=~/lui-modules:/opt/synth/modules lui main.lui
+   ```
+
+3. **The modules that come with Lui**, installed in `share/lui/modules` next to the folder `lui` is in.
+
+Because the script's own folder comes first, a file there can take the place of a module from further down the list: a `math.lui` next to the script is imported instead of the one that comes with Lui.
+
+These folders are where the `lui` program looks. A program that embeds Lui decides its own: by default it only looks in the folder of the script it runs.
 
 ## When a Module Runs
 

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Michael Fisher
 // SPDX-License-Identifier: ISC
 
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -256,4 +258,43 @@ TEST (Module, AMalformedBuiltInModuleIsRefused) {
     State state;
     impl (state).add_builtin_module (test_builtin_module());
     EXPECT_THROW (impl (state).add_builtin_module (test_builtin_module()), std::logic_error);
+}
+
+// ---------------------------------------------------------------------------
+// Where modules are found
+
+namespace {
+    // A folder of its own for one test, removed when it ends
+    struct TemporaryFolder {
+        std::filesystem::path path;
+        explicit TemporaryFolder (std::string_view name)
+            : path (std::filesystem::temp_directory_path() / ("lui-module-test-" + std::string (name))) {
+            std::filesystem::remove_all (path);
+            std::filesystem::create_directories (path);
+        }
+        ~TemporaryFolder() { std::filesystem::remove_all (path); }
+
+        void write (const std::filesystem::path& file, std::string_view code) const {
+            std::filesystem::create_directories ((path / file).parent_path());
+            std::ofstream (path / file) << code;
+        }
+    };
+}
+
+TEST (Module, FoundInTheScriptsFolderThenEachModulePath) {
+    const TemporaryFolder script ("script"), first ("first"), second ("second");
+    script.write ("near.lui", "export var where = \"script\"");
+    first.write ("near.lui", "export var where = \"first\"");
+    first.write ("shared/one.lui", "export var where = \"first\"");
+    second.write ("shared/one.lui", "export var where = \"second\"");
+    second.write ("far.lui", "export var where = \"second\"");
+
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    impl (state).module_directory = script.path;
+    impl (state).module_paths     = { first.path, second.path };
+    impl (state).run ("import near import shared.one import far print (near.where, one.where, far.where)");
+    EXPECT_EQ (out.str(), "script\tfirst\tsecond\n");
+    EXPECT_THROW (impl (state).run ("import nowhere"), std::runtime_error);
 }
