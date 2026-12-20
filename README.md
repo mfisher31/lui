@@ -24,7 +24,8 @@ This installs:
 
 - `bin/lui`
 - the library, `liblui`, and its headers in `include/lui/`, for programs that embed Lui
-- `lib/cmake/lui/`, so CMake projects can `find_package(lui)`, and `lib/pkgconfig/lui.pc`
+- the user interface toolkit's libraries, `liblui-graphics`, `liblui-widgets`, and `liblui-widgets-cairo` and `liblui-widgets-opengl` when they're built, with their headers in `include/lui/graphics/` and `include/lui/widgets/`
+- `lib/cmake/lui/`, so CMake projects can `find_package(lui)`, and a pkg-config file in `lib/pkgconfig/` for each library
 - the README and the licenses, in `share/doc/lui/`
 
 The library is static unless the build is configured with `-DBUILD_SHARED_LIBS=ON`. Packagers can stage an install with `DESTDIR`, and building the tests uses an installed GoogleTest when there is one, so it needs no network. Options:
@@ -34,6 +35,12 @@ The library is static unless the build is configured with `-DBUILD_SHARED_LIBS=O
 | `LUI_BUILD_TESTS` | on, unless Lui is a subproject | builds the tests, and the tests of the examples |
 | `LUI_INSTALL` | on, unless Lui is a subproject | adds the install rules |
 | `LUI_GC_STRESS` | off | collects garbage at every safe point, to find values the collector misses |
+| `LUI_BUILD_WIDGETS` | on, unless Lui is a subproject | builds the user interface toolkit, `lui-graphics` and `lui-widgets` |
+| `LUI_BUILD_WIDGETS_DEMO` | on, unless Lui is a subproject | builds the widgets demo, one program for each backend |
+| `LUI_WIDGETS_CAIRO` | on, when Cairo is found | builds `lui-widgets-cairo`, which draws with Cairo |
+| `LUI_WIDGETS_OPENGL` | on, on macOS, and on Linux when OpenGL and libepoxy are found | builds `lui-widgets-opengl`, which draws with OpenGL |
+
+On Linux, the toolkit needs the X11 development files: Xlib, Xcursor, Xext and Xrandr.
 
 `build/lui --version` prints the version.
 

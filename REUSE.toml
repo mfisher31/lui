@@ -18,7 +18,6 @@ SPDX-License-Identifier = "ISC"
 # The widgets toolkit's own files that can't hold a comment
 [[annotations]]
 path = [
-    "docs/widgets-rst/**",
     "demo/Info.plist.in",
     "resources/icon.png",
     "resources/icon.svg",
