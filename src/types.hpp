@@ -37,7 +37,10 @@ struct Type {
         record,   // { a: A, b: B }: fields sorted by name, with their types in items
         function, // (A, B) -> R: the parameters in items, and the result
         builtin,  // a built-in function the checker knows by name, such as print
-        opaque    // a pointer from C that Lui code passes around but never looks inside, declared with `type` in an extern block
+        opaque,   // a pointer from C that Lui code passes around but never looks inside, declared with `type` in an extern block;
+                  // or with items[0] a struct, S*: a pointer to one, whose fields are read and written through it
+        c_struct  // a struct declared with `struct` in an extern block, stored in its variable: fields as for record,
+                  // with how C stores each in c_fields and where in offsets
     };
 
     Kind kind;
@@ -47,12 +50,26 @@ struct Type {
     std::string name {};                // for builtin, and for opaque: its global name, such as lilv.World in a module
     CType storage { CType::same };      // for array and fixed: one of C's types, as in [float], whose elements C can read;
                                         // items[0] is then the int or double Lui code sees
-    std::size_t length { 0 };           // for fixed: how many elements
+    std::size_t length { 0 };           // for fixed: how many elements; for c_struct: its size in bytes
+    std::size_t align { 0 };            // for c_struct: the boundary it starts on, its largest field's
+    std::vector<CType> c_fields {};     // for c_struct
+    std::vector<std::size_t> offsets {};
 
     bool is_number() const noexcept { return kind == integer || kind == real; }
 
-    /** For fixed: how many bytes its elements take, together. */
-    std::size_t bytes() const noexcept { return length * c_size (storage); }
+    /** For fixed and c_struct: how many bytes it takes. */
+    std::size_t bytes() const noexcept { return kind == c_struct ? length : length * c_size (storage); }
+
+    /** Whether a value of this type is stored in its variable: a fixed-size
+        array or a struct. */
+    bool in_place() const noexcept { return kind == fixed || kind == c_struct; }
+
+    /** For a struct, or a pointer to one: the struct. Null for any other. */
+    const Type* c_struct_type() const noexcept {
+        if (kind == c_struct)
+            return this;
+        return kind == opaque && ! items.empty() ? items[0] : nullptr;
+    }
 };
 
 /** Makes types, one of each. A state keeps one for as long as it exists,
@@ -134,6 +151,25 @@ public:
         return make ({ Type::opaque, {}, {}, nullptr, std::move (name) });
     }
 
+    /** S*: a pointer to the struct S. */
+    TypeRef pointer_to (TypeRef c_struct) {
+        return make ({ Type::opaque, { c_struct }, {}, nullptr, c_struct->name + "*" });
+    }
+
+    /** A struct named `name`, with its fields worked out already: `type`
+        holds its name, fields, items, c_fields, offsets, length and align.
+        Each name is one struct. */
+    TypeRef c_struct (Type type) {
+        type.kind = Type::c_struct;
+        return make (std::move (type));
+    }
+
+    /** The struct with this name, if one has been made. */
+    TypeRef find_c_struct (const std::string& name) const {
+        const auto it = _types.find ("struct " + name);
+        return it != _types.end() ? it->second.get() : nullptr;
+    }
+
     /** How a type is written: `int`, `string?`, `[int]`, `[string: int]`,
         `{ a: int, b: string }` or `(int, double) -> bool`. */
     static std::string describe (TypeRef type) {
@@ -176,6 +212,7 @@ public:
             case Type::builtin:
                 return "the built-in function " + type->name;
             case Type::opaque:
+            case Type::c_struct:
                 return type->name;
         }
         return {};
@@ -195,6 +232,8 @@ private:
             key = "builtin " + type.name;
         else if (type.kind == Type::opaque)
             key = "opaque " + type.name;
+        else if (type.kind == Type::c_struct)
+            key = "struct " + type.name;
         auto [it, added] = _types.try_emplace (std::move (key));
         if (added)
             it->second = std::make_unique<const Type> (std::move (type));

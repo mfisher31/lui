@@ -117,6 +117,8 @@ public:
 
     void operator() (Extern& node) {
         for (auto& type : node.types) {
+            for (auto& field : type.field_types)
+                this->type (field);
             if (_top.imports.types.contains (type.name))
                 fail (type.where, "'" + type.name + "' is already imported");
             if (in_module())

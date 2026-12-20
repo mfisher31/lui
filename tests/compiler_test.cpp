@@ -1008,6 +1008,56 @@ TEST (Compiler, FixedArrays) {
     EXPECT_SAME ("var a: [int, 2] print (a[2])");
 }
 
+TEST (Compiler, Structs) {
+    const std::string block = "extern \"" LUI_TEST_LIBRARY "\" " R"(
+        struct Point
+            x: int32
+            y: double
+            flag: uint8
+            name: string?
+        end
+        struct Box
+            corner: Point
+            size: [float, 3]
+            visible: bool
+        end
+        function lui_library_point_size(): int
+        function lui_library_box_size(): int
+        function lui_library_point_sum (p: Point*): double
+        function lui_library_point_move (p: Point*, dx: int32)
+        function lui_library_the_point(): Point*
+        function lui_library_box_sum (b: Box*): double
+    end
+    )";
+    EXPECT_SAME (block + R"(
+        print (lui_library_point_size(), lui_library_box_size())
+        var p: Point
+        p.x = 2
+        p.y = 0.25
+        p.flag = 1
+        print (p.name, lui_library_point_sum (p))
+        lui_library_point_move (p, 10)
+        print (p.x, p.y, p.name)
+        var c = lui_library_the_point()
+        print (c.x, c.name)
+        c.x += 1
+        print (lui_library_point_sum (c))
+        c.x -= 1
+        var b: Box
+        b.corner.x = 1
+        b.size[2] = 0.5
+        b.visible = true
+        print (lui_library_box_sum (b), b.visible, b.corner.x)
+        function bump (q: Point) q.x += 100 end
+        bump (p)
+        p.name = "named"
+        p.flag = 300
+        print (p.x, p.name, p.flag)
+)");
+    EXPECT_SAME ("extern struct S name: string end end var s: S print (s.name)");
+    EXPECT_SAME ("extern type T struct S t: T? u: pointer? end end var s: S print (s.t, s.u)");
+}
+
 TEST (Compiler, CArrays) {
     EXPECT_SAME ("var f: [float] = { 0.1 } print (f[0] == 0.1, f[0])");
     EXPECT_SAME ("var b: [uint8] = { 300, -1 } var c: [int8] = { 255 } print (b[0], b[1], c[0])");

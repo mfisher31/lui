@@ -9,7 +9,7 @@
 namespace lui {
 
 namespace {
-constexpr std::array<std::pair<std::string_view, Token::Type>, 24> keywords { { { "var", Token::kw_var },
+constexpr std::array<std::pair<std::string_view, Token::Type>, 25> keywords { { { "var", Token::kw_var },
                                                                                 { "true", Token::kw_true },
                                                                                 { "false", Token::kw_false },
                                                                                 { "nil", Token::kw_nil },
@@ -32,7 +32,8 @@ constexpr std::array<std::pair<std::string_view, Token::Type>, 24> keywords { { 
                                                                                 { "from", Token::kw_from },
                                                                                 { "export", Token::kw_export },
                                                                                 { "as", Token::kw_as },
-                                                                                { "extern", Token::kw_extern } } };
+                                                                                { "extern", Token::kw_extern },
+                                                                                { "struct", Token::kw_struct } } };
 
 bool is_alpha (char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';

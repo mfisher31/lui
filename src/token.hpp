@@ -88,6 +88,7 @@ struct Token {
         kw_export,
         kw_as,
         kw_extern,
+        kw_struct,
 
         end,
         error

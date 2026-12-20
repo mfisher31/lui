@@ -86,6 +86,33 @@ LUI_TEST_EXPORT void lui_library_fill_bytes (uint8_t* out, int64_t count, uint8_
         out[i] = value;
 }
 
+// Structs: C's layout, which Lui works out for itself
+struct lui_library_point {
+    int32_t x;
+    double y;
+    uint8_t flag;
+    const char* name;
+};
+struct lui_library_box {
+    lui_library_point corner;
+    float size[3];
+    bool visible;
+};
+static lui_library_point the_point { 7, 1.5, 1, "origin" };
+
+LUI_TEST_EXPORT int64_t lui_library_point_size() { return sizeof (lui_library_point); }
+LUI_TEST_EXPORT int64_t lui_library_box_size() { return sizeof (lui_library_box); }
+LUI_TEST_EXPORT double lui_library_point_sum (const lui_library_point* p) { return p->x + p->y + p->flag + (p->name != nullptr ? static_cast<double> (std::strlen (p->name)) : 0); }
+LUI_TEST_EXPORT void lui_library_point_move (lui_library_point* p, int32_t dx) {
+    p->x += dx;
+    p->y += 0.5;
+    p->name = "moved";
+}
+LUI_TEST_EXPORT lui_library_point* lui_library_the_point() { return &the_point; }
+LUI_TEST_EXPORT double lui_library_box_sum (const lui_library_box* b) {
+    return b->corner.x + b->corner.y + b->size[0] + b->size[1] + b->size[2] + (b->visible ? 100 : 0);
+}
+
 // A string's length in bytes, or -1 for NULL
 LUI_TEST_EXPORT int64_t lui_library_length (const char* text) { return text != nullptr ? static_cast<int64_t> (std::strlen (text)) : -1; }
 }

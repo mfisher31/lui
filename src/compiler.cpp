@@ -335,9 +335,9 @@ public:
         }
         for (const auto& [name, type] : _globals) {
             const auto it = initial.find (name);
-            if (type->kind == Type::fixed) {
-                // A fixed-size array's bytes are a global of their own, which
-                // the variable points to
+            if (type->in_place()) {
+                // A fixed-size array's or a struct's bytes are a global of
+                // their own, which the variable points to
                 _module += std::format ("@{0}.bytes = internal global [{1} x i8] zeroinitializer, align 16\n"
                                         "@{0} = internal global ptr @{0}.bytes\n",
                                         global_name (name),
@@ -491,6 +491,8 @@ private:
                 return "ptr"; // as C gave it
             case Type::fixed:
                 return "ptr"; // to its first element, where it's stored
+            case Type::c_struct:
+                return "ptr"; // to its first byte, where it's stored
             case Type::array:
             case Type::map:
             case Type::record:
@@ -578,6 +580,7 @@ private:
                 return flagged (type) ? "zeroinitializer" : "null";
             case Type::opaque:
             case Type::fixed:
+            case Type::c_struct:
                 return "null";
             default:
                 return "0";
@@ -1048,6 +1051,10 @@ private:
     void operator() (const For&, const Stmt& stmt) { unsupported (stmt.where, "a for loop"); }
     void operator() (const IndexAssign& node, const Stmt&) {
         const auto table = expression (*node.object);
+        if (table.type->c_struct_type() != nullptr) {
+            store_field (table, node.field, expression (*node.value));
+            return;
+        }
         if (calls (node.key) || calls (node.value))
             root (table);
         const auto key = expression (*node.key);
@@ -1063,6 +1070,16 @@ private:
     // `t[k] op= v`: the table and key are worked out once
     void operator() (const IndexUpdate& node, const Stmt& stmt) {
         const auto table = expression (*node.object);
+        if (table.type->c_struct_type() != nullptr) {
+            // A string read from a field is kept in the frame while the
+            // new value is worked out
+            const auto old = load_field (table, node.field, stmt.where);
+            if (calls (node.value))
+                root (old);
+            const auto value = expression (*node.value);
+            store_field (table, node.field, arithmetic (node.op, old, value, node.result, stmt.where));
+            return;
+        }
         if (calls (node.key) || calls (node.value))
             root (table);
         const auto key = expression (*node.key);
@@ -1622,7 +1639,7 @@ private:
         for (std::size_t i = 0; i < node.args.size(); ++i) {
             const TypeRef param = type->items[i];
             auto arg            = expression (*node.args[i]);
-            if (arg.type->kind == Type::fixed) { // where it's stored
+            if (arg.type->in_place()) { // where it's stored
                 args += std::format ("{}ptr {}", i > 0 ? ", " : "", arg.text);
                 continue;
             }
@@ -1647,21 +1664,68 @@ private:
         auto value = emit_value (call);
         if (function.c_result != CType::same)
             return { from_c (value, function.c_result), result_type };
-        if (base (result_type)->kind == Type::opaque || base (result_type)->kind == Type::string) {
-            if (result_type->kind != Type::optional) {
-                const auto given  = new_label ("c.given");
-                const auto absent = new_label ("c.null");
-                end_block (std::format ("br i1 {}, label %{}, label %{}", emit_value ("icmp ne ptr " + value + ", null"), given, absent));
-                label (absent);
-                emit ("call void @lui_error_string(ptr " + string_constant ("the C function '" + function.symbol + "' gave NULL, but its result isn't optional: declare it as " + TypeTable::describe (result_type) + "? if it can") + ")");
-                end_block ("unreachable");
-                label (given);
-            }
-            // A copy of a C string, or nil for NULL
-            if (base (result_type)->kind == Type::string)
-                value = emit_value ("call ptr @lui_c_string(ptr " + value + ")");
-        }
+        if (base (result_type)->kind == Type::opaque || base (result_type)->kind == Type::string)
+            return from_c_pointer (value, result_type, "the C function '" + function.symbol + "' gave NULL, but its result isn't optional: declare it as " + TypeTable::describe (result_type) + "? if it can");
         return { value, result_type };
+    }
+
+    // A pointer or a string from C as Lui code sees it: NULL is an error,
+    // with `message`, unless the type is optional, and a string is copied
+    Operand from_c_pointer (std::string value, TypeRef type, const std::string& message) {
+        if (type->kind != Type::optional) {
+            const auto given  = new_label ("c.given");
+            const auto absent = new_label ("c.null");
+            end_block (std::format ("br i1 {}, label %{}, label %{}", emit_value ("icmp ne ptr " + value + ", null"), given, absent));
+            label (absent);
+            emit ("call void @lui_error_string(ptr " + string_constant (message) + ")");
+            end_block ("unreachable");
+            label (given);
+        }
+        // A copy of a C string, or nil for NULL
+        if (base (type)->kind == Type::string)
+            value = emit_value ("call ptr @lui_c_string(ptr " + value + ")");
+        return { value, type };
+    }
+
+    // A struct's field, read through the address of the struct: a field
+    // that's a struct or a fixed-size array itself is its address
+    Operand load_field (const Operand& object, uint32_t field, const SourceLocation& where) {
+        const Type& c_struct = *object.type->c_struct_type();
+        const TypeRef type   = c_struct.items[field];
+        const CType c        = c_struct.c_fields[field];
+        const auto address   = emit_value (std::format ("getelementptr i8, ptr {}, i64 {}", object.text, c_struct.offsets[field]));
+        if (type->in_place())
+            return { address, type };
+        if (c != CType::same)
+            return { from_c (emit_value (std::format ("load {}, ptr {}", c_number_ir (c), address)), c), type };
+        if (type->kind == Type::boolean)
+            return { emit_value ("icmp ne i8 " + emit_value ("load i8, ptr " + address) + ", 0"), type };
+        if (type->is_number())
+            return { emit_value (std::format ("load {}, ptr {}", ir_type (type, where), address)), type };
+        return from_c_pointer (emit_value ("load ptr, ptr " + address), type, "the field '" + c_struct.fields[field] + "' of " + TypeTable::describe (&c_struct) + " holds NULL, but it isn't optional: declare it as " + TypeTable::describe (type) + "? if it can");
+    }
+
+    // Stores a struct's field. A string is stored as the address of its
+    // bytes, and nil as NULL.
+    void store_field (const Operand& object, uint32_t field, Operand value) {
+        const Type& c_struct = *object.type->c_struct_type();
+        const TypeRef type   = c_struct.items[field];
+        const CType c        = c_struct.c_fields[field];
+        const auto address   = emit_value (std::format ("getelementptr i8, ptr {}, i64 {}", object.text, c_struct.offsets[field]));
+        value                = convert (value, type);
+        if (c != CType::same)
+            emit (std::format ("store {} {}, ptr {}", c_number_ir (c), to_c (value.text, c), address));
+        else if (type->kind == Type::boolean)
+            emit (std::format ("store i8 {}, ptr {}", emit_value ("zext i1 " + value.text + " to i8"), address));
+        else if (type->is_number())
+            emit (std::format ("store {} {}, ptr {}", ir_type (type, {}), value.text, address));
+        else if (base (type)->kind == Type::string) {
+            // The bytes are 8 past the start, after the length; nil stays NULL
+            const auto bytes = emit_value (std::format ("getelementptr i8, ptr {}, i64 8", value.text));
+            const auto text  = type->kind == Type::optional ? emit_value (std::format ("select i1 {}, ptr {}, ptr null", emit_value ("icmp ne ptr " + value.text + ", null"), bytes)) : bytes;
+            emit (std::format ("store ptr {}, ptr {}", text, address));
+        } else
+            emit (std::format ("store ptr {}, ptr {}", value.text, address));
     }
 
     // gc (value, free) gives the runtime the pointer and the C function
@@ -1892,6 +1956,8 @@ private:
 
     Operand operator() (const Index& node, const Expr& expr) {
         const auto table = expression (*node.object);
+        if (table.type->c_struct_type() != nullptr)
+            return load_field (table, node.field, expr.where);
         if (calls (node.key))
             root (table);
         const auto key = expression (*node.key);

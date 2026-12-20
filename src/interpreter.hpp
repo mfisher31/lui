@@ -197,9 +197,9 @@ public:
     // The table and the key stay on the stack while later parts are evaluated
     Outcome operator() (const IndexAssign& a) {
         Value object = evaluate (*a.object);
-        if (object.is_pointer()) { // a fixed-size array
-            const Value key = evaluate (*a.key);
-            store_fixed (a.object->type, fixed_element (a.object->type, object, key), evaluate (*a.value));
+        if (object.is_pointer()) { // a fixed-size array, or a struct
+            std::byte* const at = stored_address (a.object->type, object, *a.key, a.field);
+            store (a.object->type, a.field, at, evaluate (*a.value));
             return {};
         }
         if (! object.is_table())
@@ -223,10 +223,14 @@ public:
     // evaluated only once
     Outcome operator() (const IndexUpdate& u) {
         Value object = evaluate (*u.object);
-        if (object.is_pointer()) { // a fixed-size array
-            std::byte* const at = fixed_element (u.object->type, object, evaluate (*u.key));
-            const Value old     = load_fixed (u.object->type, at);
-            store_fixed (u.object->type, at, binary (u.op, old, evaluate (*u.value)));
+        if (object.is_pointer()) { // a fixed-size array, or a struct
+            std::byte* const at = stored_address (u.object->type, object, *u.key, u.field);
+            Value* const top    = _top;
+            const Value old     = load (u.object->type, u.field, at);
+            root (old); // a string read from a field
+            const Value value = evaluate (*u.value);
+            _top              = top;
+            store (u.object->type, u.field, at, binary (u.op, old, value));
             return {};
         }
         if (! object.is_table())
@@ -415,8 +419,8 @@ public:
     // The table stays on the stack while the key is evaluated
     Value operator() (const Index& node) {
         Value object = evaluate (*node.object);
-        if (object.is_pointer()) // a fixed-size array
-            return load_fixed (node.object->type, fixed_element (node.object->type, object, evaluate (*node.key)));
+        if (object.is_pointer()) // a fixed-size array, or a struct
+            return load (node.object->type, node.field, stored_address (node.object->type, object, *node.key, node.field));
         if (! object.is_table())
             throw std::runtime_error (std::format ("attempt to index a {} value", object.type_name()));
         Value* const top = _top;
@@ -543,10 +547,66 @@ private:
         return static_cast<std::byte*> (array.as_pointer()) + static_cast<std::size_t> (index) * c_size (type->storage);
     }
 
-    static Value load_fixed (TypeRef type, const std::byte* at) {
-        switch (type->storage) {
+    // Where an element of a fixed-size array is, or a field of a struct
+    std::byte* stored_address (TypeRef type, const Value& object, const Expr& key, uint32_t field) {
+        if (type->kind == Type::fixed)
+            return fixed_element (type, object, evaluate (key));
+        return static_cast<std::byte*> (object.as_pointer()) + type->c_struct_type()->offsets[field];
+    }
+
+    // The element of a fixed-size array, or the field of a struct, stored at
+    // `at`. A field that's a struct or a fixed-size array itself is its
+    // address. A pointer or a string that's NULL is nil, and a string is
+    // copied.
+    Value load (TypeRef type, uint32_t field, const std::byte* at) {
+        if (type->kind == Type::fixed)
+            return load_number (type->items[0], type->storage, at);
+        const Type& c_struct = *type->c_struct_type();
+        const TypeRef value  = c_struct.items[field];
+        if (value->in_place())
+            return Pointer { const_cast<std::byte*> (at) };
+        if (value->is_number())
+            return load_number (value, c_struct.c_fields[field], at);
+        if (value->kind == Type::boolean)
+            return *at != std::byte { 0 };
+        void* address;
+        std::memcpy (&address, at, sizeof address);
+        if (address == nullptr) {
+            if (value->kind != Type::optional)
+                throw std::runtime_error ("the field '" + c_struct.fields[field] + "' of " + TypeTable::describe (&c_struct) + " holds NULL, but it isn't optional: declare it as " + TypeTable::describe (value) + "? if it can");
+            return Value();
+        }
+        if (base_kind (value) == Type::opaque)
+            return Pointer { address };
+        const std::string_view text { static_cast<const char*> (address) };
+        if (text.size() > std::numeric_limits<uint32_t>::max())
+            throw std::runtime_error ("string too long");
+        return _state.strings().intern (text);
+    }
+
+    // Stores an element of a fixed-size array, or a field of a struct. A
+    // string is stored as the address of its bytes, and nil as NULL.
+    static void store (TypeRef type, uint32_t field, std::byte* at, const Value& value) {
+        if (type->kind == Type::fixed)
+            return store_number (type->items[0], type->storage, at, value);
+        const Type& c_struct = *type->c_struct_type();
+        const TypeRef stored = c_struct.items[field];
+        if (stored->is_number())
+            return store_number (stored, c_struct.c_fields[field], at, value);
+        if (stored->kind == Type::boolean) {
+            *at = std::byte { value.as_bool() ? uint8_t { 1 } : uint8_t { 0 } };
+            return;
+        }
+        const void* address = value.is_string() ? value.as_string()->data() : value.is_pointer() ? value.as_pointer()
+                                                                                                 : nullptr;
+        std::memcpy (at, &address, sizeof address);
+    }
+
+    // A number, an int or a double as Lui code sees it, stored as `c`
+    static Value load_number (TypeRef type, CType c, const std::byte* at) {
+        switch (c) {
             case CType::same:
-                if (type->items[0]->kind == Type::integer) {
+                if (type->kind == Type::integer) {
                     int64_t n;
                     std::memcpy (&n, at, sizeof n);
                     return n;
@@ -561,24 +621,24 @@ private:
                 return static_cast<double> (f);
             }
             default:
-                return c_load_int (type->storage, at);
+                return c_load_int (c, at);
         }
     }
 
-    static void store_fixed (TypeRef type, std::byte* at, const Value& value) {
-        if (type->items[0]->kind == Type::real) {
+    static void store_number (TypeRef type, CType c, std::byte* at, const Value& value) {
+        if (type->kind == Type::real) {
             const double d = value.is_int() ? static_cast<double> (value.as_int()) : value.as_double();
-            if (type->storage == CType::float32) {
+            if (c == CType::float32) {
                 const auto f = static_cast<float> (d);
                 std::memcpy (at, &f, sizeof f);
             } else {
                 std::memcpy (at, &d, sizeof d);
             }
-        } else if (type->storage == CType::same) {
+        } else if (c == CType::same) {
             const int64_t n = value.as_int();
             std::memcpy (at, &n, sizeof n);
         } else {
-            c_store_int (type->storage, at, value.as_int());
+            c_store_int (c, at, value.as_int());
         }
     }
 

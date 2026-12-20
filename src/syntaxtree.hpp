@@ -45,6 +45,7 @@ struct TypeExpr {
         optional, // T?: items[0] is T
         array,    // [T]: items[0] is T
         fixed,    // [T, N]: items[0] is T, and length is N
+        pointer,  // S*: a pointer to the struct S, which is items[0]
         map,      // [K: V]: items[0] is K and items[1] is V
         record,   // { a: A, b: B }: one item per field, named in `fields`
         function, // (A, B) -> R: the parameters, then the result if has_result
@@ -173,6 +174,7 @@ struct Index {
     ExprPtr object;
     ExprPtr key;
     mutable bool array { false }; // the object is an array, so the key is checked against its length (set by the type checker)
+    mutable uint32_t field { 0 }; // for a C struct: which of its fields the key names (set by the type checker)
 };
 
 // A function written in C, declared in an `extern` block
@@ -290,11 +292,15 @@ struct Import {
 // file is loaded.
 struct Extern {
     // `type Name`: an opaque type, a pointer C gives and takes that Lui
-    // code never looks inside
+    // code never looks inside. Or `struct Name ... end`: a struct, whose
+    // fields are laid out as C lays them out.
     struct Type {
         std::string name;        // renamed by the resolver in a module
-        bool exported { false }; // `export type`: other files can import it
+        bool exported { false }; // `export type` or `export struct`: other files can import it
         SourceLocation where {};
+        bool is_struct { false };
+        std::vector<std::string> fields {}; // a struct's fields, in order
+        std::vector<TypeExpr> field_types {};
     };
     std::vector<Type> types;
     std::vector<ExternFunction> functions;
@@ -313,6 +319,7 @@ struct IndexAssign {
     ExprPtr key;
     ExprPtr value;
     mutable bool array { false };     // the object is an array (set by the type checker)
+    mutable uint32_t field { 0 };     // for a C struct: which of its fields the key names (set by the type checker)
     mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
 };
 
@@ -324,6 +331,7 @@ struct IndexUpdate {
     Token::Type op; // the operator applied, such as Token::add for `+=`
     ExprPtr value;
     mutable bool array { false };           // the object is an array (set by the type checker)
+    mutable uint32_t field { 0 };           // for a C struct: which of its fields the key names (set by the type checker)
     mutable const Type* result { nullptr }; // the type the operator gives (set by the type checker)
 };
 

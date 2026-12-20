@@ -499,8 +499,23 @@ StmtPtr Parser::extern_block() {
             node.types.push_back (std::move (type));
             continue;
         }
+        if (_current.type == Token::kw_struct) {
+            // struct Name, then a field on each line, `name: type`, then end
+            advance();
+            Extern::Type type { std::string (expect (Token::identifier, "a struct name").lexeme), function.exported, function.where, true };
+            while (_current.type != Token::kw_end) {
+                type.fields.emplace_back (expect (Token::identifier, "a field name, or 'end' after the struct's last field").lexeme);
+                expect (Token::colon, "':' and a type after the field name");
+                type.field_types.push_back (type_expression());
+            }
+            advance();
+            if (type.fields.empty())
+                fail ("the struct '" + type.name + "' needs at least one field");
+            node.types.push_back (std::move (type));
+            continue;
+        }
         if (_current.type != Token::kw_function)
-            error ("'type', 'function' or 'end' in an extern block");
+            error ("'type', 'struct', 'function' or 'end' in an extern block");
         advance();
         function.name    = expect (Token::identifier, "a function name").lexeme;
         function.symbol  = function.name;
@@ -710,6 +725,15 @@ ExprPtr Parser::function (uint32_t position) {
 TypeExpr Parser::type_expression() {
     const Nesting level { *this };
     TypeExpr type = base_type();
+    if (_current.type == Token::multiply) {
+        // S*: a pointer to a struct
+        TypeExpr pointer;
+        pointer.kind  = TypeExpr::pointer;
+        pointer.where = type.where;
+        pointer.items.push_back (std::move (type));
+        type = std::move (pointer);
+        advance();
+    }
     if (_current.type != Token::question)
         return type;
 

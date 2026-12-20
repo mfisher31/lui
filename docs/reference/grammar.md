@@ -11,8 +11,9 @@ import          → "import" moduleName ( "as" IDENTIFIER )?
 importName      → IDENTIFIER ( "as" IDENTIFIER )?
 moduleName      → IDENTIFIER ( "." IDENTIFIER )*
 export          → "export" ( varDecl | functionDecl | typeDecl )
-extern          → "extern" STRING? ( externType | externFunction )* "end"
+extern          → "extern" STRING? ( externType | externStruct | externFunction )* "end"
 externType      → "export"? "type" IDENTIFIER
+externStruct    → "export"? "struct" IDENTIFIER ( IDENTIFIER ":" type )+ "end"
 externFunction  → "export"? "function" IDENTIFIER
                   "(" ( IDENTIFIER ":" type ( "," IDENTIFIER ":" type )* )? ")"
                   ( ":" type )? ( "=" STRING )?
@@ -57,7 +58,7 @@ parameter       → IDENTIFIER ":" type
 table           → "{" ( entry ( ( "," | ";" ) entry )* ( "," | ";" )? )? "}"
 entry           → "[" expression "]" "=" expression | IDENTIFIER "=" expression | expression
 
-type            → baseType "?"?
+type            → baseType "*"? "?"?        ("*" only after a struct's name)
 baseType        → IDENTIFIER ( "." IDENTIFIER )?
                   | "[" type ( ":" type | "," NUMBER )? "]"
                   | "{" field ( "," field )* ","? "}"

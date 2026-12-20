@@ -230,7 +230,7 @@ public:
                 (*this) (*type, *stmt);
             else if (const auto* node = std::get_if<Extern> (&stmt->node)) {
                 for (const auto& type : node->types)
-                    declare_opaque (type);
+                    type.is_struct ? declare_struct (type) : declare_opaque (type);
                 for (const auto& function : node->functions)
                     declare_extern (function);
             }
@@ -425,15 +425,15 @@ private:
         }
 
         const TypeRef declared = node.type ? resolve (*node.type) : nullptr;
-        if (declared != nullptr && declared->kind == Type::fixed) {
+        if (declared != nullptr && declared->in_place()) {
             if (node.init)
-                fail (node.init->where, "'" + shown (node.name) + "' is a fixed-size array, which starts with every element zero, so it isn't given a value: set its elements one by one");
+                fail (node.init->where, "'" + shown (node.name) + "' is " + in_place_kind (declared) + ", which starts with every " + (declared->kind == Type::fixed ? "element zero, so it isn't given a value: set its elements one by one" : "field zero, so it isn't given a value: set its fields one by one"));
             node.var_type = declared;
             if (_scopes.empty()) {
                 declare_global (node.name, declared, stmt.where);
             } else {
-                // Its place among its function's fixed-size arrays, each
-                // starting on a 16-byte boundary
+                // Its place among its function's fixed-size arrays and
+                // structs, each starting on a 16-byte boundary
                 node.fixed_offset = _fixed_bytes;
                 _fixed_bytes += (declared->bytes() + 15) / 16 * 16;
                 declare_local (node.name, declared, node.binding);
@@ -441,7 +441,7 @@ private:
             return;
         }
         if (! node.init)
-            fail (stmt.where, "'" + shown (node.name) + "' needs a value: only a fixed-size array, such as [float, 256], is declared without one");
+            fail (stmt.where, "'" + shown (node.name) + "' needs a value: only a fixed-size array, such as [float, 256], or a struct is declared without one");
         TypeRef type = value (*node.init, declared);
         if (declared) {
             if (! assignable (type, declared))
@@ -469,8 +469,8 @@ private:
             fail (stmt.where, "cannot assign undefined variable '" + shown (node.name) + "'");
         if (find_local (node.name) == nullptr && find_extern (node.name) != nullptr)
             fail (stmt.where, "'" + shown (node.name) + "' is a C function, so it can't be changed");
-        if (target->kind == Type::fixed)
-            fail (stmt.where, "'" + shown (node.name) + "' is a fixed-size array, so it can't be assigned as a whole: set its elements one by one");
+        if (target->in_place())
+            fail (stmt.where, "'" + shown (node.name) + "' is " + in_place_kind (target) + ", so it can't be assigned as a whole: set " + (target->kind == Type::fixed ? "its elements" : "its fields") + " one by one");
 
         const TypeRef type = value (*node.expr, target);
         if (! assignable (type, target))
@@ -479,7 +479,7 @@ private:
     }
 
     void operator() (const IndexAssign& node, const Stmt&) {
-        const TypeRef target = element (*node.object, *node.key, node.array, true);
+        const TypeRef target = element (*node.object, *node.key, node.array, node.field, true);
         const TypeRef type   = value (*node.value, target);
         if (! assignable (type, target))
             fail (node.value->where, "this element is " + a (target) + ", so it can't hold " + a (type) + might_be_nil (type, target));
@@ -489,7 +489,7 @@ private:
     // `t[k] op= v`: the element is read, the operator applied, and the
     // result stored back
     void operator() (const IndexUpdate& node, const Stmt& stmt) {
-        const TypeRef target = element (*node.object, *node.key, node.array, true);
+        const TypeRef target = element (*node.object, *node.key, node.array, node.field, true);
         const TypeRef type   = value (*node.value);
         node.result          = binary (node.op, target, type, stmt.where);
         if (! assignable (node.result, target))
@@ -561,6 +561,9 @@ private:
         // A fixed-size array where C takes an array of the same C type
         if (to->kind == Type::array && to->storage != CType::same && from->kind == Type::fixed)
             return from->storage == to->storage;
+        // A struct where C takes a pointer to one
+        if (from->kind == Type::c_struct)
+            return base (to)->kind == Type::opaque && base (to)->c_struct_type() == from;
         if (base (to) == any_pointer() && base (from)->kind == Type::opaque)
             return to->kind == Type::optional || from->kind != Type::optional;
         return false;
@@ -573,6 +576,61 @@ private:
             return false;
         const auto kind = base (function.type->items[0])->kind;
         return kind == Type::string || kind == Type::opaque;
+    }
+
+    // A struct: its fields, and where each one is, as C lays them out.
+    // Each field starts at a multiple of its own alignment, and the struct
+    // is padded to a multiple of its largest.
+    void declare_struct (const Extern::Type& declared) {
+        if (c_only (shown (declared.name)))
+            fail (declared.where, "'" + shown (declared.name) + "' is one of C's types already, so it can't be declared again");
+        if (const TypeRef existing = find_name (declared.name))
+            fail (declared.where, "the type '" + shown (declared.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as a struct");
+        Type type { Type::c_struct };
+        type.name          = declared.name;
+        std::size_t offset = 0, align = 1;
+        for (std::size_t i = 0; i < declared.fields.size(); ++i) {
+            for (std::size_t j = 0; j < i; ++j) {
+                if (declared.fields[j] == declared.fields[i])
+                    fail (declared.field_types[i].where, "the field '" + declared.fields[i] + "' is written twice");
+            }
+            const auto [field, c]          = extern_type (declared.field_types[i]);
+            const auto [size, field_align] = c_layout (field, c, declared.field_types[i].where);
+            offset                         = (offset + field_align - 1) / field_align * field_align;
+            type.fields.push_back (declared.fields[i]);
+            type.items.push_back (field);
+            type.c_fields.push_back (c);
+            type.offsets.push_back (offset);
+            offset += size;
+            align = std::max (align, field_align);
+        }
+        type.length                = (offset + align - 1) / align * align;
+        type.align                 = align;
+        added.names[declared.name] = _types.c_struct (std::move (type));
+    }
+
+    // How many bytes a struct's field takes, and the boundary it starts on
+    std::pair<std::size_t, std::size_t> c_layout (TypeRef type, CType c, const SourceLocation& where) {
+        if (c != CType::same)
+            return { c_size (c), c_size (c) };
+        // Only a pointer can be optional, with NULL for nil
+        const bool pointer = base (type)->kind == Type::string || base (type)->kind == Type::opaque;
+        switch (type->kind == Type::optional && ! pointer ? Type::optional : base (type)->kind) {
+            case Type::integer:
+            case Type::real:
+            case Type::string:
+            case Type::opaque:
+                return { 8, 8 };
+            case Type::boolean:
+                return { 1, 1 };
+            case Type::c_struct:
+                return { type->bytes(), type->align };
+            case Type::fixed:
+                return { type->bytes(), c_size (type->storage) };
+            default:
+                break;
+        }
+        fail (where, std::string ("a struct's field can only be an int, a double, a bool, a string, a type declared in an extern block, a pointer to a struct, another struct, a fixed-size array, or one of C's types: int8, uint8, int16, uint16, int32, uint32, float or pointer, not ") + a (type));
     }
 
     void declare_opaque (const Extern::Type& declared) {
@@ -598,6 +656,8 @@ private:
             // An array of one of C's types is given as the address of its
             // first element
             const bool c_array = (type->kind == Type::array && type->storage != CType::same) || type->kind == Type::fixed;
+            if (type->kind == Type::c_struct)
+                fail (written.where, "a C function can't take a struct itself yet, only a pointer to one: write " + TypeTable::describe (type) + "*");
             if (! c_type (type) && ! c_array)
                 fail (written.where, std::string ("a C function's parameter can only be ") + c_types + ", or an array of one of C's number types, such as [float], not " + a (type));
             ++(type->kind == Type::real ? doubles : ints);
@@ -691,6 +751,8 @@ private:
         const TypeRef type = place (expr, expected);
         if (type->kind == Type::fixed)
             fail (expr.where, "this " + TypeTable::describe (type) + " is a fixed-size array, stored in its variable, so it can only be indexed, given to len, or passed to a function");
+        if (type->kind == Type::c_struct)
+            fail (expr.where, "this " + TypeTable::describe (type) + " is a struct, stored in its variable, so only its fields can be used, or it can be passed to a function");
         return type;
     }
 
@@ -707,14 +769,19 @@ private:
     // An argument for a parameter: a fixed-size array is passed where it's
     // stored
     TypeRef argument (const Expr& expr, TypeRef param) {
-        return param->kind == Type::fixed || (param->kind == Type::array && param->storage != CType::same) ? place (expr, param) : value (expr, param);
+        const bool where_stored = param->in_place() || (param->kind == Type::array && param->storage != CType::same) || base (param)->c_struct_type() != nullptr;
+        return where_stored ? place (expr, param) : value (expr, param);
     }
 
     // The type of a fixed-size array, or of something holding one, which is
     // only ever a variable's or a parameter's
     void not_fixed (TypeRef type, const SourceLocation& where) {
-        if (type->kind == Type::fixed)
-            fail (where, TypeTable::describe (type) + " is a fixed-size array, stored in its variable, so it can only be a variable's or a parameter's type, not part of another type");
+        if (type->in_place())
+            fail (where, TypeTable::describe (type) + " is " + in_place_kind (type) + ", stored in its variable, so it can only be a variable's or a parameter's type, not part of another type");
+    }
+
+    static std::string in_place_kind (TypeRef type) {
+        return type->kind == Type::fixed ? "a fixed-size array" : "a struct";
     }
 
     void condition (const Expr& expr) {
@@ -742,8 +809,8 @@ private:
 
     TypeRef operator() (const lui::Variable& node, const Expr& expr) {
         if (const Variable* var = find_local (node.name)) {
-            if (var->type->kind == Type::fixed && (node.binding.kind == Binding::capture || node.binding.kind == Binding::capture_cell))
-                fail (expr.where, "'" + shown (node.name) + "' is a fixed-size array, which is gone when its function returns, so a function inside it can't use it: pass it as an argument");
+            if (var->type->in_place() && (node.binding.kind == Binding::capture || node.binding.kind == Binding::capture_cell))
+                fail (expr.where, "'" + shown (node.name) + "' is " + in_place_kind (var->type) + ", which is gone when its function returns, so a function inside it can't use it: pass it as an argument");
             const TypeRef narrowed = known (var->narrowed, var->in_cell);
             return narrowed != nullptr ? narrowed : var->type;
         }
@@ -955,13 +1022,28 @@ private:
     // Reading an array's element gives the element type, and reading a map
     // gives an optional, since the key may be missing
     TypeRef operator() (const Index& node, const Expr&) {
-        return element (*node.object, *node.key, node.array, false);
+        return element (*node.object, *node.key, node.array, node.field, false);
     }
 
     // The type of `object[key]`, for reading or for storing into. Sets
-    // `array` when the object is an array.
-    TypeRef element (const Expr& object, const Expr& key, bool& array, bool storing) {
+    // `array` when the object is an array, and `field` to the field's
+    // index for a struct.
+    TypeRef element (const Expr& object, const Expr& key, bool& array, uint32_t& field, bool storing) {
         const TypeRef table = place (object);
+        if (const TypeRef c_struct = table->c_struct_type()) {
+            const auto* name = std::get_if<Literal> (&key.node);
+            if (name == nullptr || ! name->value.is_string())
+                fail (key.where, "a struct's fields are written by name, as in feature.data");
+            check (key);
+            const std::string wanted (name->value.as_string()->view());
+            for (std::size_t i = 0; i < c_struct->fields.size(); ++i) {
+                if (c_struct->fields[i] == wanted) {
+                    field = static_cast<uint32_t> (i);
+                    return c_struct->items[i];
+                }
+            }
+            fail (key.where, "the struct " + TypeTable::describe (c_struct) + " has no field '" + wanted + "'");
+        }
         switch (table->kind) {
             case Type::fixed: {
                 const TypeRef index = value (key);
@@ -1448,6 +1530,12 @@ private:
                 fail (written.where, "unknown type '" + shown (written.name) + "'");
             case TypeExpr::optional:
                 return _types.optional (part (written.items[0]));
+            case TypeExpr::pointer: {
+                const TypeRef type = resolve (written.items[0]);
+                if (type->kind != Type::c_struct)
+                    fail (written.where, "only a struct has a pointer type, written with *, not " + a (type));
+                return _types.pointer_to (type);
+            }
             case TypeExpr::fixed: {
                 const TypeExpr& element = written.items[0];
                 if (element.kind == TypeExpr::named) {

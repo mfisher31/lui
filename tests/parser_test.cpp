@@ -389,9 +389,9 @@ TEST (Parser, ExternNamesALibraryAndCNames) {
 TEST (Parser, ExternErrors) {
     EXPECT_EQ (syntax_error ("extern function f (x) end"), "error:1:21 expected ':' and a type after the parameter name: a C function's parameters need types, found ')'");
     EXPECT_EQ (syntax_error ("extern function f (x: int y: int) end"), "error:1:27 expected ',' or ')' after a parameter, found 'y'");
-    EXPECT_EQ (syntax_error ("extern var x = 1 end"), "error:1:8 expected 'type', 'function' or 'end' in an extern block, found 'var'");
-    EXPECT_EQ (syntax_error ("extern function f() return 1 end"), "error:1:21 expected 'type', 'function' or 'end' in an extern block, found 'return'");
-    EXPECT_EQ (syntax_error ("extern function f()"), "error:1:20 expected 'type', 'function' or 'end' in an extern block, found end of input");
+    EXPECT_EQ (syntax_error ("extern var x = 1 end"), "error:1:8 expected 'type', 'struct', 'function' or 'end' in an extern block, found 'var'");
+    EXPECT_EQ (syntax_error ("extern function f() return 1 end"), "error:1:21 expected 'type', 'struct', 'function' or 'end' in an extern block, found 'return'");
+    EXPECT_EQ (syntax_error ("extern function f()"), "error:1:20 expected 'type', 'struct', 'function' or 'end' in an extern block, found end of input");
     EXPECT_EQ (syntax_error ("function g() extern end end"), "error:1:14 'extern' only at the top level of a file");
     EXPECT_EQ (syntax_error ("extern \"\" end"), "error:1:8 expected a library's name, such as \"lilv-0\", or no name for C functions already in the program, found '\"\"'");
     EXPECT_EQ (syntax_error ("extern function f() = g end"), "error:1:23 expected the C function's name, in quotes, after '=', found 'g'");

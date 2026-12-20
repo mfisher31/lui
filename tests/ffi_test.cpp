@@ -616,10 +616,85 @@ TEST (FixedArrays, StayInTheirVariable) {
 
 TEST (FixedArrays, AreDeclaredWithoutAValue) {
     EXPECT_EQ (run ("var a: [float, 4] = {}"), "error:1:21 'a' is a fixed-size array, which starts with every element zero, so it isn't given a value: set its elements one by one\n");
-    EXPECT_EQ (run ("var x: int"), "error:1:1 'x' needs a value: only a fixed-size array, such as [float, 256], is declared without one\n");
+    EXPECT_EQ (run ("var x: int"), "error:1:1 'x' needs a value: only a fixed-size array, such as [float, 256], or a struct is declared without one\n");
     EXPECT_EQ (run ("var a: [string, 2]"), "error:1:9 a fixed-size array's elements are numbers: ints, doubles, or one of C's number types such as float, not strings\n");
     EXPECT_EQ (run ("var a: [int, 0]"), "error:1:14 expected a fixed-size array's length, a whole number above 0, as in [float, 256]\n");
     EXPECT_EQ (run ("var a: [int, 1.5]"), "error:1:14 expected a fixed-size array's length, a whole number above 0, as in [float, 256]\n");
+}
+
+TEST (Structs, AreLaidOutAsCLaysThemOut) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (library_block (R"(
+        struct Point
+            x: int32
+            y: double
+            flag: uint8
+            name: string?
+        end
+        struct Box
+            corner: Point
+            size: [float, 3]
+            visible: bool
+        end
+        function lui_library_point_size(): int
+        function lui_library_box_size(): int
+        function lui_library_point_sum (p: Point*): double
+        function lui_library_point_move (p: Point*, dx: int32)
+        function lui_library_the_point(): Point*
+        function lui_library_box_sum (b: Box*): double
+)") + R"(
+        print (lui_library_point_size(), lui_library_box_size())
+        var p: Point
+        p.x = 2
+        p.y = 0.25
+        p.flag = 1
+        print (p.name, lui_library_point_sum (p))
+        lui_library_point_move (p, 10)
+        print (p.x, p.y, p.name)
+        var c = lui_library_the_point()
+        print (c.x, c.name)
+        c.x += 1
+        print (lui_library_point_sum (c))
+        c.x -= 1
+        var b: Box
+        b.corner.x = 1
+        b.size[2] = 0.5
+        b.visible = true
+        print (lui_library_box_sum (b), b.visible, b.corner.x)
+        function bump (q: Point) q.x += 100 end
+        bump (p)
+        p.name = "named"
+        p.flag = 300
+        print (p.x, p.name, p.flag)
+)"),
+               "32\t48\nnil\t3.25\n12\t0.75\tmoved\n7\torigin\n16.5\n101.5\ttrue\t1\n112\tnamed\t44\n");
+}
+
+TEST (Structs, NullIsNilOnlyWhenOptional) {
+    EXPECT_EQ (run ("extern struct S name: string end end var s: S print (s.name)"),
+               "the field 'name' of S holds NULL, but it isn't optional: declare it as string? if it can\n");
+    EXPECT_EQ (run ("extern type T struct S t: T? u: pointer? end end var s: S print (s.t, s.u)"), "nil\tnil\n");
+}
+
+TEST (Structs, StayInTheirVariable) {
+    const std::string s = "extern struct S x: int end end ";
+    EXPECT_EQ (run (s + "var a: S = {}"), "error:1:43 'a' is a struct, which starts with every field zero, so it isn't given a value: set its fields one by one\n");
+    EXPECT_EQ (run (s + "var a: S var b = a"), "error:1:49 this S is a struct, stored in its variable, so only its fields can be used, or it can be passed to a function\n");
+    EXPECT_EQ (run (s + "var a: S a = a"), "error:1:41 'a' is a struct, so it can't be assigned as a whole: set its fields one by one\n");
+    EXPECT_EQ (run (s + "var a: [S] = {}"), "error:1:40 S is a struct, stored in its variable, so it can only be a variable's or a parameter's type, not part of another type\n");
+    EXPECT_EQ (run (s + "var a: S print (a.y)"), "error:1:50 the struct S has no field 'y'\n");
+    EXPECT_EQ (run (s + "var a: int*"), "error:1:39 only a struct has a pointer type, written with *, not an int\n");
+    EXPECT_EQ (run (s + "extern function floor (s: S): double end"), "error:1:58 a C function can't take a struct itself yet, only a pointer to one: write S*\n");
+}
+
+TEST (Structs, FieldsAreCsTypes) {
+    EXPECT_EQ (run ("extern struct S x: [float] end end"),
+               "error:1:20 a struct's field can only be an int, a double, a bool, a string, a type declared in an extern block, a pointer to a struct, another struct, a fixed-size array, or one of C's types: int8, uint8, int16, uint16, int32, uint32, float or pointer, not a value of type [float]\n");
+    EXPECT_EQ (run ("extern struct S x: int? end end"),
+               "error:1:20 a struct's field can only be an int, a double, a bool, a string, a type declared in an extern block, a pointer to a struct, another struct, a fixed-size array, or one of C's types: int8, uint8, int16, uint16, int32, uint32, float or pointer, not an int?\n");
+    EXPECT_EQ (run ("extern struct S x: int x: int end end"), "error:1:27 the field 'x' is written twice\n");
+    EXPECT_EQ (run ("extern struct S end"), "error:1:20 the struct 'S' needs at least one field\n");
 }
 
 TEST (ExternCTypes, TheCLibrary) {

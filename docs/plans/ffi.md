@@ -260,7 +260,9 @@ end
 - **Where one lives:** a struct variable is stored in place, the same as a fixed-size array, with the same rules. Handing it to C gives the address of its first byte.
 - **Structs C makes:** a C function that gives a pointer to a struct gives a value of the type `Feature*`, which reads and writes C's struct through the pointer. It's a pointer, so it's compared, kept and freed like any other.
 - **Strings in fields:** a `string` field holds a `const char*`. Reading it copies the string. Storing a Lui string there hands C the address of its bytes, so the string has to stay referred to while C uses the struct.
-- **Arrays of structs:** an array of structs, or of pointers to structs, is a block of them in a row. LV2's features are a null-terminated array of pointers to `Feature`s, a `[Feature*]`.
+- **Arrays of structs:** an array of structs, or of pointers to structs, is a block of them in a row. LV2's features are a null-terminated array of pointers to `Feature`s, a `[Feature*]`. Not built yet.
+- **Pointers to their own type**, such as `next: Node*` inside `Node`, aren't built yet either: a field's type has to be declared before the struct.
+- **Passing a struct to C:** a parameter written `Feature*` takes a `Feature*`, or a `Feature` variable by its address. A parameter written `Feature` would pass it by value, which is step 8.
 
 ## Function Pointers and Callbacks
 
@@ -396,7 +398,7 @@ Each step works on its own, in both the interpreter and compiled programs:
    1. **C-only types** *(built)*: `int32`, `uint32`, `float` and `pointer`.
    2. **Arrays of C's types** *(built)*: `[float]` and the rest, with `int8`, `uint8`, `int16` and `uint16`.
    3. **Fixed-size arrays** *(built)*: `[float, 256]`, in place and never on the heap.
-   4. **Structs:** `extern struct`, in place, and `Feature*` for C's own.
+   4. **Structs** *(built)*: `extern struct`, in place, and `Feature*` for C's own. Not yet: a struct whose fields point to its own type, such as a list's `next: Node*`, and arrays of structs or of pointers to them.
 6. **Function pointers and callbacks.** *Milestone: run an LV2 plugin over a buffer.*
 7. **Source files in binding modules,** for C layers over C++ and for `static inline` functions.
 8. **Structs passed by value,** if a library Lui needs requires them.

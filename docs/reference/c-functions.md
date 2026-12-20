@@ -143,6 +143,86 @@ var got = read (fd, buffer, len (buffer))
 
 Each call reads into the same 1024 bytes. A parameter can also be written with its length, as `[double, 64]`, to take only fixed-size arrays of that type and length. That's also how a C function takes `int`s or `double`s in place, since only fixed-size arrays store those as C does.
 
+## Structs
+
+A **struct** in C is a group of values, called fields, stored one after another in one block of memory. Many C libraries share structs with the code that calls them: they fill one in for the caller to read, or read one the caller filled in. C declares a struct like this:
+
+```c
+struct Point {
+    int32_t x;
+    double y;
+    const char* name;
+};
+```
+
+An `extern` block declares the same struct with `struct`, a field on each line, and `end`:
+
+```
+extern "shapes"
+    struct Point
+        x: int32
+        y: double
+        name: string?
+    end
+    function point_print (p: Point*)
+end
+```
+
+The fields have to be in the same order as in C, with the same types, because that order decides where each one is stored. Lui works out where each field goes using C's rules: each field starts at a multiple of its own size, so there can be unused bytes before it, and the struct ends at a multiple of its largest field's size. For `Point`, `x` takes bytes 0 to 3, bytes 4 to 7 are left unused so that `y` starts at 8, and `name` takes bytes 16 to 23, for 24 bytes in all, exactly as C lays it out.
+
+A field can be:
+- an `int`, a `double`, a `bool`, or one of C's number types, such as `int32` or `float`;
+- a `string`, which C holds as a `const char*`;
+- a pointer: `pointer`, a type declared with `type`, or a pointer to a struct (see below). A string or a pointer can be optional, with `NULL` for `nil`;
+- another struct, or a [fixed-size array](static-types.md#fixed-size-arrays), stored inside the struct itself.
+
+### A Struct Variable
+
+A variable of a struct type is stored in place, the same way as a fixed-size array: in its function's frame, or in the program's memory at the top level. It's declared without a value, and every field starts at zero. Its fields are read and written with `.`:
+
+```
+var p: Point
+p.x = 3
+p.y = 0.5
+point_print (p)
+```
+
+Step by step:
+
+1. `var p: Point` makes 24 zeroed bytes for `p`, laid out as above. Nothing is allocated on the heap.
+2. `p.x = 3` writes 3 as an `int32` into bytes 0 to 3. Each field is converted when it's written, the same way a C function's argument is.
+3. `point_print (p)` gives C the address of `p`'s first byte. C reads the fields where Lui wrote them, and anything C writes is there in `p` after the call.
+
+A struct follows the same rules as a fixed-size array, because it's gone when its function returns: its fields can be read and written, and it can be passed to a function, but it can't be copied, assigned as a whole, returned, stored in a table, or used by a function written inside its own.
+
+A field that's a struct or a fixed-size array is used in place too: `box.corner.x = 1` and `box.size[2] = 0.5` write straight into `box`.
+
+### Pointers to Structs
+
+C often keeps a struct itself and hands out its address. The type of that address is the struct's name followed by `*`: a `Point*` is a pointer to a `Point`. Its fields are read and written the same way, through the pointer, into C's own struct:
+
+```
+extern "shapes"
+    function shapes_origin(): Point*
+end
+
+var origin = shapes_origin()
+print (origin.x)
+origin.x += 1
+```
+
+A pointer to a struct works like any other pointer from C: it can be optional, as `Point*?`, with `nil` for `NULL`, compared, handed back to C, and freed with `gc` (see [Freeing](#freeing)).
+
+A C function that takes a pointer to a struct is declared with `Point*`. It takes a `Point*`, or a `Point` variable, whose address it's given. A C function can't take or return a struct itself, only a pointer to one.
+
+### Fields That Hold Pointers
+
+A field that holds a pointer only holds an address, and the collector doesn't look inside structs to see it:
+
+- **Reading a `string` field** copies C's text into a new Lui string. If the field holds `NULL`, it's `nil` for a `string?`, and an error for a `string`.
+- **Writing a `string` field** stores the address of the Lui string's bytes. The struct doesn't keep the string, so something else, such as a variable, has to keep referring to it for as long as C uses the struct.
+- **A pointer given to `gc`** can be freed by the collector even while a struct field still holds it, once nothing else refers to it.
+
 ## Calling a C Function
 
 A C function is called like a Lui function, and the type checker checks its arguments the same way. An `int` argument is turned into a `double` where the function takes a `double`, so `pow (2, 10)` is the same as `pow (2.0, 10.0)`.
