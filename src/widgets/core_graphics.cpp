@@ -399,7 +399,6 @@ public:
         if (true || ! _scale_set || _last_scale != scale_factor()) {
             _scale_set         = true;
             const auto scale_x = scale_factor();
-            const auto scale_y = scale_x;
             _last_scale        = scale_x;
         }
 

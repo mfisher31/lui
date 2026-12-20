@@ -270,13 +270,6 @@ private:
         lui::graphics::Color color;
         Rectangle<double> clip;
         Font font;
-
-        State& operator= (const State& o) {
-            color = o.color;
-            clip  = o.clip;
-            font  = o.font;
-            return *this;
-        }
     };
 
     State state;

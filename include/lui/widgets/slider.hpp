@@ -41,7 +41,7 @@ public:
 
 private:
     /** @private */
-    bool obstructed (int x, int y) override { return true; }
+    bool obstructed (int, int) override { return true; }
 
     /** @private */
     void paint (Graphics& g) override;

@@ -451,6 +451,8 @@ TEST (Point, const_correctness) {
 
     // Verify that operations return new Point without modifying original
     auto as_float = p.as<float>();
+    EXPECT_EQ (as_float.x, 10.f);
+    EXPECT_EQ (as_float.y, 20.f);
     EXPECT_EQ (p.x, 10);
     EXPECT_EQ (p.y, 20);
 }
@@ -460,6 +462,8 @@ TEST (Point, operations_dont_modify_operands) {
     Point<int> p2 (5, 3);
 
     auto sum = p1 + p2;
+    EXPECT_EQ (sum.x, 15);
+    EXPECT_EQ (sum.y, 23);
     EXPECT_EQ (p1.x, 10);
     EXPECT_EQ (p1.y, 20);
     EXPECT_EQ (p2.x, 5);

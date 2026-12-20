@@ -166,6 +166,9 @@ if(LUI_WIDGETS_OPENGL)
         ${LUI_WIDGETS_FONTS}
     )
     add_library(lui::widgets-opengl ALIAS lui-widgets-opengl)
+    # NanoVG's headers use anonymous structs, which -Wpedantic reports
+    set_source_files_properties(nanovg.cpp nanovglib.cpp PROPERTIES
+        COMPILE_OPTIONS $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-pedantic>)
     lui_widgets_library(lui-widgets-opengl widgets-opengl)
     # NanoVG reads fonts and images with the stb headers lui-graphics has
     target_include_directories(lui-widgets-opengl PRIVATE

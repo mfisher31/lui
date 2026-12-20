@@ -53,10 +53,6 @@ public:
 class LUI_GRAPHICS_API Image {
 public:
     Image() = default;
-    Image& operator= (const Image& o) {
-        _pixels = o._pixels;
-        return *this;
-    }
 
     /** Load from file. */
     static Image load (std::string_view filename);

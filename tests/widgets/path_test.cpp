@@ -160,9 +160,8 @@ TEST (Path, add_ellipse_rectangle) {
     p.add_ellipse (r);
 
     int count = 0;
-    for (const auto& item : p) {
-        count++;
-    }
+    for ([[maybe_unused]] const auto& item : p)
+        ++count;
     EXPECT_GT (count, 0);
 }
 

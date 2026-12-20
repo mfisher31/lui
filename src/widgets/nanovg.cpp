@@ -157,15 +157,6 @@ private:
         std::vector<Rectangle<float>> excluded;
         Font font;
         int font_id = 0;
-
-        State& operator= (const State& o) {
-            color    = o.color;
-            clip     = o.clip;
-            excluded = o.excluded;
-            font     = o.font;
-            font_id  = o.font_id;
-            return *this;
-        }
     };
 
     float internal_scale = 1.f;

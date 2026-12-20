@@ -25,10 +25,9 @@ private:
 
 class TextButton {
 public:
-    TextButton (lui::widgets::TextButton& o) : owner (o) {}
+    TextButton() = default;
 
 private:
-    lui::widgets::TextButton& owner;
     friend class lui::widgets::TextButton;
     std::string text;
 };
@@ -82,9 +81,9 @@ void Button::released (const Event& ev) {
     repaint();
 }
 
-TextButton::TextButton() : impl (std::make_unique<detail::TextButton> (*this)) {}
+TextButton::TextButton() : impl (std::make_unique<detail::TextButton>()) {}
 TextButton::TextButton (const String& text)
-    : impl (std::make_unique<detail::TextButton> (*this)) {
+    : impl (std::make_unique<detail::TextButton>()) {
     impl->text = text.str();
 }
 

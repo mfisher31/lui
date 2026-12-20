@@ -152,7 +152,7 @@ public:
         ev.target = nullptr;
     }
 
-    void release (lui::widgets::View& view, const PuglKeyEvent& pev) {
+    void release (lui::widgets::View&, const PuglKeyEvent& pev) {
         auto& ev  = up[pev.keycode].set (pev);
         ev.down   = false;
         auto& dev = down.at (pev.keycode);
@@ -500,13 +500,13 @@ private:
         return PUGL_SUCCESS;
     }
 
-    static PuglStatus create (View& view, const PuglRealizeEvent& ev) {
+    static PuglStatus create (View& view, const PuglRealizeEvent&) {
         view.owner.created();
         puglStartTimer (view.view, 0, 14.0 / 1000.0);
         return PUGL_SUCCESS;
     }
 
-    static PuglStatus destroy (View& view, const PuglUnrealizeEvent& ev) {
+    static PuglStatus destroy (View& view, const PuglUnrealizeEvent&) {
         puglStopTimer (view.view, 0);
         view.owner.destroyed();
         return PUGL_SUCCESS;
@@ -520,11 +520,11 @@ private:
     //     return PUGL_SUCCESS;
     // }
 
-    static PuglStatus update (View& view, const PuglUpdateEvent& ev) {
+    static PuglStatus update (View&, const PuglUpdateEvent&) {
         return PUGL_SUCCESS;
     }
 
-    static PuglStatus close (View& view, const PuglCloseEvent& ev) {
+    static PuglStatus close (View& view, const PuglCloseEvent&) {
         // dirty setup so the demo can at least quit...
         if (view.main.mode() == Mode::PROGRAM)
             view.main.quit();
@@ -682,18 +682,18 @@ private:
         return PUGL_SUCCESS;
     }
 
-    static PuglStatus scroll (View& view, const PuglScrollEvent& ev) { return PUGL_SUCCESS; }
-    static PuglStatus client (View& view, const PuglClientEvent& ev) { return PUGL_SUCCESS; }
+    static PuglStatus scroll (View&, const PuglScrollEvent&) { return PUGL_SUCCESS; }
+    static PuglStatus client (View&, const PuglClientEvent&) { return PUGL_SUCCESS; }
 
-    static PuglStatus timer (View& view, const PuglTimerEvent& ev) {
+    static PuglStatus timer (View&, const PuglTimerEvent&) {
         // TODO: notify idle handlers.
         return PUGL_SUCCESS;
     }
 
-    static PuglStatus loop_enter (View& view, const PuglLoopEnterEvent& ev) { return PUGL_SUCCESS; }
-    static PuglStatus loop_leave (View& view, const PuglLoopLeaveEvent& ev) { return PUGL_SUCCESS; }
-    static PuglStatus data_offer (View& view, const PuglDataOfferEvent& ev) { return PUGL_SUCCESS; }
-    static PuglStatus data (View& view, const PuglDataEvent& ev) { return PUGL_SUCCESS; }
+    static PuglStatus loop_enter (View&, const PuglLoopEnterEvent&) { return PUGL_SUCCESS; }
+    static PuglStatus loop_leave (View&, const PuglLoopLeaveEvent&) { return PUGL_SUCCESS; }
+    static PuglStatus data_offer (View&, const PuglDataOfferEvent&) { return PUGL_SUCCESS; }
+    static PuglStatus data (View&, const PuglDataEvent&) { return PUGL_SUCCESS; }
     static PuglStatus nothing (View&, const PuglAnyEvent&) { return PUGL_SUCCESS; }
 
     static inline PuglStatus dispatch (PuglView* v, const PuglEvent* ev) {

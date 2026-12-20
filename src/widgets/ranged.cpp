@@ -11,18 +11,17 @@ namespace detail {
 
 class Ranged {
 public:
-    Ranged (lui::widgets::Ranged& o) : owner (o) {}
+    Ranged() = default;
 
 private:
     friend class lui::widgets::Ranged;
-    lui::widgets::Ranged& owner;
     Range<double> range;
     double value = 0.0;
 };
 
 } // namespace detail
 
-Ranged::Ranged() : impl (std::make_unique<detail::Ranged> (*this)) {}
+Ranged::Ranged() : impl (std::make_unique<detail::Ranged>()) {}
 Ranged::~Ranged() { impl.reset(); }
 
 const Range<double>& Ranged::range() const noexcept { return impl->range; }

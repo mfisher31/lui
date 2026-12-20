@@ -49,7 +49,7 @@ private:
             g.draw_text (text, bounds().at (0).as<float>(), Justify::CENTERED);
         }
 
-        void pressed (const Event& ev) override {
+        void pressed (const Event&) override {
             if (clicked)
                 clicked();
         }
@@ -68,7 +68,7 @@ private:
             g.fill_rect (bounds().at (0));
         }
 
-        void pressed (const Event& ev) override {
+        void pressed (const Event&) override {
             set_visible (false);
             if (auto root = menubar.find_view())
                 root->repaint ({});

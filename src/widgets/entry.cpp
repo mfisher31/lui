@@ -98,13 +98,13 @@ private:
 Entry::Entry() : impl (std::make_unique<detail::Entry> (*this)) {}
 Entry::~Entry() { impl.reset(); }
 
-void Entry::pressed (const Event& ev) {
+void Entry::pressed (const Event&) {
     grab_focus();
     repaint();
 }
 
 void Entry::paint (Graphics& g) { impl->paint (g); }
-bool Entry::obstructed (int x, int y) { return true; }
+bool Entry::obstructed (int, int) { return true; }
 bool Entry::key_down (const KeyEvent& ev) { return impl->key_down (ev); }
 bool Entry::text_entry (const TextEvent& ev) { return impl->text_entry (ev); }
 

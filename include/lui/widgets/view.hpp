@@ -116,7 +116,7 @@ protected:
     void set_view_hint (int, int);
 
     /** Override this to render the widget */
-    virtual void expose (Bounds frame) {}
+    virtual void expose (Bounds) {}
     /** Called when the view is first created */
     virtual void created() {}
     /** Called when the view has been destroyed */

@@ -94,7 +94,7 @@ int WinMain (HINSTANCE hInstance,
     return ret;
 }
 #else
-int main (int argc, char** argv) {
+int main() {
 #    if LUI_DEMO_CAIRO
     lui::widgets::Main context (lui::widgets::Mode::PROGRAM, std::make_unique<lui::widgets::Cairo>());
 #    elif LUI_DEMO_CG

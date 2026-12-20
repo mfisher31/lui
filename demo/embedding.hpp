@@ -23,7 +23,7 @@ public:
         unload_volume();
     }
 
-    bool obstructed (int x, int y) override {
+    bool obstructed (int, int) override {
         return true;
     }
 
