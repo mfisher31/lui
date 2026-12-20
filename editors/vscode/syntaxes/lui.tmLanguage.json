@@ -108,7 +108,7 @@
                 },
                 {
                     "name": "support.function.builtin.lui",
-                    "match": "\\b(print|len)\\b"
+                    "match": "\\b(print|len|gc)\\b"
                 }
             ]
         },

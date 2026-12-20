@@ -23,6 +23,7 @@
 #include "callstack.hpp"
 #include "checker.hpp"
 #include "closure.hpp"
+#include "ffi.hpp"
 #include "heap.hpp"
 #include "resolver.hpp"
 #include "stringtable.hpp"
@@ -37,6 +38,7 @@ namespace lui {
     on it directly, and so do the console and the tests. Hosts use State. */
 struct State::Impl {
     explicit Impl (Allocator& allocator);
+    ~Impl();
 
     Impl (const Impl&)            = delete;
     Impl& operator= (const Impl&) = delete;
@@ -152,6 +154,24 @@ struct State::Impl {
 
     CallStack stack;
 
+    // The libraries `extern "library"` blocks name, by name, each opened
+    // once. They're declared before the programs, so they're closed after
+    // them.
+    std::unordered_map<std::string, ffi::Library> libraries;
+
+    // Pointers from C that gc gave the collector, by address, with the C
+    // function that frees each one. A collection frees the ones no value
+    // refers to; the rest are freed when the state is destroyed.
+    struct Finalizer {
+        void* function;
+        bool reached { false }; // a value refers to it, found while marking
+    };
+    std::unordered_map<void*, Finalizer> finalizers;
+
+    /** gc (value, free): frees the pointer with `free` once nothing refers
+        to it, or with a null `free`, takes it back. */
+    void set_finalizer (void* address, void* free);
+
     // Every program and expression run from code, kept because function
     // values point into their syntax trees. Each is allocated on its own, so
     // its address never changes.
@@ -200,6 +220,7 @@ private:
 
     void mark (const Value& v);
     void trace (const GcObject& object);
+    void finalize();
 };
 
 /** The contents of a state. */

@@ -35,6 +35,12 @@ target_link_libraries(lui-tests PRIVATE lui-core lui-warnings GTest::gtest_main)
 # have to be visible to dlsym
 set_target_properties(lui-tests PROPERTIES ENABLE_EXPORTS ON)
 
+# A shared library the tests load by its path, with extern "library"
+add_library(lui-test-library SHARED library.cpp)
+target_link_libraries(lui-test-library PRIVATE lui-warnings)
+add_dependencies(lui-tests lui-test-library)
+target_compile_definitions(lui-tests PRIVATE LUI_TEST_LIBRARY="$<TARGET_FILE:lui-test-library>")
+
 include(GoogleTest)
 gtest_discover_tests(lui-tests)
 

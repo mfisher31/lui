@@ -85,26 +85,70 @@ struct Header {
 constexpr int64_t marked    = 1;
 constexpr int64_t permanent = 2; // a constant in the binary, which is never collected or written to
 
-// A layout is an array of int64_t. The first says what kind of object it is.
-constexpr int64_t fixed_layout = 0; // then a count, then the offset of each pointer
-constexpr int64_t array_layout = 1; // then the element size, then whether elements are pointers
-constexpr int64_t map_layout   = 2; // then whether keys are strings, then whether values are pointers
+// A layout is an array of int64_t. The first says what kind of object it
+// is. A pointer from C, of an opaque type, is never an object: the
+// collector only notes that something still refers to it.
+constexpr int64_t fixed_layout = 0; // then a count, the offset of each pointer to an object, a count, and the offset of each pointer from C
+constexpr int64_t array_layout = 1; // then the element size, then what the elements are (see below)
+constexpr int64_t map_layout   = 2; // then whether keys are strings, then what the values are
 
+// What an array's elements or a map's values are
+constexpr int64_t no_pointers = 0;
+constexpr int64_t objects_in  = 1;
+constexpr int64_t c_pointers  = 2;
+
+// A function's slots: first the pointers to objects, then the pointers from C
 struct Frame {
     Frame* prev;
     int64_t count;
+    int64_t c_count;
     void* slots[];
 };
 
 Frame* lui_gc_frames = nullptr; // the frame of the function running now
 char lui_gc_wanted   = 0;       // set when a safe point should collect
 
-static Header* objects      = nullptr;
-static size_t allocated     = 0;               // bytes made since the last collection
-static size_t threshold     = 4 * 1024 * 1024; // collect after making this many
-static bool stress          = false;           // collect at every safe point, for testing
-static void* const* globals = nullptr;         // the addresses of globals that hold pointers
-static int64_t global_count = 0;
+static Header* objects        = nullptr;
+static size_t allocated       = 0;               // bytes made since the last collection
+static size_t threshold       = 4 * 1024 * 1024; // collect after making this many
+static bool stress            = false;           // collect at every safe point, for testing
+static void* const* globals   = nullptr;         // the addresses of globals that hold pointers
+static int64_t global_count   = 0;
+static void* const* c_globals = nullptr; // and of globals that hold pointers from C
+static int64_t c_global_count = 0;
+
+// Pointers from C that gc gave the collector, by address, with the C
+// function that frees each one. A collection frees the ones nothing refers
+// to; the rest are freed when the program exits. A free function is called
+// as one taking a pointer and giving nothing, which is how a function
+// taking one pointer is called whatever it gives back.
+struct Finalizer {
+    void (*free) (void*);
+    bool reached;
+};
+static std::unordered_map<void*, Finalizer>* finalizers = nullptr; // made by the first gc, and never destroyed, so it's there at exit
+
+static void free_all() {
+    if (finalizers == nullptr)
+        return;
+    for (const auto& [address, finalizer] : *finalizers)
+        finalizer.free (address);
+    finalizers->clear();
+}
+
+// gc (value, free), or gc (value, nil) with a null free
+void lui_gc_finalize (void* address, void* free) {
+    if (address == nullptr)
+        return;
+    if (free == nullptr) {
+        if (finalizers != nullptr)
+            finalizers->erase (address);
+        return;
+    }
+    if (finalizers == nullptr)
+        finalizers = new std::unordered_map<void*, Finalizer>();
+    (*finalizers)[address] = { reinterpret_cast<void (*) (void*)> (free), false };
+}
 
 static Header* header_of (const void* object) { return reinterpret_cast<Header*> (const_cast<char*> (static_cast<const char*> (object)) - sizeof (Header)); }
 
@@ -129,16 +173,21 @@ void* lui_alloc (int64_t size, const int64_t* layout) {
 }
 
 // Called once by main, before anything else
-void lui_gc_start (void* const* addresses, int64_t count) {
-    globals      = addresses;
-    global_count = count;
-    stress       = std::getenv ("LUI_GC_STRESS") != nullptr;
+void lui_gc_start (void* const* addresses, int64_t count, void* const* c_addresses, int64_t c_count) {
+    globals        = addresses;
+    global_count   = count;
+    c_globals      = c_addresses;
+    c_global_count = c_count;
+    // When main returns, and when an error ends the program
+    std::atexit (free_all);
+    stress = std::getenv ("LUI_GC_STRESS") != nullptr;
     if (stress)
         lui_gc_wanted = 1;
 }
 
 // A string is a block holding its length in bytes as an int64_t, followed
-// by the bytes. Strings never change once made.
+// by the bytes, and a '\0' the length doesn't count, so C can read it.
+// Strings never change once made.
 static char* string_bytes (void* s) { return static_cast<char*> (s) + 8; }
 static const char* string_bytes (const void* s) { return static_cast<const char*> (s) + 8; }
 static int64_t string_length (const void* s) { return *static_cast<const int64_t*> (s); }
@@ -146,7 +195,7 @@ static int64_t string_length (const void* s) { return *static_cast<const int64_t
 static void* new_string (const char* a, size_t a_size, const char* b, size_t b_size) {
     if (a_size + b_size > UINT32_MAX)
         lui_error ("string too long");
-    void* s                    = lui_alloc (static_cast<int64_t> (8 + a_size + b_size), nullptr);
+    void* s                    = lui_alloc (static_cast<int64_t> (8 + a_size + b_size + 1), nullptr); // filled with zeros, so it ends with '\0'
     *static_cast<int64_t*> (s) = static_cast<int64_t> (a_size + b_size);
     std::memcpy (string_bytes (s), a, a_size);
     std::memcpy (string_bytes (s) + a_size, b, b_size);
@@ -197,6 +246,15 @@ int32_t lui_string_compare (const void* a, const void* b) {
 }
 
 void lui_print_table (const void* table) { std::printf ("table: %p", table); }
+
+void lui_print_pointer (const void* pointer) { std::printf ("pointer: %p", pointer); }
+
+// A copy of a string a C function gave, or null for NULL
+void* lui_c_string (const char* text) {
+    if (text == nullptr)
+        return nullptr;
+    return new_string (text, std::strlen (text), "", 0);
+}
 
 // An array: its length, how many elements there's room for, and the
 // elements, one after another. Each element's size is known to the code
@@ -308,20 +366,38 @@ static void mark (const void* object) {
 
 static void mark_at (const char* address) { mark (*reinterpret_cast<void* const*> (address)); }
 
+// Notes that something still refers to a pointer from C
+static void reach (const void* pointer) {
+    if (pointer == nullptr || finalizers == nullptr || finalizers->empty())
+        return;
+    if (const auto it = finalizers->find (const_cast<void*> (pointer)); it != finalizers->end())
+        it->second.reached = true;
+}
+
+static void reach_at (const char* address) { reach (*reinterpret_cast<void* const*> (address)); }
+
 // Marks what an object points to
 static void trace (Header* header) {
     const int64_t* layout = header->layout;
     const char* object    = reinterpret_cast<const char*> (header + 1);
     switch (layout[0]) {
-        case fixed_layout:
-            for (int64_t i = 0; i < layout[1]; ++i)
+        case fixed_layout: {
+            const int64_t count = layout[1];
+            for (int64_t i = 0; i < count; ++i)
                 mark_at (object + layout[2 + i]);
+            const int64_t* c_offsets = layout + 3 + count;
+            for (int64_t i = 0; i < c_offsets[-1]; ++i)
+                reach_at (object + c_offsets[i]);
             break;
+        }
         case array_layout: {
             const auto* array = reinterpret_cast<const Array*> (object);
-            if (layout[2] != 0) {
+            if (layout[2] == objects_in) {
                 for (int64_t i = 0; i < array->length; ++i)
                     mark_at (array->data + i * layout[1]);
+            } else if (layout[2] == c_pointers) {
+                for (int64_t i = 0; i < array->length; ++i)
+                    reach_at (array->data + i * layout[1]);
             }
             break;
         }
@@ -329,8 +405,10 @@ static void trace (Header* header) {
             for (const auto& [key, slot] : *reinterpret_cast<const Map*> (object)) {
                 if (layout[1] != 0)
                     mark (reinterpret_cast<const void*> (key));
-                if (layout[2] != 0)
+                if (layout[2] == objects_in)
                     mark_at (slot.bytes);
+                else if (layout[2] == c_pointers)
+                    reach_at (slot.bytes);
             }
             break;
         }
@@ -353,13 +431,32 @@ void lui_gc_collect() {
     for (const Frame* frame = lui_gc_frames; frame != nullptr; frame = frame->prev) {
         for (int64_t i = 0; i < frame->count; ++i)
             mark (frame->slots[i]);
+        for (int64_t i = 0; i < frame->c_count; ++i)
+            reach (frame->slots[frame->count + i]);
     }
     for (int64_t i = 0; i < global_count; ++i)
         mark (*static_cast<void* const*> (globals[i]));
+    for (int64_t i = 0; i < c_global_count; ++i)
+        reach (*static_cast<void* const*> (c_globals[i]));
     while (! gray.empty()) {
         Header* header = gray.back();
         gray.pop_back();
         trace (header);
+    }
+
+    // Frees the pointers from C nothing refers to. Each is taken out of the
+    // table first, so it's never freed twice.
+    if (finalizers != nullptr) {
+        for (auto it = finalizers->begin(); it != finalizers->end();) {
+            if (it->second.reached) {
+                it->second.reached = false;
+                ++it;
+                continue;
+            }
+            const auto [address, finalizer] = *it;
+            it                              = finalizers->erase (it);
+            finalizer.free (address);
+        }
     }
 
     size_t live   = 0;

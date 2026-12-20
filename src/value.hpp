@@ -30,9 +30,15 @@ struct Closure;
 struct Function;
 struct NativeFunction;
 
+// A Pointer is an address a C function gave, of an opaque type
+struct Pointer {
+    void* address;
+    bool operator== (const Pointer&) const noexcept = default;
+};
+
 // Cell* is internal: it only ever appears in a frame's slot or a closure's
 // capture, and never reaches a script
-using Variant = std::variant<std::monostate, int64_t, double, bool, const String*, const NativeFunction*, const Closure*, Table*, Cell*>;
+using Variant = std::variant<std::monostate, int64_t, double, bool, Pointer, const String*, const NativeFunction*, const Closure*, Table*, Cell*>;
 
 // The position of T in Variant
 template <class T, std::size_t I = 0>
@@ -69,6 +75,10 @@ public:
                   && ! std::is_convertible_v<T*, Cell*>)
     Value (T*) = delete;
 
+    /** An address a C function gave, of an opaque type. Never null: C's
+        NULL is nil. The garbage collector doesn't look after it. */
+    Value (Pointer p) : _value (p) {}
+
     /** A string, which must come from a StringTable that outlives this Value. */
     Value (const String* s) : _value (s) {}
 
@@ -96,6 +106,7 @@ public:
     constexpr bool is_double() const noexcept { return std::holds_alternative<double> (_value); }
     constexpr bool is_bool() const noexcept { return std::holds_alternative<bool> (_value); }
     constexpr bool is_string() const noexcept { return std::holds_alternative<const String*> (_value); }
+    constexpr bool is_pointer() const noexcept { return std::holds_alternative<Pointer> (_value); }
 
     /** True for int or double, as in Lua where both are "numbers". */
     constexpr bool is_number() const noexcept { return is_int() || is_double(); }
@@ -134,6 +145,8 @@ public:
             return "function";
         if (is_table())
             return "table";
+        if (is_pointer())
+            return "pointer";
         return "double";
     }
 
@@ -148,6 +161,9 @@ public:
 
     /** The bool this holds. Check is_bool() first: throws std::bad_variant_access otherwise. */
     bool as_bool() const { return std::get<bool> (_value); }
+
+    /** The address this holds. Check is_pointer() first: throws std::bad_variant_access otherwise. */
+    void* as_pointer() const { return std::get<Pointer> (_value).address; }
 
     /** The C++ function this holds. Check is_native_function() first: throws std::bad_variant_access otherwise. */
     const NativeFunction* as_native_function() const { return std::get<const NativeFunction*> (_value); }
@@ -178,6 +194,8 @@ public:
             bits = *b ? 0x9e3779b97f4a7c15ull : 0x7f4a7c159e3779b9ull;
         else if (auto s = std::get_if<const String*> (&_value))
             bits = (*s)->hash(); // calculated once, when the string was made
+        else if (auto p = std::get_if<Pointer> (&_value))
+            bits = reinterpret_cast<std::uintptr_t> (p->address);
         else
             bits = std::visit ([] (auto p) -> uint64_t {
                 if constexpr (std::is_pointer_v<decltype (p)>)
@@ -231,7 +249,8 @@ public:
     /** Writes the value as `print` shows it: nil, true, false, a number as
         number_text() writes it, a string's bytes, or "function: " and the
         function's name, or "function: " and an address for a script
-        function, which has no name. Doesn't allocate. Defined after NativeFunction. */
+        function, which has no name, or "pointer: " and a C pointer's
+        address. Doesn't allocate. Defined after NativeFunction. */
     friend std::ostream& operator<< (std::ostream& out, const Value& v);
 
     explicit constexpr operator bool() const noexcept {
@@ -329,6 +348,8 @@ inline std::ostream& operator<< (std::ostream& out, const Value& v) {
         return out << "function: " << static_cast<const void*> (v.as_script_function());
     if (v.is_table())
         return out << "table: " << static_cast<const void*> (v.as_table());
+    if (v.is_pointer())
+        return out << "pointer: " << v.as_pointer();
     Value::NumberBuffer buf;
     const auto text = v.is_string() ? v.as_string()->view() : v.number_text (buf);
     return out.write (text.data(), static_cast<std::streamsize> (text.size()));

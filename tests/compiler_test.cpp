@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "compiler.hpp"
+#include "ffi.hpp"
 #include "stateimpl.hpp"
 #include "testlib.hpp"
 
@@ -85,8 +86,10 @@ namespace {
         State state;
         give_modules (state, modules);
         const std::string ir = ir_of (state, code);
-        const auto binary    = fs::temp_directory_path() / std::format ("lui-test-{:x}", std::random_device {}());
-        compiler::build_binary (ir, binary);
+        auto programs        = impl (state).module_programs;
+        programs.push_back (impl (state).programs.back().get());
+        const auto binary = fs::temp_directory_path() / std::format ("lui-test-{:x}", std::random_device {}());
+        compiler::build_binary (ir, binary, compiler::libraries (programs));
         const auto printed  = output_of ("'" + binary.string() + "'");
         const auto stressed = output_of ("LUI_GC_STRESS=1 '" + binary.string() + "'");
         fs::remove (binary);
@@ -798,6 +801,122 @@ TEST (Compiler, CFunctions) {
         print (total)
     )");
     EXPECT_SAME ("extern export function floor (x: double): double end import m print (m.f (2.5), floor (3.5))", Modules { { "m", "extern export function floor (x: double): double end export function f (x: double): double return floor (x) end" } });
+}
+
+TEST (Compiler, CFunctionsInALibrary) {
+    // Linked by its path, so the binary finds it in its folder when it runs
+    const std::string block = "extern \"" LUI_TEST_LIBRARY "\" function add (a: int, b: int): int = \"lui_library_add\" function lui_library_scale (x: double, times: int): double end ";
+    EXPECT_SAME (block + "print (add (2, 3), lui_library_scale (1.5, 4))");
+    EXPECT_SAME ("import m print (m.add (1, 2))", Modules { { "m", "extern \"" LUI_TEST_LIBRARY "\" export function add (a: int, b: int): int = \"lui_library_add\" end" } });
+}
+
+TEST (Compiler, OpaqueTypesAndStrings) {
+    const std::string block = "extern \"" LUI_TEST_LIBRARY "\" " R"(
+        type Counter
+        function counter_new (name: string): Counter = "lui_library_counter_new"
+        function counter_add (counter: Counter, n: int) = "lui_library_counter_add"
+        function counter_total (counter: Counter): int = "lui_library_counter_total"
+        function counter_name (counter: Counter): string = "lui_library_counter_name"
+        function counter_free (counter: Counter) = "lui_library_counter_free"
+        function no_counter(): Counter? = "lui_library_no_counter"
+        function maybe (give: bool): string? = "lui_library_maybe"
+        function length (text: string?): int = "lui_library_length"
+    end
+    extern
+        function strlen (text: string): int
+    end
+    )";
+    EXPECT_SAME (block + R"(
+        var c = counter_new ("beats")
+        counter_add (c, 3)
+        counter_add (c, 4)
+        var same = c
+        var other = counter_new ("other")
+        print (counter_name (c), counter_total (c), c == same, c == other, c != other)
+        counter_free (c)
+        counter_free (other)
+    )");
+    EXPECT_SAME (block + "print (no_counter(), maybe (true), maybe (false), length (nil), length (\"four\"))");
+    EXPECT_SAME (block + "var c = no_counter() if c == nil then print (\"none\") end");
+    // A literal, the empty string, and strings made while running all end with '\0'
+    EXPECT_SAME (block + "var a = \"ab\" var n = 12 print (strlen (\"hello\"), strlen (\"\"), strlen (a .. \"cd\"), strlen (a .. n), length (a .. \"!\"))");
+    // Kept in tables and closures, which the collector looks inside, but not inside a pointer
+    EXPECT_SAME (block + R"(
+        var counters: [Counter] = { counter_new ("a"), counter_new ("b") }
+        var first = counters[0]
+        var total = function(): int return counter_total (first) end
+        counter_add (first, 5)
+        print (total(), counter_name (counters[1]))
+    )");
+}
+
+TEST (Compiler, NullWhereTheResultIsntOptional) {
+    EXPECT_SAME ("extern \"" LUI_TEST_LIBRARY "\" type Counter function lui_library_no_counter(): Counter end print (1) lui_library_no_counter()");
+}
+
+namespace {
+// The test library's things: freeing one prints "freed" and its number
+const std::string things = "extern \"" LUI_TEST_LIBRARY "\" type Thing "
+                           "function thing (n: int): Thing = \"lui_library_thing\" "
+                           "function free_thing (t: Thing) = \"lui_library_free_thing\" end "
+                           "function tick() var s = \"a\" .. 1 end ";
+
+// What a compiled program prints when the collector collects at every safe
+// point, so it frees a thing as soon as nothing refers to it
+std::string collecting_always (const std::string& code) {
+    State state;
+    const std::string ir = ir_of (state, code);
+    auto programs        = impl (state).module_programs;
+    programs.push_back (impl (state).programs.back().get());
+    const auto binary = fs::temp_directory_path() / std::format ("lui-test-{:x}", std::random_device {}());
+    compiler::build_binary (ir, binary, compiler::libraries (programs));
+    const auto printed = output_of ("LUI_GC_STRESS=1 '" + binary.string() + "'");
+    fs::remove (binary);
+    return printed;
+}
+} // namespace
+
+TEST (Compiler, GcFreesWhatsLeftWhenTheProgramEnds) {
+    if (! have_clang())
+        GTEST_SKIP() << "clang++ isn't installed";
+    EXPECT_EQ (compiled (things + "var t = gc (thing (1), free_thing) print (\"end\")"), "end\nfreed 1\n");
+}
+
+TEST (Compiler, GcWithNilTakesItBack) {
+    if (! have_clang())
+        GTEST_SKIP() << "clang++ isn't installed";
+    EXPECT_EQ (compiled (things + "var t = gc (thing (2), free_thing) free_thing (gc (t, nil)) print (\"end\")"), "freed 2\nend\n");
+    EXPECT_EQ (compiled (things + "var t: Thing? = nil print (gc (t, free_thing))"), "nil\n");
+}
+
+TEST (Compiler, GcFreesAPointerNothingRefersTo) {
+    if (! have_clang())
+        GTEST_SKIP() << "clang++ isn't installed";
+    // A loop that makes a string, where each call to tick is a safe point
+    const std::string loop = " var i = 0 while i < 3 do tick() i++ end print (\"end\")";
+    EXPECT_EQ (collecting_always (things + "gc (thing (3), free_thing)" + loop), "freed 3\nend\n");
+    // Kept by a global, a local, an array, a map, a record, a closure and a cell
+    EXPECT_EQ (collecting_always (things + "var t = gc (thing (4), free_thing)" + loop), "end\nfreed 4\n");
+    EXPECT_EQ (collecting_always (things + "function f() var t = gc (thing (5), free_thing)" + loop + " end f()"), "end\nfreed 5\n");
+    EXPECT_EQ (collecting_always (things + "function f() var a: [Thing] = { gc (thing (6), free_thing) }" + loop + " end f()"), "end\nfreed 6\n");
+    EXPECT_EQ (collecting_always (things + "function f() var m: [string: Thing] = { [\"a\"] = gc (thing (7), free_thing) }" + loop + " end f()"), "end\nfreed 7\n");
+    EXPECT_EQ (collecting_always (things + "function f() var r = { t = gc (thing (8), free_thing) }" + loop + " end f()"), "end\nfreed 8\n");
+    EXPECT_EQ (collecting_always (things + "function f(): () -> Thing var t = gc (thing (9), free_thing) return function(): Thing return t end end "
+                                           "function g() var h = f()" + loop + " end g()"),
+               "end\nfreed 9\n");
+    EXPECT_EQ (collecting_always (things + "function f() var t = gc (thing (10), free_thing) var keep = function() t = t end" + loop + " end f()"), "end\nfreed 10\n");
+    // Once the function that held it returns, nothing does
+    EXPECT_EQ (collecting_always (things + "function f() var t = gc (thing (11), free_thing) end f()" + loop), "freed 11\nend\n");
+}
+
+TEST (Compiler, LibrariesAreEachNamedOnce) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    State state;
+    const Program& program = impl (state).load ("extern \"" LUI_TEST_LIBRARY "\" function lui_library_add (a: int, b: int): int end "
+                                                "extern function floor (x: double): double end "
+                                                "extern \"" LUI_TEST_LIBRARY "\" function lui_library_scale (x: double, times: int): double end");
+    EXPECT_EQ (compiler::libraries (std::vector<const Program*> { &program }), std::vector<std::string> { LUI_TEST_LIBRARY });
 }
 
 TEST (Compiler, ACFunctionIsDeclaredOnceWhereItsCalled) {

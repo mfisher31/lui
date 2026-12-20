@@ -33,14 +33,15 @@ struct Type {
         map,      // [K: V]: items[0] is K and items[1] is V
         record,   // { a: A, b: B }: fields sorted by name, with their types in items
         function, // (A, B) -> R: the parameters in items, and the result
-        builtin   // a built-in function the checker knows by name, such as print
+        builtin,  // a built-in function the checker knows by name, such as print
+        opaque    // a pointer from C that Lui code passes around but never looks inside, declared with `type` in an extern block
     };
 
     Kind kind;
     std::vector<TypeRef> items {};
     std::vector<std::string> fields {}; // for record
     TypeRef result { nullptr };         // for function: the result, or the none type
-    std::string name {};                // for builtin
+    std::string name {};                // for builtin, and for opaque: its global name, such as lilv.World in a module
 
     bool is_number() const noexcept { return kind == integer || kind == real; }
 };
@@ -99,6 +100,13 @@ public:
         return make ({ Type::builtin, {}, {}, nullptr, std::move (name) });
     }
 
+    /** The opaque type with this global name. Each name is a different
+        type, so a World can't be given where a Plugin is expected, even
+        though both are pointers. */
+    TypeRef opaque (std::string name) {
+        return make ({ Type::opaque, {}, {}, nullptr, std::move (name) });
+    }
+
     /** How a type is written: `int`, `string?`, `[int]`, `[string: int]`,
         `{ a: int, b: string }` or `(int, double) -> bool`. */
     static std::string describe (TypeRef type) {
@@ -138,6 +146,8 @@ public:
             }
             case Type::builtin:
                 return "the built-in function " + type->name;
+            case Type::opaque:
+                return type->name;
         }
         return {};
     }
@@ -154,6 +164,8 @@ private:
         auto key = describe (&type);
         if (type.kind == Type::builtin)
             key = "builtin " + type.name;
+        else if (type.kind == Type::opaque)
+            key = "opaque " + type.name;
         auto [it, added] = _types.try_emplace (std::move (key));
         if (added)
             it->second = std::make_unique<const Type> (std::move (type));

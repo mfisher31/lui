@@ -11,10 +11,11 @@ import          → "import" moduleName ( "as" IDENTIFIER )?
 importName      → IDENTIFIER ( "as" IDENTIFIER )?
 moduleName      → IDENTIFIER ( "." IDENTIFIER )*
 export          → "export" ( varDecl | functionDecl | typeDecl )
-extern          → "extern" externFunction* "end"
+extern          → "extern" STRING? ( externType | externFunction )* "end"
+externType      → "export"? "type" IDENTIFIER
 externFunction  → "export"? "function" IDENTIFIER
                   "(" ( IDENTIFIER ":" type ( "," IDENTIFIER ":" type )* )? ")"
-                  ( ":" type )?
+                  ( ":" type )? ( "=" STRING )?
 return          → "return" expression?
 varDecl         → "var" IDENTIFIER ( ":" type )? "=" expression
 functionDecl    → "function" IDENTIFIER functionBody

@@ -467,13 +467,18 @@ StmtPtr Parser::import_statement() {
     return make_stmt<Import> (std::move (node));
 }
 
-// extern (export? function name (params): result)* end
+// extern "library"? (export? (type name | function name (params): result (= "symbol")?))* end
 StmtPtr Parser::extern_block() {
     if (_blocks > 1)
         fail ("'extern' only at the top level of a file");
     advance();
-    if (_current.type == Token::string)
-        fail ("loading a library isn't supported yet: leave the library out to use C functions already in the program, such as the math library's");
+    std::string library;
+    if (_current.type == Token::string) {
+        library = string_value (_current);
+        if (library.empty())
+            error ("a library's name, such as \"lilv-0\", or no name for C functions already in the program");
+        advance();
+    }
 
     Extern node;
     while (_current.type != Token::kw_end) {
@@ -483,11 +488,20 @@ StmtPtr Parser::extern_block() {
             function.exported = true;
             advance();
         }
+        if (_current.type == Token::kw_type) {
+            advance();
+            Extern::Type type { std::string (expect (Token::identifier, "a type name").lexeme), function.exported, function.where };
+            if (_current.type == Token::assign)
+                fail ("a type in an extern block is a pointer C gives and takes, so it has no '=': write type " + type.name);
+            node.types.push_back (std::move (type));
+            continue;
+        }
         if (_current.type != Token::kw_function)
-            error ("'function' or 'end' in an extern block");
+            error ("'type', 'function' or 'end' in an extern block");
         advance();
-        function.name   = expect (Token::identifier, "a function name").lexeme;
-        function.symbol = function.name;
+        function.name    = expect (Token::identifier, "a function name").lexeme;
+        function.symbol  = function.name;
+        function.library = library;
 
         // Every parameter needs a type: it says how the value is given to C
         expect (Token::lparen, "'(' after the function name");
@@ -502,6 +516,18 @@ StmtPtr Parser::extern_block() {
         if (_current.type == Token::colon) {
             advance();
             function.result = std::make_unique<TypeExpr> (type_expression());
+        }
+
+        // A different name in C, such as a library's prefix that Lui code
+        // leaves out
+        if (_current.type == Token::assign) {
+            advance();
+            if (_current.type != Token::string)
+                error ("the C function's name, in quotes, after '='");
+            function.symbol = string_value (_current);
+            if (function.symbol.empty())
+                error ("the C function's name, in quotes, after '='");
+            advance();
         }
         node.functions.push_back (std::move (function));
     }

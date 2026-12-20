@@ -3,10 +3,12 @@
 
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -31,6 +33,16 @@ double lui_test_all (int64_t a, double b, int64_t c, double d, int64_t e, double
 }
 int64_t lui_test_calls = 0;
 void lui_test_count() { ++lui_test_calls; }
+
+// Things for gc to free. Each is a made-up address, never read, and freeing
+// one records it, so a test can see which were freed.
+std::vector<int64_t> lui_test_freed;
+void* lui_test_thing (int64_t n) { return reinterpret_cast<void*> (static_cast<std::intptr_t> (n * 16)); }
+void lui_test_free_thing (void* thing) { lui_test_freed.push_back (static_cast<int64_t> (reinterpret_cast<std::intptr_t> (thing)) / 16); }
+int64_t lui_test_close_thing (void* thing) {
+    lui_test_free_thing (thing);
+    return 0;
+}
 }
 
 namespace {
@@ -139,10 +151,11 @@ TEST (Extern, AMissingFunctionIsAnErrorBeforeAnythingRuns) {
 
 TEST (Extern, ParametersNeedTypesTheInterpreterCanPass) {
     EXPECT_EQ (run ("extern function floor (x): double end"), "error:1:25 expected ':' and a type after the parameter name: a C function's parameters need types, found ')'\n");
-    EXPECT_EQ (run ("extern function floor (x: string): double end"), "error:1:27 a C function's parameter can only be an int, a double or a bool, not a string\n");
-    EXPECT_EQ (run ("extern function floor (x: double): [double] end"), "error:1:36 a C function can only return an int, a double or a bool, not a value of type [double]\n");
+    EXPECT_EQ (run ("extern function floor (x: [int]): double end"), "error:1:27 a C function's parameter can only be an int, a double, a bool, a string, or a type declared in an extern block, not a value of type [int]\n");
+    EXPECT_EQ (run ("extern function floor (x: int?): double end"), "error:1:27 a C function's parameter can only be an int, a double, a bool, a string, or a type declared in an extern block, not an int?\n");
+    EXPECT_EQ (run ("extern function floor (x: double): [double] end"), "error:1:36 a C function can only return an int, a double, a bool, a string, or a type declared in an extern block, not a value of type [double]\n");
     EXPECT_EQ (run ("extern function llabs (a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: int) end"),
-               "error:1:8 'llabs' has too many parameters for a C function: it can have up to 8 ints and bools, and 8 doubles\n");
+               "error:1:8 'llabs' has too many parameters for a C function: it can have up to 8 doubles, and 8 of everything else\n");
 }
 
 TEST (Extern, ACFunctionCanOnlyBeCalled) {
@@ -170,6 +183,263 @@ TEST (Extern, OnlyAtTheTopLevel) {
     EXPECT_EQ (run ("if true then extern function floor (x: double): double end end"), "error:1:14 'extern' only at the top level of a file\n");
 }
 
-TEST (Extern, LibrariesArentSupportedYet) {
-    EXPECT_EQ (run ("extern \"m\" function floor (x: double): double end").substr (0, 46), "error:1:8 loading a library isn't supported ye");
+// ---------------------------------------------------------------------------
+// Libraries
+
+namespace {
+// An extern block for the test library, loaded by its path
+std::string library_block (std::string_view functions) {
+    return "extern \"" LUI_TEST_LIBRARY "\" " + std::string (functions) + " end ";
+}
+} // namespace
+
+TEST (ExternLibrary, NamesBecomeFilesForEachPlatform) {
+#if defined(__APPLE__)
+    EXPECT_EQ (ffi::library_file ("lilv-0"), "liblilv-0.dylib");
+#elif defined(_WIN32)
+    EXPECT_EQ (ffi::library_file ("lilv-0"), "lilv-0.dll");
+#else
+    EXPECT_EQ (ffi::library_file ("lilv-0"), "liblilv-0.so");
+#endif
+    EXPECT_EQ (ffi::library_file ("/opt/lib/libx.so"), "/opt/lib/libx.so");
+    EXPECT_TRUE (ffi::is_path ("./libx.so"));
+    EXPECT_FALSE (ffi::is_path ("lilv-0"));
+}
+
+TEST (ExternLibrary, CallsAFunctionInALibrary) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (library_block ("function lui_library_add (a: int, b: int): int function lui_library_scale (x: double, times: int): double") +
+                    "print (lui_library_add (2, 3), lui_library_scale (1.5, 4))"),
+               "5\t6.0\n");
+}
+
+TEST (ExternLibrary, AFunctionCanBeRenamed) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (library_block ("function add (a: int, b: int): int = \"lui_library_add\"") + "print (add (20, 22))"), "42\n");
+    EXPECT_EQ (run ("extern function round_down (x: double): double = \"floor\" end print (round_down (2.5))"), "2.0\n");
+}
+
+TEST (ExternLibrary, ALibrarysFunctionsArentInTheProgram) {
+    // Without the library, its function isn't found among the program's
+    EXPECT_EQ (run ("extern function lui_library_add (a: int, b: int): int end"),
+               "error:1:8 there's no C function named 'lui_library_add' in this program\n");
+}
+
+TEST (ExternLibrary, AMissingLibraryIsAnError) {
+    const auto message = run ("print (\"first\") extern \"lui-no-such-library\" function f() end");
+    // The reason after it is the system's
+    EXPECT_TRUE (message.starts_with ("error:1:17 can't load the library \"lui-no-such-library\": ")) << message;
+}
+
+TEST (ExternLibrary, AMissingFunctionInALibraryIsAnError) {
+    EXPECT_EQ (run (library_block ("function lui_library_nothing()")),
+               "error:1:" + std::to_string (std::string_view ("extern \"" LUI_TEST_LIBRARY "\" ").size() + 1) +
+                   " there's no C function named 'lui_library_nothing' in the library \"" LUI_TEST_LIBRARY "\"\n");
+}
+
+TEST (ExternLibrary, ANameIsOneCFunction) {
+    EXPECT_EQ (run ("extern function f (x: double): double = \"floor\" end extern function f (x: double): double = \"ceil\" end"),
+               "error:1:60 'f' is already declared as a different C function, 'floor'\n");
+    EXPECT_EQ (run ("extern function floor (x: double): double function floor (x: double): double end"), "");
+}
+
+// ---------------------------------------------------------------------------
+// Opaque types and strings
+
+namespace {
+// The test library's counter: an opaque type, made from a string
+std::string counter_block() {
+    return library_block (R"(
+        type Counter
+        function counter_new (name: string): Counter = "lui_library_counter_new"
+        function counter_add (counter: Counter, n: int) = "lui_library_counter_add"
+        function counter_total (counter: Counter): int = "lui_library_counter_total"
+        function counter_name (counter: Counter): string = "lui_library_counter_name"
+        function counter_free (counter: Counter) = "lui_library_counter_free"
+        function no_counter(): Counter? = "lui_library_no_counter"
+        function maybe (give: bool): string? = "lui_library_maybe"
+        function length (text: string?): int = "lui_library_length"
+    )");
+}
+} // namespace
+
+TEST (ExternOpaque, APointerIsPassedBackToC) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (counter_block() + R"(
+        var c = counter_new ("beats")
+        counter_add (c, 3)
+        counter_add (c, 4)
+        print (counter_name (c), counter_total (c))
+        counter_free (c)
+    )"),
+               "beats\t7\n");
+}
+
+TEST (ExternOpaque, NullIsNil) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (counter_block() + "print (no_counter(), maybe (true), maybe (false), length (nil), length (\"four\"))"), "nil\tgiven\tnil\t-1\t4\n");
+    EXPECT_EQ (run (counter_block() + "var c = no_counter() if c == nil then print (\"none\") end"), "none\n");
+}
+
+TEST (ExternOpaque, NullWhereTheResultIsntOptionalIsAnError) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    const auto block = library_block ("type Counter function lui_library_no_counter(): Counter function lui_library_maybe (give: bool): string");
+    EXPECT_EQ (run (block + "lui_library_no_counter()"), "the C function 'lui_library_no_counter' gave NULL, but its result isn't optional: declare it as Counter? if it can\n");
+    EXPECT_EQ (run (block + "lui_library_maybe (false)"), "the C function 'lui_library_maybe' gave NULL, but its result isn't optional: declare it as string? if it can\n");
+}
+
+TEST (ExternOpaque, APointerPrintsItsAddress) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_TRUE (run (counter_block() + "var c = counter_new (\"x\") print (c) counter_free (c)").starts_with ("pointer: 0x"));
+}
+
+TEST (ExternOpaque, PointersAreEqualWhenTheyreTheSameAddress) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (counter_block() + R"(
+        var a = counter_new ("a")
+        var b = counter_new ("b")
+        var same = a
+        print (a == same, a == b, a != b)
+        counter_free (a)
+        counter_free (b)
+    )"),
+               "true\tfalse\ttrue\n");
+}
+
+TEST (ExternOpaque, EachTypeIsItsOwn) {
+    // free is in the C library, so it's found
+    const std::string free_world = "extern type World type Plugin function free (w: World) end function f (p: Plugin) free (p) end";
+    EXPECT_EQ (run (free_world), "error:1:" + std::to_string (free_world.find ("free (p)") + 7) + " argument 1 of 'free' must be a World, not a Plugin\n");
+    EXPECT_EQ (run ("extern type Iter end function f (i: Iter): int return i end"), "error:1:55 'f' returns an int, not an Iter\n");
+    EXPECT_EQ (run ("extern type Iter end function f (a: Iter, b: Iter): bool return a < b end"), "error:1:67 '<' compares two numbers or two strings, not an Iter and an Iter\n");
+    EXPECT_EQ (run ("extern type Iter end var i: Iter = nil"), "error:1:36 'i' is an Iter, so it can't hold nil\n");
+}
+
+TEST (ExternOpaque, ANameIsOneType) {
+    EXPECT_EQ (run ("type World = int extern type World end"), "error:1:25 the type 'World' is already int, so it can't be declared again as a type from C\n");
+    EXPECT_EQ (run ("extern type World end extern type World end var w: World? = nil print (w)"), "nil\n");
+}
+
+TEST (ExternOpaque, AModuleExportsItsTypes) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    impl (state).find_module = [] (const std::string& name) -> std::optional<std::string> {
+        if (name == "counter")
+            return "extern \"" LUI_TEST_LIBRARY "\" export type Counter export function new (name: string): Counter = \"lui_library_counter_new\" "
+                   "export function total (c: Counter): int = \"lui_library_counter_total\" end";
+        return std::nullopt;
+    };
+    try {
+        impl (state).run ("import counter function count (c: counter.Counter): int return counter.total (c) end print (count (counter.new (\"x\")))");
+    } catch (const std::runtime_error& e) {
+        out << e.what() << "\n";
+    }
+    EXPECT_EQ (out.str(), "0\n");
+}
+
+// ---------------------------------------------------------------------------
+// Freeing with gc
+
+namespace {
+constexpr std::string_view things = R"(
+    extern
+        type Thing
+        function lui_test_thing (n: int): Thing
+        function lui_test_free_thing (thing: Thing)
+        function lui_test_close_thing (thing: Thing): int
+    end
+)";
+
+// Runs each piece of code in one state, collecting after each, and gives
+// which things were freed, in order, and when: "|" after each piece, and
+// "end" after the state is destroyed
+std::string frees (std::initializer_list<std::string_view> pieces) {
+    lui_test_freed.clear();
+    std::string happened;
+    const auto add_freed = [&] {
+        for (const auto n : lui_test_freed)
+            happened += std::to_string (n) + " ";
+        lui_test_freed.clear();
+    };
+    {
+        State state;
+        bool first = true;
+        for (const auto piece : pieces) {
+            impl (state).run (first ? std::string (things) + std::string (piece) : std::string (piece));
+            first = false;
+            state.collect();
+            add_freed();
+            happened += "| ";
+        }
+    }
+    add_freed();
+    return happened + "end";
+}
+} // namespace
+
+TEST (GcFree, FreesAPointerNothingRefersTo) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (frees ({ "gc (lui_test_thing (1), lui_test_free_thing)" }), "1 | end");
+}
+
+TEST (GcFree, KeepsAPointerAVariableHolds) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (frees ({ "var t: Thing? = gc (lui_test_thing (2), lui_test_free_thing)", "print (t != nil)", "t = nil" }), "| | 2 | end");
+}
+
+TEST (GcFree, KeepsAPointerTablesAndClosuresHold) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (frees ({ "var a: [Thing] = { gc (lui_test_thing (3), lui_test_free_thing) }", "a = {}" }), "| 3 | end");
+    EXPECT_EQ (frees ({ "var r = { thing = gc (lui_test_thing (4), lui_test_free_thing) }", "r = { thing = lui_test_thing (5) }" }), "| 4 | end");
+    EXPECT_EQ (frees ({ "var f = function(): Thing var t = gc (lui_test_thing (6), lui_test_free_thing) return t end", "var held = f() function g(): Thing return held end", "print (g() == held)" }),
+               "| | | 6 end");
+}
+
+TEST (GcFree, GcWithNilTakesItBack) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    // Freed by hand, straight away, and never again
+    EXPECT_EQ (frees ({ "var t = gc (lui_test_thing (7), lui_test_free_thing) lui_test_free_thing (gc (t, nil))" }), "7 | end");
+}
+
+TEST (GcFree, WhatsLeftIsFreedWhenTheStateIsDestroyed) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (frees ({ "var t = gc (lui_test_thing (8), lui_test_free_thing)" }), "| 8 end");
+}
+
+TEST (GcFree, AFreeFunctionCanGiveAResult) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    // As fclose does
+    EXPECT_EQ (frees ({ "gc (lui_test_thing (9), lui_test_close_thing)" }), "9 | end");
+}
+
+TEST (GcFree, NilIsLeftAlone) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (frees ({ "var t: Thing? = nil print (gc (t, lui_test_free_thing))" }), "| end");
+}
+
+TEST (GcFree, Errors) {
+    const std::string block (things);
+    EXPECT_EQ (run (block + "gc (1, lui_test_free_thing)"), "error:8:5 'gc' frees pointers from C, of a type declared in an extern block, not an int\n");
+    EXPECT_EQ (run (block + "gc (lui_test_thing (1))"), "error:8:4 'gc' takes 2 arguments, a pointer from C and the C function that frees it, not 1\n");
+    EXPECT_EQ (run (block + "gc (lui_test_thing (1), print)"), "error:8:25 the second argument of 'gc' is the C function that frees the value, or nil to take it back\n");
+    EXPECT_EQ (run (block + "extern type Other function lui_test_count() end function f (o: Other) end gc (lui_test_thing (1), lui_test_count)"),
+               "error:8:99 'lui_test_count' can't free a Thing: it has to take one, and only that\n");
+    EXPECT_EQ (run (block + "var f = gc"), "error:8:9 'gc' can only be called, as in gc (value, free)\n");
 }

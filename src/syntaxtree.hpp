@@ -171,8 +171,9 @@ struct Index {
 
 // A function written in C, declared in an `extern` block
 struct ExternFunction {
-    std::string name;   // what Lui code calls it (renamed by the resolver in a module)
-    std::string symbol; // the C function's name
+    std::string name;    // what Lui code calls it (renamed by the resolver in a module)
+    std::string symbol;  // the C function's name: the same as name unless it's given after `=`
+    std::string library; // the library it's in, from `extern "library"`; empty for one already in the program
     std::vector<std::string> params;
     std::vector<TypeExpr> param_types;
     TypeExprPtr result;      // null if it returns no value
@@ -196,6 +197,11 @@ struct Call {
 
     // A call to a C function (set by the type checker)
     mutable const ExternFunction* external { nullptr };
+
+    // A call to the built-in gc (set by the type checker), and the C
+    // function it gives the value to free it, or null for gc (value, nil)
+    mutable bool gc { false };
+    mutable const ExternFunction* finalizer { nullptr };
 };
 
 using ExprNode = std::variant<Literal, Unary, Binary, Logical, Conditional, Function, TableConstructor, Call, Index, Variable>;
@@ -266,10 +272,19 @@ struct Import {
     std::vector<Name> names; // for `from`: the names brought in
 };
 
-// `extern ... end`: declares functions written in C, with their types but
-// no bodies. Only at the top level of a file. It has no effect while
-// running: each function is found when the file is loaded.
+// `extern ... end`, or `extern "library" ... end`: declares functions
+// written in C, with their types but no bodies. Only at the top level of a
+// file. It has no effect while running: each function is found when the
+// file is loaded.
 struct Extern {
+    // `type Name`: an opaque type, a pointer C gives and takes that Lui
+    // code never looks inside
+    struct Type {
+        std::string name;        // renamed by the resolver in a module
+        bool exported { false }; // `export type`: other files can import it
+        SourceLocation where {};
+    };
+    std::vector<Type> types;
     std::vector<ExternFunction> functions;
 };
 
@@ -336,7 +351,8 @@ StmtPtr make_stmt (Args&&... args) {
 
 // A whole script: the top-level block
 struct Program : Block {
-    uint32_t frame_size { 0 }; // slots for the locals in its blocks (set by the resolver)
+    uint32_t frame_size { 0 };       // slots for the locals in its blocks (set by the resolver)
+    mutable bool calls_gc { false }; // it calls gc, so the collector has to follow C pointers (set by the type checker)
 };
 
 } // namespace lui

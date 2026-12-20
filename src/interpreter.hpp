@@ -414,6 +414,8 @@ public:
             return call_builtin (c);
         if (c.external != nullptr)
             return call_external (c);
+        if (c.gc)
+            return call_gc (c);
         const Value f = evaluate (*c.callee);
         if (! f.is_function()) {
             throw std::runtime_error (
@@ -526,12 +528,14 @@ private:
         return c.builtin->call (_state, { args, c.args.size() });
     }
 
-    // A C function. Its ints and bools go in one array and its doubles in
-    // another, in order, and the call fills a register from each slot.
+    // A C function. Its doubles go in one array, and everything else in
+    // another: ints, bools, and strings and pointers as addresses, with nil
+    // as NULL. The call fills a register from each slot.
     Value call_external (const Call& c) {
         int64_t ints[ffi::max_ints] {};
         double doubles[ffi::max_doubles] {};
         std::size_t int_count = 0, double_count = 0;
+        Value* const top = _top;
         for (std::size_t i = 0; i < c.args.size(); ++i) {
             const Value value = evaluate (*c.args[i]);
             if (c.to_double[i])
@@ -540,24 +544,64 @@ private:
                 doubles[double_count++] = value.as_double();
             else if (value.is_int())
                 ints[int_count++] = value.as_int();
-            else
+            else if (value.is_bool())
                 ints[int_count++] = value.as_bool() ? 1 : 0;
+            else if (value.is_string()) {
+                // Its bytes end with a '\0', as C expects. It's kept from
+                // the collector until the call, since a later argument can
+                // collect.
+                root (value);
+                ints[int_count++] = static_cast<int64_t> (reinterpret_cast<std::intptr_t> (value.as_string()->data()));
+            } else if (value.is_pointer())
+                ints[int_count++] = static_cast<int64_t> (reinterpret_cast<std::intptr_t> (value.as_pointer()));
+            else
+                ints[int_count++] = 0; // nil
         }
+        _top = top;
 
         const ExternFunction& function = *c.external;
         if constexpr (! ffi::supported)
             throw std::runtime_error ("calling C functions isn't supported on this platform yet");
-        switch (function.type->result->kind) {
+        const TypeRef result = function.type->result;
+        switch (result->kind) {
             case Type::real:
                 return ffi::call_double (function.address, ints, doubles);
             case Type::integer:
                 return ffi::call_int (function.address, ints, doubles);
             case Type::boolean: // only its lowest byte is set
                 return (ffi::call_int (function.address, ints, doubles) & 0xff) != 0;
-            default:
+            case Type::none:
                 ffi::call_int (function.address, ints, doubles);
                 return Value();
+            default: { // a string or a pointer, which may be NULL
+                void* const address = reinterpret_cast<void*> (static_cast<std::intptr_t> (ffi::call_int (function.address, ints, doubles)));
+                if (address == nullptr) {
+                    if (result->kind != Type::optional)
+                        throw std::runtime_error ("the C function '" + function.symbol + "' gave NULL, but its result isn't optional: declare it as " + TypeTable::describe (result) + "? if it can");
+                    return Value();
+                }
+                if (base_kind (result) == Type::opaque)
+                    return Pointer { address };
+                // A copy: the C string still belongs to C
+                const std::string_view text { static_cast<const char*> (address) };
+                if (text.size() > std::numeric_limits<uint32_t>::max())
+                    throw std::runtime_error ("string too long");
+                return _state.strings().intern (text);
+            }
         }
+    }
+
+    // gc (value, free), or gc (value, nil): gives the collector the pointer
+    // to free, or takes it back. nil is left alone.
+    Value call_gc (const Call& c) {
+        const Value value = evaluate (*c.args[0]);
+        if (value.is_pointer())
+            _state.set_finalizer (value.as_pointer(), c.finalizer != nullptr ? c.finalizer->address : nullptr);
+        return value;
+    }
+
+    static Type::Kind base_kind (TypeRef type) {
+        return (type->kind == Type::optional ? type->items[0] : type)->kind;
     }
 
     Value call_script (const Closure& closure, Value* args, std::size_t count) {

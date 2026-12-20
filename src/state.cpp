@@ -44,9 +44,16 @@ Value native_len (State::Impl&, std::span<const Value> args) {
     throw std::runtime_error (std::format ("attempt to get length of a {} value", v.type_name()));
 }
 
-constexpr std::array<NativeFunction, 2> native_builtins { {
+// gc is only ever called, never a value, and the engines run its calls
+// themselves, since its second argument is a C function
+Value native_gc (State::Impl&, std::span<const Value>) {
+    throw std::runtime_error ("'gc' can only be called");
+}
+
+constexpr std::array<NativeFunction, 3> native_builtins { {
     { "print", &native_print },
     { "len", &native_len },
+    { "gc", &native_gc },
 } };
 
 // The source of a module from a file: filters.biquad is filters/biquad.lui
@@ -80,9 +87,27 @@ State::Impl::Impl (Allocator& allocator)
     // their calls itself
     type_globals.variables["print"] = types.builtin ("print");
     type_globals.variables["len"]   = types.builtin ("len");
+    type_globals.variables["gc"]    = types.builtin ("gc");
 
     for (auto& module : standard_library())
         add_builtin_module (std::move (module));
+}
+
+// Frees every pointer gc gave the collector, before the libraries their
+// functions are in are closed
+State::Impl::~Impl() {
+    for (const auto& [address, finalizer] : finalizers) {
+        int64_t ints[ffi::max_ints] { static_cast<int64_t> (reinterpret_cast<std::intptr_t> (address)) };
+        double doubles[ffi::max_doubles] {};
+        ffi::call_int (finalizer.function, ints, doubles);
+    }
+}
+
+void State::Impl::set_finalizer (void* address, void* free) {
+    if (free == nullptr)
+        finalizers.erase (address);
+    else
+        finalizers[address] = { free };
 }
 
 void State::Impl::add_builtin_module (BuiltinModule given) {
@@ -170,21 +195,38 @@ void State::Impl::load_imports (const Program& program) {
     }
 }
 
-// Finds the address of every C function the program declares, so a
-// missing one is an error before anything runs, and a call never looks
-// one up
+// Finds the address of every C function the program declares, opening
+// the libraries it names, so a missing library or function is an error
+// before anything runs, and a call never looks one up
 void State::Impl::find_externs (const Program& program) {
+    const auto error = [] (const SourceLocation& where, const std::string& message) {
+        std::ostringstream text;
+        text << "error:" << where << " " << message;
+        return std::runtime_error (text.str());
+    };
     for (const auto& stmt : program) {
         const auto* node = std::get_if<Extern> (&stmt->node);
         if (node == nullptr)
             continue;
         for (const auto& function : node->functions) {
-            function.address = ffi::find (function.symbol.c_str());
-            if (function.address == nullptr) {
-                std::ostringstream text;
-                text << "error:" << function.where << " there's no C function named '" << function.symbol << "' in this program";
-                throw std::runtime_error (text.str());
+            if (function.library.empty()) {
+                function.address = ffi::find (function.symbol.c_str());
+                if (function.address == nullptr)
+                    throw error (function.where, "there's no C function named '" + function.symbol + "' in this program");
+                continue;
             }
+
+            auto library = libraries.find (function.library);
+            if (library == libraries.end()) {
+                try {
+                    library = libraries.emplace (function.library, ffi::Library (function.library)).first;
+                } catch (const std::runtime_error& e) {
+                    throw error (stmt->where, "can't load the library \"" + function.library + "\": " + e.what());
+                }
+            }
+            function.address = library->second.find (function.symbol.c_str());
+            if (function.address == nullptr)
+                throw error (function.where, "there's no C function named '" + function.symbol + "' in the library \"" + function.library + "\"");
         }
     }
 }
@@ -264,6 +306,7 @@ void State::Impl::collect() {
         gray.pop_back();
         trace (*object);
     }
+    finalize();
 
     heap.sweep();
     string_table.sweep();
@@ -274,7 +317,13 @@ void State::Impl::collect() {
 // from `gray`, so deep structures don't recurse on the C++ stack.
 void State::Impl::mark (const Value& v) {
     const GcObject* object;
-    if (v.is_string()) {
+    if (v.is_pointer()) {
+        if (! finalizers.empty()) {
+            if (const auto it = finalizers.find (v.as_pointer()); it != finalizers.end())
+                it->second.reached = true;
+        }
+        return;
+    } else if (v.is_string()) {
         v.as_string()->mark();
         return;
     } else if (v.is_table()) {
@@ -289,6 +338,25 @@ void State::Impl::mark (const Value& v) {
     if (! object->marked && ! object->fixed) {
         object->marked = true;
         gray.push_back (object);
+    }
+}
+
+// Frees the pointers gc gave the collector that no value refers to. Each
+// is taken out of the table before it's freed, so a free function that
+// fails can't leave it there to be freed again.
+void State::Impl::finalize() {
+    for (auto it = finalizers.begin(); it != finalizers.end();) {
+        if (it->second.reached) {
+            it->second.reached = false;
+            ++it;
+            continue;
+        }
+        void* const address  = it->first;
+        void* const function = it->second.function;
+        it                   = finalizers.erase (it);
+        int64_t ints[ffi::max_ints] { static_cast<int64_t> (reinterpret_cast<std::intptr_t> (address)) };
+        double doubles[ffi::max_doubles] {};
+        ffi::call_int (function, ints, doubles);
     }
 }
 

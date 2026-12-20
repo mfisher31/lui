@@ -2,7 +2,7 @@
 
 This plan is for letting Lui code call functions in C libraries directly: the system's math library, audio libraries such as lilv, and C++ code through a thin C layer.
 
-The first step is built: `extern` blocks that declare C functions taking and returning `int`, `double` and `bool`, found among the functions already in the program. [](../reference/c-functions.md) describes it. The rest of this plan isn't built yet.
+The first four steps are built: `extern` blocks that declare C functions taking and returning `int`, `double`, `bool`, `string` and opaque types, found among the functions already in the program or in a library the block names, with renaming with `=`, `NULL` as `nil`, and freeing what C gives by hand or through the collector with `gc`. [](../reference/c-functions.md) describes them. The rest of this plan isn't built yet.
 
 ## What It's For
 
@@ -77,11 +77,21 @@ import lv2.lilv
 
 ### Loading in the Interpreter
 
-When a module with an `extern` block loads, the interpreter opens the library with `dlopen` and looks up every symbol it declares with `dlsym`, straight away. A missing library or a missing symbol is an error with the file and line, before any code runs. Each function's address is stored in the call nodes that call it, so calling it never looks anything up.
+When a module with an `extern` block loads, the interpreter opens the library with `dlopen` and looks up every symbol it declares with `dlsym`, straight away. A missing library or a missing symbol is an error with the file and line, before any code runs. Each function's address is stored in its declaration, which every call to it points to, so calling it never looks anything up. A library is opened once, however many blocks name it, and closed when the state is destroyed.
+
+### Library Names
+
+A library's name becomes one file name, `"lilv-0"` as `liblilv-0.so`, and the system's loader looks for that file in its own folders. That works for a library given as a path, and for system libraries on macOS, but not for every library given by name:
+
+- **Linux distributions** put the plain `liblilv-0.so` only in the development package, which programs are built with. A computer that only runs programs has `liblilv-0.so.0`, with the library's version in its name. On glibc, `libm.so` isn't a library at all: it's a text file for the linker.
+- **Homebrew on macOS** installs libraries in `/opt/homebrew/lib`, which the loader doesn't search, so the interpreter can't find them by name. A compiled program can, through pkg-config.
+- **pkg-config's names** aren't always the library's file name: the package `zlib` is the file `libz`. So the interpreter and the compiler can need different names for the same library.
+
+The fix is one rule for turning a name into a file that both the interpreter and the compiler follow, such as asking pkg-config for the library's folder and file, trying versioned files on Linux, and allowing a name to be given for each.
 
 ### Linking in Compiled Programs
 
-`build/lui --compile` links the libraries the program declares. On Linux and macOS it asks **pkg-config** where each one is: `pkg-config --libs lilv-0` gives the linker flags that find it, wherever it's installed.
+`build/lui --compile` links the libraries the program declares. On Linux and macOS it asks **pkg-config** where each one is: `pkg-config --libs lilv-0` gives the linker flags that find it, wherever it's installed. A library pkg-config doesn't know is linked with `-l`, and one given as a path is linked from its file, with a run path to its folder.
 
 ## How Calls Work
 
@@ -140,15 +150,15 @@ extern "lilv-0"
 end
 ```
 
-- In the interpreter it's held in an int slot, and in compiled code it's an LLVM `ptr`. There's no layout to know, and the garbage collector has nothing to look at.
+- In the interpreter it's a value of its own kind, a `Pointer`, passed to C in an int slot, and in compiled code it's an LLVM `ptr`. There's no layout to know, and the garbage collector has nothing to look at.
 - Each opaque type is its own type, so passing a `World` where a `Plugin` is expected is a type error.
 - **`NULL` is `nil`.** A function that can return `NULL` is declared with an optional result, `Plugin?`, and code checks it against `nil` before using it, as with any optional. A function declared to return a plain `Plugin` that returns `NULL` is an error where the call returns.
 
 ## Strings
 
 **Lui to C:** a `string` parameter is passed as `const char*`, a pointer to the string's bytes. C reads a string up to its first `\0` byte, so the bytes have to end with one:
-- Strings in the interpreter already end with a `\0`, not counted in their length.
-- String literals in compiled programs don't yet, and need one added.
+- Strings in the interpreter end with a `\0`, not counted in their length.
+- So do compiled programs' strings: literals, the empty string, and strings made while running.
 
 A string that contains a `\0` looks shorter to C. The C function mustn't keep the pointer after it returns, since the collector can free the string.
 
@@ -156,27 +166,17 @@ A string that contains a `\0` looks shorter to C. The C function mustn't keep th
 
 ## Ownership
 
-Many C functions give back something the caller has to free:
+Many C functions give back something the caller has to free, such as a `Node` from `lilv_plugin_get_name`. Others give back something the library keeps, such as the `Node` from `lilv_plugin_get_uri`, of the same type. So freeing is decided for each value, not for a type or a declaration.
 
-```
-extern "lilv-0"
-    type Node
-    function lilv_plugin_get_name (plugin: Plugin): Node   # the caller frees it
-    function lilv_node_free (node: Node)
-end
-```
+- **By hand** is the default. Lui code calls the free function itself, such as `lilv_node_free (name)`.
+- **`gc (value, free)`** hands a value to the collector, which calls the C function `free` with it once nothing refers to it, and gives the value back. Whatever is left is freed when the state is destroyed, or a compiled program exits.
+- **`gc (value, nil)`** takes it back, so `lilv_node_free (gc (name, nil))` frees it by hand straight away.
 
-Lui code can call `lilv_node_free` itself, but forgetting is a leak, and calling it twice is a crash. The plan is a way to say, in the declaration, which function frees an opaque type, so the garbage collector calls it when the last reference is gone:
+The collector finds what's still referred to by address, so every copy of a pointer keeps it. Handing pointers to the collector costs nothing on a C call:
+- **The interpreter** keeps a table from address to free function. While marking, a pointer value marks its address. Afterwards, every address in the table that wasn't marked is freed and taken out.
+- **Compiled programs** do the same in the runtime. The collector only needs to see pointers when a program calls `gc`, so only then are they kept where it looks: frame slots of their own, after the ones for objects, and layouts that list them apart from pointers to objects, since a pointer from C has no header.
 
-```
-extern "lilv-0"
-    type Node, freed by lilv_node_free
-end
-```
-
-The exact syntax is open. Only some values of a type need freeing: `lilv_plugin_get_uri` returns a `Node` that lilv keeps. So the free function belongs to what a function returns, not to the type.
-
-The collector frees at a time no one controls, which is wrong for something that must be closed at a known point, such as an audio device. The `scoped` idea from the memory open questions covers that: free when the block ends.
+Free functions run inside a collection, on the thread that collects. A free function that locks, or frees memory with the system's allocator, isn't realtime-safe, so on an audio thread they should be queued and run later, at a point the host chooses. That's the `scoped` and deferred ideas from the memory open questions.
 
 ## Structs Through Pointers
 
@@ -325,19 +325,20 @@ This needs C-only types, buffers, structs and function pointers:
 Each step works on its own, in both the interpreter and compiled programs:
 
 1. **`extern` blocks with numbers** *(built)*: the syntax, type checking, symbols in the running program, the interpreter's call shape, and direct calls in compiled programs. The `math` module can be written with it.
-2. **`extern "library"` blocks:** loading with `dlopen`, looking up every symbol at load time, linking with pkg-config, and renaming with `=`.
-3. **Opaque types and strings:** distinct pointer types, `NULL` as `nil`, strings in both directions, and a `\0` after compiled strings. *Milestone: list the installed LV2 plugins.*
-4. **Freeing:** a function the collector calls for values a C function gives the caller to free.
+2. **`extern "library"` blocks** *(built)*: loading with `dlopen`, looking up every symbol at load time, linking with pkg-config, and renaming with `=`.
+3. **Opaque types and strings** *(built)*: distinct pointer types, `NULL` as `nil`, strings in both directions, and a `\0` after compiled strings. *Milestone: list the installed LV2 plugins, which also needs importing every name from a module.*
+4. **Freeing** *(built)*: `gc (value, free)` hands a value to the collector, and `gc (value, nil)` takes it back. Freeing by hand needs nothing.
 5. **C-only types, structs through pointers, and buffers.**
 6. **Function pointers and callbacks.** *Milestone: run an LV2 plugin over a buffer.*
 7. **Source files in binding modules,** for C layers over C++ and for `static inline` functions.
 8. **Structs passed by value,** if a library Lui needs requires them.
+9. **Library names:** one rule for finding a library's file from its name, which both the interpreter and the compiler follow, for versioned files on Linux, libraries outside the system's folders, and pkg-config names that differ from file names. See [Library Names](#library-names).
 
 ## Open Questions
 
 - **The syntax:** `extern "library" ... end` blocks, renaming with `= "symbol"`, how a free function is named, and how C-only types are written.
 - **Importing every name** from a module, for bindings with many functions.
-- **Which functions free what they return:** attached to each function's result, or to the type with exceptions.
+- **Running free functions later:** queued, rather than run inside a collection, for audio threads.
 - **Turning the FFI off:** whether it's off by default for embedded states and on for `build/lui`.
-- **Library search paths** beyond pkg-config, and libraries next to the script.
+- **Library search paths** beyond pkg-config, and libraries next to the script: part of step 9.
 - **Windows:** the generated call shapes, and finding libraries.

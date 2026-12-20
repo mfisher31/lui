@@ -3,11 +3,14 @@
 
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <format>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -19,6 +22,7 @@
 
 #include "builtins.hpp"
 #include "compiler.hpp"
+#include "ffi.hpp"
 #include "runtime_source.hpp" // runtime_source: src/runtime/runtime.cpp, built along with each binary
 #include "types.hpp"
 
@@ -38,7 +42,8 @@ declare i64 @lui_shift_left(i64, i64)
 declare i64 @lui_shift_right(i64, i64)
 declare i32 @lui_compare_int_double(i64, double)
 declare ptr @lui_alloc(i64, ptr)
-declare void @lui_gc_start(ptr, i64)
+declare void @lui_gc_start(ptr, i64, ptr, i64)
+declare void @lui_gc_finalize(ptr, ptr)
 declare void @lui_gc_collect()
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 @lui_gc_frames = external global ptr
@@ -50,6 +55,8 @@ declare void @lui_double_string(ptr, double)
 declare i32 @lui_string_compare(ptr, ptr)
 declare void @lui_error_string(ptr)
 declare void @lui_print_table(ptr)
+declare void @lui_print_pointer(ptr)
+declare ptr @lui_c_string(ptr)
 declare ptr @lui_array_new(i64, i64, ptr)
 declare void @lui_index_error(i64, i64)
 declare ptr @lui_array_store(ptr, i64, i64)
@@ -57,9 +64,10 @@ declare ptr @lui_map_new(ptr)
 declare ptr @lui_map_find(ptr, i64)
 declare ptr @lui_map_store(ptr, i64)
 
-@lui.string.empty.object = private constant { { ptr, ptr, i64, i64 }, { i64, [0 x i8] } } { { ptr, ptr, i64, i64 } { ptr null, ptr null, i64 2, i64 0 }, { i64, [0 x i8] } zeroinitializer }, align 8
-@lui.string.empty = private alias { i64, [0 x i8] }, getelementptr inbounds ({ { ptr, ptr, i64, i64 }, { i64, [0 x i8] } }, ptr @lui.string.empty.object, i32 0, i32 1)
-@lui.layout.cell = private constant [3 x i64] [i64 0, i64 1, i64 0]
+@lui.string.empty.object = private constant { { ptr, ptr, i64, i64 }, { i64, [1 x i8] } } { { ptr, ptr, i64, i64 } { ptr null, ptr null, i64 2, i64 0 }, { i64, [1 x i8] } zeroinitializer }, align 8
+@lui.string.empty = private alias { i64, [1 x i8] }, getelementptr inbounds ({ { ptr, ptr, i64, i64 }, { i64, [1 x i8] } }, ptr @lui.string.empty.object, i32 0, i32 1)
+@lui.layout.cell = private constant [4 x i64] [i64 0, i64 1, i64 0, i64 0]
+@lui.layout.c_cell = private constant [4 x i64] [i64 0, i64 0, i64 1, i64 0]
 )";
 
 // The header in front of a constant object, such as a string literal: one
@@ -284,6 +292,7 @@ public:
         for (const Program* part : programs) {
             for (const auto& stmt : *part)
                 program.push_back (stmt.get());
+            _follows_c_pointers = _follows_c_pointers || part->calls_gc;
         }
 
         // Every global's type is known before anything is compiled, since a
@@ -334,16 +343,20 @@ public:
         // which globals hold pointers.
         _fn      = {};
         _fn.main = true;
-        std::string addresses;
-        std::size_t count = 0;
+        std::string addresses, c_addresses;
+        std::size_t count = 0, c_count = 0;
         for (const auto& [name, type] : _globals) {
             if (is_reference (type) && ! _constant_globals.contains (name)) {
                 addresses += std::format ("{}ptr @{}", count > 0 ? ", " : "", global_name (name));
                 ++count;
+            } else if (is_c_pointer (type)) {
+                c_addresses += std::format ("{}ptr @{}", c_count > 0 ? ", " : "", global_name (name));
+                ++c_count;
             }
         }
-        _module += std::format ("@lui.gc.globals = private constant [{} x ptr] [{}]\n\n", count, addresses);
-        emit (std::format ("call void @lui_gc_start(ptr @lui.gc.globals, i64 {})", count));
+        _module += std::format ("@lui.gc.globals = private constant [{} x ptr] [{}]\n", count, addresses);
+        _module += std::format ("@lui.gc.c_globals = private constant [{} x ptr] [{}]\n\n", c_count, c_addresses);
+        emit (std::format ("call void @lui_gc_start(ptr @lui.gc.globals, i64 {}, ptr @lui.gc.c_globals, i64 {})", count, c_count));
         safe_point();
         for (const Stmt* stmt : program) {
             const auto* node = std::get_if<VarAssign> (&stmt->node);
@@ -405,6 +418,11 @@ private:
     std::size_t _next_label { 0 };
     std::size_t _next_function { 0 };
 
+    // Whether the collector follows pointers from C, which it only needs to
+    // when the program gives some to it with gc. A program that doesn't
+    // keeps them nowhere it would look.
+    bool _follows_c_pointers { false };
+
     struct Local {
         std::string name;
         std::string storage; // an alloca holding its value, or its cell
@@ -433,6 +451,7 @@ private:
         std::vector<TypeRef> captures;   // the type of each variable it captured
         std::vector<bool> capture_cells; // whether each capture holds a cell
         std::size_t roots { 0 };         // slots in its frame, for the pointers it holds
+        std::size_t c_roots { 0 };       // and for the pointers from C, which come after them
     };
     FunctionState _fn;
 
@@ -459,6 +478,8 @@ private:
                 return "ptr"; // to its closure
             case Type::string:
                 return "ptr"; // to its length and bytes
+            case Type::opaque:
+                return "ptr"; // as C gave it
             case Type::array:
             case Type::map:
             case Type::record:
@@ -485,10 +506,40 @@ private:
             case Type::record:
                 return true;
             case Type::optional:
-                return ! flagged (type);
+                return ! flagged (type) && is_reference (type->items[0]);
             default:
                 return false;
         }
+    }
+
+    // T for T?, and the type itself for any other
+    static TypeRef base (TypeRef type) {
+        return type->kind == Type::optional ? type->items[0] : type;
+    }
+
+    // Whether a value of this type is a pointer from C that the collector
+    // has to see, to know whether it's still referred to
+    bool is_c_pointer (TypeRef type) const {
+        return _follows_c_pointers && base (type)->kind == Type::opaque;
+    }
+
+    // A fixed layout: the offsets of the pointers to objects, then the
+    // offsets of the pointers from C. Null for an object with neither.
+    std::string fixed_layout (const std::vector<std::string>& objects, const std::vector<std::string>& c_pointers) {
+        if (objects.empty() && c_pointers.empty())
+            return "null";
+        std::vector<std::string> values { "0", std::to_string (objects.size()) };
+        values.insert (values.end(), objects.begin(), objects.end());
+        values.push_back (std::to_string (c_pointers.size()));
+        values.insert (values.end(), c_pointers.begin(), c_pointers.end());
+        return layout (values);
+    }
+
+    // What an array's elements or a map's values are, for its layout: 0 for
+    // no pointers, 1 for objects and 2 for pointers from C
+    std::string pointer_kind (TypeRef type) const {
+        return is_reference (type) ? "1" : is_c_pointer (type) ? "2"
+                                                               : "0";
     }
 
     // Whether an optional keeps a flag saying it holds a value, next to the
@@ -514,6 +565,8 @@ private:
                 return "null";
             case Type::optional:
                 return flagged (type) ? "zeroinitializer" : "null";
+            case Type::opaque:
+                return "null";
             default:
                 return "0";
         }
@@ -575,11 +628,23 @@ private:
         return slot;
     }
 
+    // A new slot in the function's frame for a pointer from C, after the
+    // slots for objects: the address of the slot
+    std::string c_root_slot() {
+        const auto slot = std::format ("%gc.c_slot.{}", _fn.c_roots);
+        _fn.allocas += std::format ("  {} = getelementptr ptr, ptr %gc.c_slots, i64 {}\n", slot, _fn.c_roots++);
+        return slot;
+    }
+
     // Keeps a pointer in the frame, so it's still there after a safe point.
     // Constants never need to be.
     const Operand& root (const Operand& value) {
-        if (value.type != nullptr && is_reference (value.type) && value.text.starts_with ("%"))
+        if (value.type == nullptr || ! value.text.starts_with ("%"))
+            return value;
+        if (is_reference (value.type))
             emit (std::format ("store ptr {}, ptr {}{}", value.text, root_slot(), tbaa ("ptr")));
+        else if (is_c_pointer (value.type))
+            emit (std::format ("store ptr {}, ptr {}{}", value.text, c_root_slot(), tbaa ("ptr")));
         return value;
     }
 
@@ -632,21 +697,27 @@ private:
         }
 
         // A function that holds pointers has a frame: the frame before it,
-        // how many slots it has, and the slots, which start out null
+        // how many slots it has for objects and for pointers from C, and the
+        // slots, which start out null
         std::string prologue;
         std::string leave;
-        if (_fn.roots > 0) {
-            prologue = std::format ("  %gc.frame = alloca {{ ptr, i64, [{} x ptr] }}, align 8\n"
-                                    "  %gc.slots = getelementptr i8, ptr %gc.frame, i64 16\n"
+        if (_fn.roots + _fn.c_roots > 0) {
+            prologue = std::format ("  %gc.frame = alloca {{ ptr, i64, i64, [{} x ptr] }}, align 8\n"
+                                    "  %gc.slots = getelementptr i8, ptr %gc.frame, i64 24\n"
+                                    "  %gc.c_slots = getelementptr i8, ptr %gc.frame, i64 {}\n"
                                     "  %gc.prev = load ptr, ptr @lui_gc_frames\n"
                                     "  store ptr %gc.prev, ptr %gc.frame\n"
                                     "  %gc.count = getelementptr i8, ptr %gc.frame, i64 8\n"
                                     "  store i64 {}, ptr %gc.count\n"
+                                    "  %gc.c_count = getelementptr i8, ptr %gc.frame, i64 16\n"
+                                    "  store i64 {}, ptr %gc.c_count\n"
                                     "  call void @llvm.memset.p0.i64(ptr %gc.slots, i8 0, i64 {}, i1 false)\n"
                                     "  store ptr %gc.frame, ptr @lui_gc_frames\n",
+                                    _fn.roots + _fn.c_roots,
+                                    24 + 8 * _fn.roots,
                                     _fn.roots,
-                                    _fn.roots,
-                                    8 * _fn.roots);
+                                    _fn.c_roots,
+                                    8 * (_fn.roots + _fn.c_roots));
             leave    = "  store ptr %gc.prev, ptr @lui_gc_frames\n";
         }
         std::string body;
@@ -725,18 +796,16 @@ private:
         }
 
         // The collector follows the captures that are pointers: cells, and
-        // values that are pointers
-        std::vector<std::string> offsets;
+        // values that are pointers to objects or from C
+        std::vector<std::string> offsets, c_offsets;
         for (std::size_t i = 0; i < captures.size(); ++i) {
             if (cells[i] || is_reference (captures[i]))
                 offsets.push_back (std::to_string (8 + value_size * i));
+            else if (is_c_pointer (captures[i]))
+                c_offsets.push_back (std::to_string (8 + value_size * i));
         }
-        std::string closure_layout = "null";
-        if (! offsets.empty()) {
-            offsets.insert (offsets.begin(), { "0", std::to_string (offsets.size()) });
-            closure_layout = layout (offsets);
-        }
-        const auto closure = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", 8 + value_size * node.captures.size(), closure_layout));
+        const std::string closure_layout = fixed_layout (offsets, c_offsets);
+        const auto closure               = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", 8 + value_size * node.captures.size(), closure_layout));
         emit (std::format ("store ptr @{}, ptr {}", code, closure));
         for (std::size_t i = 0; i < node.captures.size(); ++i) {
             const Capture& capture = node.captures[i];
@@ -775,12 +844,15 @@ private:
         std::string storage;
         if (in_cell || is_reference (type)) {
             storage = root_slot();
+        } else if (is_c_pointer (type)) {
+            storage = c_root_slot();
         } else {
             storage = "%v" + std::to_string (_fn.next_tmp++) + "." + name;
             _fn.allocas += std::format ("  {} = alloca {}\n", storage, ir_type (type, where));
         }
         if (in_cell) {
-            const auto cell_layout = is_reference (type) ? "@lui.layout.cell" : "null";
+            const auto cell_layout = is_reference (type) ? "@lui.layout.cell" : is_c_pointer (type) ? "@lui.layout.c_cell"
+                                                                                                    : "null";
             emit (std::format ("store ptr {}, ptr {}", emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", value_size, cell_layout)), storage));
         }
         return _fn.scopes.back().emplace_back (Local { name, storage, type, slot, in_cell });
@@ -1103,15 +1175,17 @@ private:
             else
                 bytes += std::format ("\\{:02X}", c);
         }
-        const auto string_type = std::format ("{{ i64, [{} x i8] }}", text.size());
+        // The bytes end with a '\0' that the length doesn't count, for C
+        const auto string_type = std::format ("{{ i64, [{} x i8] }}", text.size() + 1);
         const auto object_type = std::format ("{{ {{ ptr, ptr, i64, i64 }}, {} }}", string_type);
-        _constants += std::format ("{0}.object = private constant {1} {{ {2}, {3} {{ i64 {4}, [{4} x i8] c\"{5}\" }} }}, align 8\n"
+        _constants += std::format ("{0}.object = private constant {1} {{ {2}, {3} {{ i64 {4}, [{5} x i8] c\"{6}\\00\" }} }}, align 8\n"
                                    "{0} = private alias {3}, getelementptr inbounds ({1}, ptr {0}.object, i32 0, i32 1)\n",
                                    it->second,
                                    object_type,
                                    permanent_header,
                                    string_type,
                                    text.size(),
+                                   text.size() + 1,
                                    bytes);
         return it->second;
     }
@@ -1323,7 +1397,7 @@ private:
         }
         // Two functions are the same function value when they're the same
         // closure, and two tables are the same table when they're one object
-        if (lk == Type::function || lk == Type::array || lk == Type::map || lk == Type::record)
+        if (lk == Type::function || lk == Type::array || lk == Type::map || lk == Type::record || lk == Type::opaque)
             return { emit_value (std::format ("icmp {} ptr {}, {}", op == Token::equal ? "eq" : "ne", lhs.text, rhs.text)), expr.type };
 
         // Two ints, or two bools
@@ -1375,6 +1449,8 @@ private:
         if (node.callee->type->kind == Type::builtin) {
             if (node.callee->type->name == "print")
                 return print (node);
+            if (node.gc)
+                return gc (node, expr);
             // len: a string's length, and an array's, is the first thing in it
             const auto value = expression (*node.args[0]);
             return { emit_value ("load i64, ptr " + value.text), expr.type };
@@ -1408,12 +1484,21 @@ private:
     }
 
     // A C function: a direct call, as C makes it. A bool is passed as an i1
-    // that C sees as a byte holding 0 or 1, which zeroext says.
+    // that C sees as a byte holding 0 or 1, which zeroext says. A string is
+    // passed as the address of its bytes, which end with a '\0', and a
+    // pointer as it is, with nil as NULL.
     Operand call_external (const Call& node, const Expr& expr) {
         const ExternFunction& function = *node.external;
         const TypeRef type             = function.type;
-        const auto c_type              = [&] (TypeRef t) { return t->kind == Type::boolean ? std::string ("i1 zeroext") : ir_type (t, expr.where); };
-        const auto result              = type->result->kind == Type::boolean ? std::string ("zeroext i1") : ir_type (type->result, expr.where);
+        const auto c_type              = [&] (TypeRef t) {
+            if (t->kind == Type::boolean)
+                return std::string ("i1 zeroext");
+            if (t->kind == Type::optional || t->kind == Type::string || t->kind == Type::opaque)
+                return std::string ("ptr");
+            return ir_type (t, expr.where);
+        };
+        const TypeRef result_type = type->result;
+        const auto result         = result_type->kind == Type::boolean ? std::string ("zeroext i1") : c_type (result_type);
 
         const auto symbol = std::format ("@\"{}\"", function.symbol);
         if (_externs_declared.insert (function.symbol).second) {
@@ -1425,15 +1510,54 @@ private:
 
         std::string args;
         for (std::size_t i = 0; i < node.args.size(); ++i) {
-            const auto arg = convert (expression (*node.args[i]), type->items[i]);
-            args += std::format ("{}{} {}", i > 0 ? ", " : "", c_type (type->items[i]), arg.text);
+            const TypeRef param = type->items[i];
+            auto arg            = convert (expression (*node.args[i]), param);
+            if (base (param)->kind == Type::string) {
+                // The bytes are 8 past the start, after the length; nil stays NULL
+                const auto bytes = emit_value (std::format ("getelementptr i8, ptr {}, i64 8", arg.text));
+                arg.text         = param->kind == Type::optional ? emit_value (std::format ("select i1 {}, ptr {}, ptr null", emit_value ("icmp ne ptr " + arg.text + ", null"), bytes)) : bytes;
+            }
+            args += std::format ("{}{} {}", i > 0 ? ", " : "", c_type (param), arg.text);
         }
         const auto call = std::format ("call {} {}({})", result, symbol, args);
-        if (type->result->kind == Type::none) {
+        if (result_type->kind == Type::none) {
             emit (call);
-            return { "", type->result };
+            return { "", result_type };
         }
-        return { emit_value (call), type->result };
+        auto value = emit_value (call);
+        if (base (result_type)->kind == Type::opaque || base (result_type)->kind == Type::string) {
+            if (result_type->kind != Type::optional) {
+                const auto given  = new_label ("c.given");
+                const auto absent = new_label ("c.null");
+                end_block (std::format ("br i1 {}, label %{}, label %{}", emit_value ("icmp ne ptr " + value + ", null"), given, absent));
+                label (absent);
+                emit ("call void @lui_error_string(ptr " + string_constant ("the C function '" + function.symbol + "' gave NULL, but its result isn't optional: declare it as " + TypeTable::describe (result_type) + "? if it can") + ")");
+                end_block ("unreachable");
+                label (given);
+            }
+            // A copy of a C string, or nil for NULL
+            if (base (result_type)->kind == Type::string)
+                value = emit_value ("call ptr @lui_c_string(ptr " + value + ")");
+        }
+        return { value, result_type };
+    }
+
+    // gc (value, free) gives the runtime the pointer and the C function
+    // that frees it, and gc (value, nil) takes it back. A nil value is null,
+    // which the runtime leaves alone.
+    Operand gc (const Call& node, const Expr& expr) {
+        const auto value = expression (*node.args[0]);
+        std::string free = "null";
+        if (node.finalizer != nullptr) {
+            const ExternFunction& function = *node.finalizer;
+            free                           = std::format ("@\"{}\"", function.symbol);
+            if (_externs_declared.insert (function.symbol).second) {
+                const auto result = function.type->result->kind == Type::none ? std::string ("void") : ir_type (function.type->result, expr.where);
+                _extern_declarations += std::format ("declare {} {}(ptr)\n", function.type->result->kind == Type::boolean ? "zeroext i1" : result, free);
+            }
+        }
+        emit (std::format ("call void @lui_gc_finalize(ptr {}, ptr {})", value.text, free));
+        return { value.text, expr.type };
     }
 
     Operand print (const Call& node) {
@@ -1468,6 +1592,9 @@ private:
             case Type::map:
             case Type::record:
                 emit ("call void @lui_print_table(ptr " + arg.text + ")");
+                break;
+            case Type::opaque:
+                emit ("call void @lui_print_pointer(ptr " + arg.text + ")");
                 break;
             case Type::optional: {
                 const auto some  = new_label ("print.some");
@@ -1581,7 +1708,7 @@ private:
             case Type::array: {
                 const TypeRef element = type->items[0];
                 const auto ir         = ir_type (element, expr.where);
-                const auto layout_of  = layout ({ "1", size_constant (ir), is_reference (element) ? "1" : "0" });
+                const auto layout_of  = layout ({ "1", size_constant (ir), pointer_kind (element) });
                 const auto array      = emit_value (std::format ("call ptr @lui_array_new(i64 {}, i64 {}, ptr {})", node.entries.size(), size_of (ir), layout_of));
                 // Kept in the frame if working out its elements calls a function
                 if (calls (expr))
@@ -1596,7 +1723,7 @@ private:
                 return { array, type };
             }
             case Type::map: {
-                const auto layout_of = layout ({ "2", type->items[0]->kind == Type::string ? "1" : "0", is_reference (type->items[1]) ? "1" : "0" });
+                const auto layout_of = layout ({ "2", type->items[0]->kind == Type::string ? "1" : "0", pointer_kind (type->items[1]) });
                 const auto map       = emit_value (std::format ("call ptr @lui_map_new(ptr {})", layout_of));
                 if (calls (expr))
                     root ({ map, type });
@@ -1612,17 +1739,16 @@ private:
             }
             default: { // a record, whose fields are worked out in the order they're written
                 const auto ir = record_ir (type, expr.where);
-                std::vector<std::string> offsets;
+                std::vector<std::string> offsets, c_offsets;
                 for (std::size_t i = 0; i < type->items.size(); ++i) {
+                    const auto offset = std::format ("ptrtoint (ptr getelementptr ({}, ptr null, i32 0, i32 {}) to i64)", ir, i);
                     if (is_reference (type->items[i]))
-                        offsets.push_back (std::format ("ptrtoint (ptr getelementptr ({}, ptr null, i32 0, i32 {}) to i64)", ir, i));
+                        offsets.push_back (offset);
+                    else if (is_c_pointer (type->items[i]))
+                        c_offsets.push_back (offset);
                 }
-                std::string layout_of = "null";
-                if (! offsets.empty()) {
-                    offsets.insert (offsets.begin(), { "0", std::to_string (offsets.size()) });
-                    layout_of = layout (offsets);
-                }
-                const auto record = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", size_of (ir), layout_of));
+                const std::string layout_of = fixed_layout (offsets, c_offsets);
+                const auto record           = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", size_of (ir), layout_of));
                 if (calls (expr))
                     root ({ record, type });
                 for (const auto& entry : node.entries) {
@@ -1674,13 +1800,58 @@ std::string quoted (const std::filesystem::path& path) {
     return text + "'";
 }
 
+// What a shell command prints to its standard output, or nothing if it fails
+std::optional<std::string> command_output (const std::string& command) {
+    FILE* pipe = popen (command.c_str(), "r");
+    if (pipe == nullptr)
+        return std::nullopt;
+    std::string printed;
+    char chunk[256];
+    while (const auto n = std::fread (chunk, 1, sizeof chunk, pipe))
+        printed.append (chunk, n);
+    if (pclose (pipe) != 0)
+        return std::nullopt;
+    return printed;
+}
+
+// The arguments that link a library, for clang++
+std::string link_flags (const std::string& library) {
+    namespace fs = std::filesystem;
+    if (ffi::is_path (library)) {
+        const auto file = fs::absolute (library);
+        return std::format ("{} -Wl,-rpath,{}", quoted (file), quoted (file.parent_path()));
+    }
+    if (auto flags = command_output ("pkg-config --libs " + quoted (fs::path (library)) + " 2>/dev/null")) {
+        while (! flags->empty() && std::isspace (static_cast<unsigned char> (flags->back())))
+            flags->pop_back();
+        return *flags;
+    }
+    return "-l" + quoted (fs::path (library));
+}
+
 } // namespace
 
 std::string llvm_ir (std::span<const Program* const> programs) {
     return Compiler {}.program (programs);
 }
 
-void build_binary (const std::string& ir, const std::filesystem::path& output) {
+std::vector<std::string> libraries (std::span<const Program* const> programs) {
+    std::vector<std::string> names;
+    for (const Program* program : programs) {
+        for (const auto& stmt : *program) {
+            const auto* node = std::get_if<Extern> (&stmt->node);
+            if (node == nullptr)
+                continue;
+            for (const auto& function : node->functions) {
+                if (! function.library.empty() && std::ranges::find (names, function.library) == names.end())
+                    names.push_back (function.library);
+            }
+        }
+    }
+    return names;
+}
+
+void build_binary (const std::string& ir, const std::filesystem::path& output, std::span<const std::string> libraries) {
     namespace fs   = std::filesystem;
     const auto dir = fs::temp_directory_path() / std::format ("lui-{:x}", std::random_device {}());
     fs::create_directories (dir);
@@ -1689,10 +1860,14 @@ void build_binary (const std::string& ir, const std::filesystem::path& output) {
     std::ofstream (ir_file) << ir;
     std::ofstream (runtime_file) << runtime_source;
 
-    const auto command = std::format ("clang++ -std=c++20 -O2 -Wno-override-module -o {} {} {}",
+    std::string links;
+    for (const auto& library : libraries)
+        links += " " + link_flags (library);
+    const auto command = std::format ("clang++ -std=c++20 -O2 -Wno-override-module -o {} {} {}{}",
                                       quoted (output),
                                       quoted (ir_file),
-                                      quoted (runtime_file));
+                                      quoted (runtime_file),
+                                      links);
     const int status   = std::system (command.c_str());
     fs::remove_all (dir);
     if (status != 0)

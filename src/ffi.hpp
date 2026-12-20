@@ -5,6 +5,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace lui {
 
@@ -35,6 +37,37 @@ inline constexpr bool supported = false;
 /** The address of the C function named `symbol` among those already in
     the program, such as the C library's, or null if there's none. */
 void* find (const char* symbol);
+
+/** Whether a library's name is a path to its file, which is used as it is,
+    rather than a name such as "lilv-0". */
+bool is_path (std::string_view library);
+
+/** The file a library is loaded from: "lilv-0" is liblilv-0.dylib on
+    macOS, liblilv-0.so on other Unix systems and lilv-0.dll on Windows. A
+    path is its own file. */
+std::string library_file (std::string_view library);
+
+/** A shared library, open while this exists. */
+class Library {
+public:
+    /** Opens the library named `name`, such as "lilv-0" or a path to its
+        file. The system's own folders for libraries are searched for a file
+        that isn't a path. Throws std::runtime_error, with the system's
+        reason, if it can't be opened. */
+    explicit Library (std::string_view name);
+    ~Library();
+    Library (Library&& other) noexcept;
+    Library& operator= (Library&& other) noexcept;
+    Library (const Library&)            = delete;
+    Library& operator= (const Library&) = delete;
+
+    /** The address of the C function named `symbol` in this library, or
+        null if it has none. */
+    void* find (const char* symbol) const;
+
+private:
+    void* _handle { nullptr };
+};
 
 /** How many ints and how many doubles a call can pass. */
 inline constexpr std::size_t max_ints    = 8;

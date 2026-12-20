@@ -34,10 +34,14 @@ The types a C function can take and return are:
 | `int` | `int64_t`, or `long long` |
 | `double` | `double` |
 | `bool` | `bool` |
+| `string` | `const char*` (see [Strings](#strings)) |
+| a type declared in an `extern` block | a pointer (see [Opaque Types](#opaque-types)) |
+
+A `string` or an opaque type can be optional, written with `?`, where C can give or take `NULL` (see [NULL Is nil](#null-is-nil)).
 
 A declaration has to match the C function. Lui can't see the C code, so it can't check that it does: if a declaration says `double` where the C function takes an `int64_t`, calls to it pass the wrong value. A C function's documentation, or the header file that declares it, gives its types.
 
-A C function can have up to 8 parameters that are `int`s or `bool`s, and up to 8 that are `double`s.
+A C function can have up to 8 parameters that are `double`s, and up to 8 of every other type together.
 
 ## Calling a C Function
 
@@ -51,7 +55,7 @@ var round_down = function (x: double): double return floor (x) end
 
 ## Where C Functions Are Found
 
-The functions an `extern` block declares have to be in the running program already. That includes the C library and the math library, and functions that a program embedding Lui makes available.
+A plain `extern` block declares functions that are in the running program already. That includes the C library and the math library, and functions that a program embedding Lui makes available.
 
 Each function is looked up when its file is loaded, before any of the file's code runs. A name that isn't found is an error, with the line it's declared on:
 
@@ -66,6 +70,214 @@ error:2:5 there's no C function named 'no_such_function' in this program
 ```
 
 Because each function is found once, when the file loads, calling it doesn't have to look for it again.
+
+## Strings
+
+C has no string type of its own. A C function takes text as a `const char*`: the address of the text's first byte. C reads bytes from there until it reaches a byte that is zero, written `'\0'`, which marks the end.
+
+A `string` parameter passes a Lui string that way. Every Lui string is stored with a `'\0'` after its bytes, so C reads exactly the string:
+
+```
+extern
+    function strlen (text: string): int
+end
+
+print (strlen ("hello"))   # 5
+```
+
+Two things to know:
+
+- **A string with a `'\0'` inside it looks shorter to C.** C stops at the first one, so it never sees the rest.
+- **C can't keep the address.** It's only good while the call runs. After that, the garbage collector can free the string, so a C function mustn't store the address to use later.
+
+A `string` result works the other way. When a C function gives back a `const char*`, Lui copies the bytes, up to the `'\0'`, into a new Lui string. The C string still belongs to the C code, and Lui never frees it.
+
+## Opaque Types
+
+Many C libraries make things and hand back a pointer to them: an open file, a plugin, a connection. The library knows what's inside. The code calling it only keeps the pointer and passes it back to the library's other functions.
+
+An **opaque type** is a type for one of these pointers. It's declared in an `extern` block with `type` and a name:
+
+```
+extern
+    type File
+    function fopen (path: string, mode: string): File?
+    function fputs (text: string, file: File): int
+    function fclose (file: File): int
+end
+
+var file = fopen ("notes.txt", "w")
+if file != nil then
+    fputs ("written by Lui\n", file)
+    fclose (file)
+end
+```
+
+Step by step:
+
+1. `type File` declares the type. It has no `=` and no fields: Lui never looks inside a `File`, so it doesn't need to know what one is.
+2. `fopen` gives a `File?`, a `File` or `nil`. The `?` is there because `fopen` gives `NULL` when it can't open the file (see [NULL Is nil](#null-is-nil)).
+3. `if file != nil` checks for that. Inside the `if`, `file` is a `File`, so it can be passed to `fputs` and `fclose`, which take a plain `File`.
+
+Each opaque type is a different type, even though all of them are pointers. Passing a `World` where a C function takes a `Plugin` is an error before the program runs, the same as passing a `string` where it takes an `int`.
+
+What Lui code can do with an opaque value:
+
+- **Pass it** to C functions, store it in variables, tables and records, and give it to Lui functions.
+- **Compare it** with `==` and `!=`. Two values are equal when they're the same pointer.
+- **Print it.** `print` shows `pointer:` and its address, such as `pointer: 0x600001234560`.
+
+A module can export an opaque type, with `export type`, and files that import the module write it with the module's name, as `files.File`.
+
+### NULL Is nil
+
+C uses `NULL`, a pointer with the address zero, to mean "nothing": `fopen` gives it when the file can't be opened, and `getenv` when there's no such variable. In Lui, `NULL` is `nil`.
+
+- **A result written with `?`**, such as `File?` or `string?`, is `nil` when C gives `NULL`.
+- **A result written without `?` mustn't be `NULL`.** If C gives `NULL` anyway, it's an error when the call returns, which says to add the `?`.
+- **A parameter written with `?`** can be given `nil`, which C gets as `NULL`.
+
+```
+extern
+    function getenv (name: string): string?
+end
+
+var home = getenv ("HOME")
+if home != nil then
+    print (home)
+end
+```
+
+A function's documentation says whether it can give `NULL`, and whether it takes `NULL`. When it isn't sure, declare the result optional: checking for `nil` is safe, and a `NULL` that isn't declared stops the program.
+
+## Freeing
+
+Lui's garbage collector frees Lui's own values, such as strings and tables, once nothing refers to them. It doesn't free what C makes. Many C functions give back memory, or something else such as an open file, that the caller has to give back when it's done: by calling `free`, or a function the library has for it, such as `fclose` for a file. Forgetting is a **leak**: the memory stays in use until the program ends. Giving it back twice is a crash.
+
+Lui code can free what C gives in two ways: by hand, whenever it chooses, or by asking the collector to do it once nothing refers to the value any more.
+
+### By Hand
+
+Without asking for anything else, freeing is up to the code, the same as in C. It calls the free function itself, at the point it's done:
+
+```
+extern "notes"
+    type Note
+    function note_load (path: string): Note?
+    function note_length (note: Note): int
+    function note_free (note: Note)
+end
+
+var note = note_load ("a.txt")
+if note != nil then
+    print (note_length (note))
+    note_free (note)   # freed here
+end
+```
+
+This suits something that has to be given back at a known point, such as a file that should be closed before the program goes on.
+
+### By the Collector
+
+`gc` hands a value to the collector, with the C function that frees it:
+
+```
+var note = gc (note_load ("b.txt"), note_free)
+```
+
+The collector calls `note_free` with the value once nothing refers to it: no variable, table or function holds it. `gc` gives back the value it's handed, so it can wrap the call that makes it. Whatever is still waiting to be freed when the program ends is freed then.
+
+The free function is a C function declared in an `extern` block. It takes one value, of the value's type, and anything it gives back is ignored, so `fclose`, which gives an `int`, works too.
+
+The collector runs when it chooses, so a value handed to it is freed at some point after the last reference goes, not straight away. Each value is decided on its own: a library can give one `Note` that the caller frees and another that the library keeps, and only the first is handed to `gc`.
+
+### Taking It Back
+
+`gc` with `nil` in place of the free function takes a value back from the collector, and gives it back, so it can be freed by hand straight away:
+
+```
+var note = gc (note_load ("c.txt"), note_free)
+# ...
+note_free (gc (note, nil))   # the collector won't free it now
+```
+
+Freeing a value by hand that's still handed to the collector frees it twice when the collector frees it too, so take it back first.
+
+`gc` leaves `nil` alone, so a value from a function that can give `NULL` can be handed to it without checking first.
+
+### C's free
+
+C's `free` takes a `void*`, which is a pointer of any type. Each opaque type is a different type in Lui, so `free` is declared once for each type it frees, with a different name each time, using `=` to give the C name:
+
+```
+extern
+    type Buffer
+    function make_buffer (size: int): Buffer? = "malloc"
+    function free_buffer (buffer: Buffer) = "free"
+end
+
+var buffer = gc (make_buffer (1024), free_buffer)
+```
+
+### Strings From C
+
+A `string` result is a copy of the C string, and C's own copy is never freed by Lui. If the C function's documentation says the caller frees the string, declare the result as an opaque type instead, so the pointer is kept and can be freed.
+
+## Libraries
+
+Most C functions aren't in the running program: they're in a **shared library**, a file of compiled functions that a program loads while it runs. Say you've written some C functions for audio and built them into a library called `filters`. To use it, write the library's name after `extern`, in quotes:
+
+```
+extern "filters"
+    function filters_gain (db: double): double
+end
+
+print (filters_gain (-6.0))
+```
+
+The name becomes a file name, in the way each system names its libraries:
+
+| System | `"filters"` is loaded from |
+|---|---|
+| macOS | `libfilters.dylib` |
+| Linux and other Unix systems | `libfilters.so` |
+
+The system looks for the file in its own folders for libraries, such as `/usr/lib`. A name with a `/` in it is a path to the file, and is used as it is: `extern "./build/libfilters.dylib"`.
+
+The library is opened when the file loads, and each function in the block is looked up in it, before any of the file's code runs. A library that can't be opened is an error, with the reason the system gives:
+
+```text
+error:1:1 can't load the library "filters": dlopen(libfilters.dylib, 0x0002): tried: ...
+```
+
+A library is opened once, however many blocks name it, and stays open while the program runs.
+
+## Renaming
+
+C has no modules, so a library's functions usually start with its name, to keep them apart from other libraries' functions: `filters_gain`, or lilv's `lilv_world_new`. Lui code can call a function by a shorter name. Write the C function's name after the declaration, with `=`:
+
+```
+extern "filters"
+    function gain (db: double): double = "filters_gain"
+end
+
+print (gain (-6.0))
+```
+
+Lui code calls it `gain`, and the program calls the C function `filters_gain`. Without `=`, the two names are the same.
+
+A name can be declared more than once, as long as each declaration is the same C function, with the same types. Declaring one name as two different C functions is an error:
+
+```
+extern
+    function round (x: double): double = "floor"
+    function round (x: double): double = "ceil"
+end
+```
+
+```text
+error:3:5 'round' is already declared as a different C function, 'floor'
+```
 
 ## Rules
 
@@ -82,5 +294,7 @@ end
 ```
 
 ## Compiled Programs
+
+`build/lui --compile` links the libraries a program names into the binary. A library can be installed in a different folder on each computer, so the compiler asks **pkg-config**, a tool that knows where installed libraries are, how to link each one: `pkg-config --libs lilv-0`. A library pkg-config doesn't know is linked by its name alone, with `-l`, which finds it in the system's own folders. A library given as a path is linked from that file, and the binary looks for it in the same folder when it runs.
 
 `build/lui --compile` turns each call into a direct call to the C function. The math library's functions are often turned into a single machine instruction: `floor (x)` is one instruction on arm64, and a loop that calls it on many values can work on several at once.

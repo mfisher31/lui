@@ -50,13 +50,15 @@ std::string a (TypeRef type) {
             return "a string";
         case Type::builtin:
             return "a built-in function";
+        case Type::opaque:
+            return (std::string_view ("AEIOUaeiou").find (type->name[0]) == std::string_view::npos ? "a " : "an ") + TypeTable::describe (type);
         case Type::function:
             return "a function " + TypeTable::describe (type);
         case Type::optional: {
             // "an int?", "a string?": the article of the name it starts with
             const std::string name = TypeTable::describe (type);
             if (std::isalpha (static_cast<unsigned char> (name[0])))
-                return (std::string_view ("aeiou").find (name[0]) == std::string_view::npos ? "a " : "an ") + name;
+                return (std::string_view ("AEIOUaeiou").find (name[0]) == std::string_view::npos ? "a " : "an ") + name;
             return "a value of type " + name;
         }
         default:
@@ -215,6 +217,7 @@ public:
     Globals added;
 
     void program (const Program& program) {
+        _program = &program;
         // Function statements at the top level are declared before anything
         // is checked, so functions can call ones declared after them. Type
         // names are declared in the same pass, in order, so a function's
@@ -225,10 +228,13 @@ public:
             else if (const auto* type = std::get_if<TypeDecl> (&stmt->node))
                 (*this) (*type, *stmt);
             else if (const auto* node = std::get_if<Extern> (&stmt->node)) {
+                for (const auto& type : node->types)
+                    declare_opaque (type);
                 for (const auto& function : node->functions)
                     declare_extern (function);
             }
         }
+
         block_statements (program);
     }
 
@@ -243,6 +249,7 @@ public:
 private:
     TypeTable& _types;
     const Globals& _globals;
+    const Program* _program { nullptr }; // null while checking an expression on its own
 
     // What's known about a variable that's optional: while it's known not to
     // be nil, its type without the ?. A global, or a local in a cell, can be
@@ -468,12 +475,44 @@ private:
 
     // The types a C function can take and return: how each is given to C
     // is fixed, and the interpreter can call any mix of them
+    // A type C can give or take: a number, a bool, a string, or a pointer
+    // of an opaque type. A string or a pointer can be optional, with nil
+    // for C's NULL.
     static bool c_type (TypeRef type) {
-        return type->kind == Type::integer || type->kind == Type::real || type->kind == Type::boolean;
+        switch (type->kind) {
+            case Type::integer:
+            case Type::real:
+            case Type::boolean:
+            case Type::string:
+            case Type::opaque:
+                return true;
+            case Type::optional:
+                return type->items[0]->kind == Type::string || type->items[0]->kind == Type::opaque;
+            default:
+                return false;
+        }
+    }
+    static constexpr const char* c_types = "an int, a double, a bool, a string, or a type declared in an extern block";
+
+    // Whether a C function frees a pointer: it has one parameter, and it
+    // takes a string or a pointer of an opaque type
+    static bool frees_pointers (const ExternFunction& function) {
+        if (function.type->items.size() != 1)
+            return false;
+        const auto kind = base (function.type->items[0])->kind;
+        return kind == Type::string || kind == Type::opaque;
     }
 
-    // The interpreter gives a C function its ints and bools in one set of
-    // registers, and its doubles in another, and fills this many of each
+    void declare_opaque (const Extern::Type& declared) {
+        const TypeRef type = _types.opaque (declared.name);
+        if (const TypeRef existing = find_name (declared.name); existing != nullptr && existing != type)
+            fail (declared.where, "the type '" + shown (declared.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as a type from C");
+        added.names[declared.name] = type;
+    }
+
+    // The interpreter gives a C function its ints, bools, strings and
+    // pointers in one set of registers, and its doubles in another, and
+    // fills this many of each
     static constexpr std::size_t max_c_arguments = 8;
 
     void declare_extern (const ExternFunction& function) {
@@ -482,26 +521,34 @@ private:
         for (const auto& written : function.param_types) {
             const TypeRef type = resolve (written);
             if (! c_type (type))
-                fail (written.where, "a C function's parameter can only be an int, a double or a bool, not " + a (type));
+                fail (written.where, std::string ("a C function's parameter can only be ") + c_types + ", not " + a (type));
             ++(type->kind == Type::real ? doubles : ints);
             params.push_back (type);
         }
         if (ints > max_c_arguments || doubles > max_c_arguments)
-            fail (function.where, "'" + shown (function.name) + "' has too many parameters for a C function: it can have up to " + std::to_string (max_c_arguments) + " ints and bools, and " + std::to_string (max_c_arguments) + " doubles");
+            fail (function.where, "'" + shown (function.name) + "' has too many parameters for a C function: it can have up to " + std::to_string (max_c_arguments) + " doubles, and " + std::to_string (max_c_arguments) + " of everything else");
         const TypeRef result = function.result ? resolve (*function.result) : _types.none();
         if (result->kind != Type::none && ! c_type (result))
-            fail (function.result->where, "a C function can only return an int, a double or a bool, not " + a (result));
+            fail (function.result->where, std::string ("a C function can only return ") + c_types + ", not " + a (result));
 
         const TypeRef type = _types.function (std::move (params), result);
         if (const TypeRef existing = find_global (function.name)) {
-            if (find_extern (function.name) == nullptr)
+            const ExternFunction* declared = find_extern (function.name);
+            if (declared == nullptr)
                 fail (function.where, "'" + shown (function.name) + "' is already a variable, so it can't be declared as a C function");
+            if (declared->symbol != function.symbol || declared->library != function.library)
+                fail (function.where, "'" + shown (function.name) + "' is already declared as a different C function, " + c_name (*declared));
             if (existing != type)
                 fail (function.where, "'" + shown (function.name) + "' is already a C function " + TypeTable::describe (existing) + ", so it can't be declared again as " + TypeTable::describe (type));
         }
         added.variables[function.name] = type;
         added.externs[function.name]   = &function;
         function.type                  = type;
+    }
+
+    // A C function's symbol, and its library if it has one, as an error shows them
+    static std::string c_name (const ExternFunction& function) {
+        return "'" + function.symbol + "'" + (function.library.empty() ? std::string() : " in \"" + function.library + "\"");
     }
 
     const ExternFunction* find_extern (const std::string& name) const {
@@ -599,6 +646,8 @@ private:
                 fail (expr.where, "'" + shown (node.name) + "' is a built-in module's function, so it can only be called, as in " + shown (node.name) + " (x)");
             if (find_extern (node.name) != nullptr)
                 fail (expr.where, "'" + shown (node.name) + "' is a C function, so it can only be called, as in " + shown (node.name) + " (x)");
+            if (type->kind == Type::builtin && type->name == "gc")
+                fail (expr.where, "'gc' can only be called, as in gc (value, free)");
             if (const auto it = _globals.constants.find (node.name); it != _globals.constants.end())
                 node.constant = it->second;
             const auto it          = _narrowed_globals.find (node.name);
@@ -955,6 +1004,8 @@ private:
                 value (*arg);
             return _types.none();
         }
+        if (name == "gc")
+            return gc (node, expr);
         if (name == "len") { // the length of a string, or of an array
             if (node.args.size() != 1)
                 fail (expr.where, "'len' takes 1 argument, not " + std::to_string (node.args.size()));
@@ -967,6 +1018,35 @@ private:
         if (it == _globals.functions.end())
             fail (expr.where, "the built-in function '" + name + "' has no type");
         return module_builtin (name, it->second, node, expr);
+    }
+
+    // gc (value, free) gives a pointer from C to the collector, which calls
+    // the C function free with it once nothing refers to it. gc (value, nil)
+    // takes it back. Either way it gives the value.
+    TypeRef gc (const Call& node, const Expr& expr) {
+        if (node.args.size() != 2)
+            fail (expr.where, "'gc' takes 2 arguments, a pointer from C and the C function that frees it, not " + std::to_string (node.args.size()));
+        const TypeRef type = value (*node.args[0]);
+        if (base (type)->kind != Type::opaque)
+            fail (node.args[0]->where, "'gc' frees pointers from C, of a type declared in an extern block, not " + a (type));
+
+        const Expr& free = *node.args[1];
+        if (const auto* literal = std::get_if<Literal> (&free.node); literal != nullptr && literal->value.is_nil()) {
+            free.type = _types.nil();
+        } else {
+            const auto* named               = std::get_if<lui::Variable> (&free.node);
+            const ExternFunction* finalizer = named != nullptr && find_local (named->name) == nullptr ? find_extern (named->name) : nullptr;
+            if (finalizer == nullptr)
+                fail (free.where, "the second argument of 'gc' is the C function that frees the value, or nil to take it back");
+            if (! frees_pointers (*finalizer) || ! assignable (base (type), finalizer->type->items[0]))
+                fail (free.where, "'" + shown (named->name) + "' can't free " + a (base (type)) + ": it has to take one, and only that");
+            free.type      = finalizer->type;
+            node.finalizer = finalizer;
+        }
+        node.gc = true;
+        if (_program != nullptr)
+            _program->calls_gc = true;
+        return type;
     }
 
     // A call to a built-in module's function: picks the overload the

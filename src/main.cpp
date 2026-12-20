@@ -81,7 +81,7 @@ int compile_file (const fs::path& path, const fs::path* output) {
         if (output == nullptr)
             std::cout << ir;
         else
-            lui::compiler::build_binary (ir, *output);
+            lui::compiler::build_binary (ir, *output, lui::compiler::libraries (programs));
     } catch (const std::exception& e) {
         std::cerr << path.string() << ": " << e.what() << std::endl;
         return 1;
