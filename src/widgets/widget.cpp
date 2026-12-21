@@ -182,6 +182,9 @@ Widget::Widget() {
 
 Widget::~Widget() {
     _weak_status.reset (nullptr);
+    // The children outlive it, so they're left without a parent
+    for (auto child : impl->widgets)
+        child->impl->parent = nullptr;
     if (auto p = parent())
         p->remove (this);
     if (impl->view)
