@@ -1,0 +1,322 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# Widgets: windows, and the widgets drawn in them, through lui-widgets-c.
+#
+# A widget is a record holding the widget C made, and the Lui functions C
+# calls for it. C refers to those functions weakly, so the record keeps
+# them alive, and a widget keeps the widgets added to it alive. When
+# nothing refers to a widget any more, the collector frees it, and it's
+# removed from its parent.
+
+extern "lui-widgets-c"
+    export type Main
+    export type Graphics
+    export type Path
+    type Handle
+
+    # A mouse event, in the coordinates of the widget it's given to
+    export struct Event
+        x: double
+        y: double
+        clicks: int32
+        mods: uint32
+    end
+
+    # The event loop
+    function main_new (backend: string): Main? = "lui_main_new"
+    function main_must (backend: string): Main = "lui_main_new"
+    function main_free (main: Main) = "lui_main_free"
+    export function loop (main: Main, timeout: double) = "lui_main_loop"
+    export function running (main: Main): bool = "lui_main_running"
+    export function quit (main: Main) = "lui_main_quit"
+    function main_elevate (main: Main, widget: Handle): bool = "lui_main_elevate"
+
+    # Widgets
+    function widget_new(): Handle = "lui_widget_new"
+    function widget_free (widget: Handle) = "lui_widget_free"
+    function widget_add (parent: Handle, child: Handle) = "lui_widget_add"
+    function widget_remove (parent: Handle, child: Handle) = "lui_widget_remove"
+    function widget_set_bounds (widget: Handle, x: int32, y: int32, width: int32, height: int32) = "lui_widget_set_bounds"
+    function widget_set_size (widget: Handle, width: int32, height: int32) = "lui_widget_set_size"
+    function widget_x (widget: Handle): int32 = "lui_widget_x"
+    function widget_y (widget: Handle): int32 = "lui_widget_y"
+    function widget_width (widget: Handle): int32 = "lui_widget_width"
+    function widget_height (widget: Handle): int32 = "lui_widget_height"
+    function widget_set_visible (widget: Handle, visible: bool) = "lui_widget_set_visible"
+    function widget_visible (widget: Handle): bool = "lui_widget_visible"
+    function widget_show_all (widget: Handle) = "lui_widget_show_all"
+    function widget_repaint (widget: Handle) = "lui_widget_repaint"
+    function widget_on_paint (widget: Handle, paint: (Graphics) -> ()) = "lui_widget_on_paint"
+    function widget_on_resized (widget: Handle, resized: () -> ()) = "lui_widget_on_resized"
+    function widget_on_pressed (widget: Handle, pressed: (Event*) -> ()) = "lui_widget_on_pressed"
+    function widget_on_released (widget: Handle, released: (Event*) -> ()) = "lui_widget_on_released"
+    function widget_on_drag (widget: Handle, drag: (Event*) -> ()) = "lui_widget_on_drag"
+    function widget_on_motion (widget: Handle, motion: (Event*) -> ()) = "lui_widget_on_motion"
+    function widget_on_enter (widget: Handle, enter: (Event*) -> ()) = "lui_widget_on_enter"
+    function widget_on_exit (widget: Handle, exit: (Event*) -> ()) = "lui_widget_on_exit"
+
+    # Built-in widgets
+    function text_button_new (text: string): Handle = "lui_text_button_new"
+    function button_set_text (button: Handle, text: string) = "lui_button_set_text"
+    function button_on_clicked (button: Handle, clicked: () -> ()) = "lui_button_on_clicked"
+    function slider_new(): Handle = "lui_slider_new"
+    function dial_new(): Handle = "lui_dial_new"
+    function ranged_set_range (ranged: Handle, min: double, max: double) = "lui_ranged_set_range"
+    function ranged_value (ranged: Handle): double = "lui_ranged_value"
+    function ranged_set_value (ranged: Handle, value: double) = "lui_ranged_set_value"
+    function ranged_on_value_changed (ranged: Handle, changed: () -> ()) = "lui_ranged_on_value_changed"
+    function entry_new(): Handle = "lui_entry_new"
+
+    # Drawing, with the graphics paint is given. Colors are 0xAARRGGBB.
+    export function set_color (g: Graphics, argb: uint32) = "lui_graphics_set_color"
+    export function set_font_size (g: Graphics, height: double) = "lui_graphics_set_font_size"
+    export function set_line_width (g: Graphics, width: double) = "lui_graphics_set_line_width"
+    export function fill_rect (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_fill_rect"
+    export function draw_rect (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_draw_rect"
+    export function fill_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_fill_rounded_rect"
+    export function draw_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_draw_rounded_rect"
+    function graphics_draw_text (g: Graphics, text: string, x: double, y: double, width: double, height: double, justify: uint32) = "lui_graphics_draw_text"
+    export function fill_path (g: Graphics, path: Path) = "lui_graphics_fill_path"
+    export function stroke_path (g: Graphics, path: Path) = "lui_graphics_stroke_path"
+
+    # Paths
+    function path_new(): Path = "lui_path_new"
+    function path_free (path: Path) = "lui_path_free"
+    export function clear (path: Path) = "lui_path_clear"
+    export function move_to (path: Path, x: double, y: double) = "lui_path_move_to"
+    export function line_to (path: Path, x: double, y: double) = "lui_path_line_to"
+    export function quad_to (path: Path, x1: double, y1: double, x2: double, y2: double) = "lui_path_quad_to"
+    export function close (path: Path) = "lui_path_close"
+    export function add_ellipse (path: Path, x: double, y: double, width: double, height: double) = "lui_path_add_ellipse"
+end
+
+# Where text goes in its box: these combine with |, as in top | left
+export var left   = 1
+export var right  = 2
+export var center = 4
+export var top    = 8
+export var bottom = 16
+export var middle = 32
+
+export function draw_text (g: Graphics, text: string, x: double, y: double, width: double, height: double, justify: int)
+    graphics_draw_text (g, text, x, y, width, height, justify)
+end
+
+export function path(): Path
+    return gc (path_new(), path_free)
+end
+
+# The event loop
+
+# A main object, drawing with the platform's own graphics
+export function main(): Main
+    var made = main_new ("default")
+    if made == nil then
+        made = main_new ("cairo")
+    end
+    if made == nil then
+        made = main_new ("opengl")
+    end
+    if made != nil then
+        return gc (made, main_free)
+    end
+    return gc (main_must ("opengl"), main_free) # NULL, which is an error
+end
+
+# A main object drawing with the backend named: "core_graphics",
+# "direct2d", "gdi", "cairo" or "opengl". nil if it isn't built.
+export function main_with (backend: string): Main?
+    return gc (main_new (backend), main_free)
+end
+
+# Runs the event loop until quit is called
+export function run (main: Main)
+    loop (main, -1)
+    while running (main) do
+        loop (main, -1)
+    end
+end
+
+# Widgets
+
+export type Widget = {
+    handle: Handle,
+    paint: ((Graphics) -> ())?,
+    resized: (() -> ())?,
+    pressed: ((Event*) -> ())?,
+    released: ((Event*) -> ())?,
+    drag: ((Event*) -> ())?,
+    motion: ((Event*) -> ())?,
+    enter: ((Event*) -> ())?,
+    exit: ((Event*) -> ())?,
+    clicked: (() -> ())?,
+    changed: (() -> ())?,
+    child_handles: [Handle],
+    children: [() -> ()]
+}
+
+# The widgets shown in windows, kept for as long as the program runs
+var shown: [Widget] = {}
+
+# Shows a widget in a window of its own, which can be resized
+export function elevate (main: Main, widget: Widget): bool
+    if not main_elevate (main, widget.handle) then
+        return false
+    end
+    shown[len (shown)] = widget
+    return true
+end
+
+# A widget's record. A record can't hold its own type, so each child is
+# kept by a function that refers to it, next to its handle.
+function wrap (handle: Handle): Widget
+    return {
+        handle = gc (handle, widget_free),
+        paint = nil, resized = nil, pressed = nil, released = nil, drag = nil,
+        motion = nil, enter = nil, exit = nil, clicked = nil, changed = nil,
+        child_handles = {},
+        children = {}
+    }
+end
+
+# A widget that draws and handles the mouse with the functions given to
+# on_paint, on_pressed and the rest. It starts hidden, with no size.
+export function widget(): Widget
+    return wrap (widget_new())
+end
+
+export function text_button (text: string): Widget
+    return wrap (text_button_new (text))
+end
+
+export function slider(): Widget
+    return wrap (slider_new())
+end
+
+export function dial(): Widget
+    return wrap (dial_new())
+end
+
+export function entry(): Widget
+    return wrap (entry_new())
+end
+
+# Adds a child, which its parent keeps until it's removed
+export function add (parent: Widget, child: Widget)
+    widget_add (parent.handle, child.handle)
+    parent.child_handles[len (parent.child_handles)] = child.handle
+    parent.children[len (parent.children)] = function()
+        var kept = child
+    end
+end
+
+export function remove (parent: Widget, child: Widget)
+    widget_remove (parent.handle, child.handle)
+    var handles: [Handle] = {}
+    var children: [() -> ()] = {}
+    var i = 0
+    while i < len (parent.child_handles) do
+        if parent.child_handles[i] != child.handle then
+            handles[len (handles)] = parent.child_handles[i]
+            children[len (children)] = parent.children[i]
+        end
+        i += 1
+    end
+    parent.child_handles = handles
+    parent.children = children
+end
+
+export function set_bounds (w: Widget, x: int, y: int, width: int, height: int)
+    widget_set_bounds (w.handle, x, y, width, height)
+end
+
+export function set_size (w: Widget, width: int, height: int)
+    widget_set_size (w.handle, width, height)
+end
+
+export function x (w: Widget): int return widget_x (w.handle) end
+export function y (w: Widget): int return widget_y (w.handle) end
+export function width (w: Widget): int return widget_width (w.handle) end
+export function height (w: Widget): int return widget_height (w.handle) end
+
+export function set_visible (w: Widget, visible: bool) widget_set_visible (w.handle, visible) end
+export function visible (w: Widget): bool return widget_visible (w.handle) end
+
+# Shows each of a widget's children: not the widget itself
+export function show_all (w: Widget) widget_show_all (w.handle) end
+
+export function repaint (w: Widget) widget_repaint (w.handle) end
+
+# What a widget made with widget() does. Each replaces the one set before.
+
+export function on_paint (w: Widget, paint: (Graphics) -> ())
+    w.paint = paint
+    widget_on_paint (w.handle, paint)
+end
+
+export function on_resized (w: Widget, resized: () -> ())
+    w.resized = resized
+    widget_on_resized (w.handle, resized)
+end
+
+export function on_pressed (w: Widget, pressed: (Event*) -> ())
+    w.pressed = pressed
+    widget_on_pressed (w.handle, pressed)
+end
+
+export function on_released (w: Widget, released: (Event*) -> ())
+    w.released = released
+    widget_on_released (w.handle, released)
+end
+
+export function on_drag (w: Widget, drag: (Event*) -> ())
+    w.drag = drag
+    widget_on_drag (w.handle, drag)
+end
+
+export function on_motion (w: Widget, motion: (Event*) -> ())
+    w.motion = motion
+    widget_on_motion (w.handle, motion)
+end
+
+export function on_enter (w: Widget, enter: (Event*) -> ())
+    w.enter = enter
+    widget_on_enter (w.handle, enter)
+end
+
+export function on_exit (w: Widget, exit: (Event*) -> ())
+    w.exit = exit
+    widget_on_exit (w.handle, exit)
+end
+
+# Buttons
+
+export function set_text (button: Widget, text: string)
+    button_set_text (button.handle, text)
+end
+
+export function on_clicked (button: Widget, clicked: () -> ())
+    button.clicked = clicked
+    button_on_clicked (button.handle, clicked)
+end
+
+# Sliders and dials: each holds a value in a range, 0 to 1 at first
+
+export function set_range (ranged: Widget, min: double, max: double)
+    ranged_set_range (ranged.handle, min, max)
+end
+
+export function value (ranged: Widget): double
+    return ranged_value (ranged.handle)
+end
+
+# Sets the value, without calling the function given to on_value_changed
+export function set_value (ranged: Widget, value: double)
+    ranged_set_value (ranged.handle, value)
+end
+
+export function on_value_changed (ranged: Widget, changed: () -> ())
+    ranged.changed = changed
+    ranged_on_value_changed (ranged.handle, changed)
+end

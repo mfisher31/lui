@@ -16,3 +16,7 @@ add_executable(lui-widgets-tests
 )
 target_link_libraries(lui-widgets-tests PRIVATE lui-widgets lui-warnings GTest::gtest_main)
 gtest_discover_tests(lui-widgets-tests)
+
+add_executable(lui-widgets-c-tests c_api_test.cpp)
+target_link_libraries(lui-widgets-c-tests PRIVATE lui-widgets-c lui-warnings GTest::gtest_main)
+gtest_discover_tests(lui-widgets-c-tests)

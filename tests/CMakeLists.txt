@@ -42,6 +42,11 @@ add_dependencies(lui-tests lui-test-library)
 target_compile_definitions(lui-tests PRIVATE LUI_TEST_LIBRARY="$<TARGET_FILE:lui-test-library>")
 # The modules that come with Lui, from the source tree
 target_compile_definitions(lui-tests PRIVATE LUI_MODULES_DIR="${PROJECT_SOURCE_DIR}/modules")
+# lui-widgets-c, which the widgets module loads, by its path
+if(TARGET lui-widgets-c)
+    add_dependencies(lui-tests lui-widgets-c)
+    target_compile_definitions(lui-tests PRIVATE LUI_WIDGETS_C_LIBRARY="$<TARGET_FILE:lui-widgets-c>")
+endif()
 
 include(GoogleTest)
 gtest_discover_tests(lui-tests)

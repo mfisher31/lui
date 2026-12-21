@@ -1,6 +1,6 @@
 # User Interfaces
 
-Lui comes with a toolkit for building user interfaces in C++: windows, buttons, sliders, dials, text entry, and drawing of your own. It's made for audio programs and plugins, so it keeps no global state, and any number of copies of it can run in one process.
+Lui comes with a toolkit for building user interfaces, in Lui or in C++: windows, buttons, sliders, dials, text entry, and drawing of your own. It's made for audio programs and plugins, so it keeps no global state, and any number of copies of it can run in one process.
 
 The toolkit is two libraries:
 
@@ -68,4 +68,5 @@ first-window
 drawing
 widgets
 backends
+scripts
 ```

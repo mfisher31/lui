@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# A window with a pad that counts its clicks, and a button that quits.
+# It opens a window, so it's run by hand:
+#
+#     build/lui examples/widgets-hello/main.lui
+
+import widgets
+
+var main = widgets.main()
+
+# The pad: a widget that draws itself and counts clicks
+var clicks = 0
+var pad = widgets.widget()
+
+widgets.on_paint (pad, function (g: widgets.Graphics)
+    var w = widgets.width (pad)
+    var h = widgets.height (pad)
+    widgets.set_color (g, 0xff202830)
+    widgets.fill_rect (g, 0, 0, w, h)
+    widgets.set_color (g, 0xffffffff)
+    widgets.set_font_size (g, 24)
+    widgets.draw_text (g, "Clicked " .. clicks .. " times", 0, 0, w, h, widgets.center | widgets.middle)
+end)
+
+widgets.on_pressed (pad, function (event: widgets.Event*)
+    clicks += 1
+    widgets.repaint (pad)
+end)
+
+# The button stays in the bottom right corner when the window is resized
+var quit = widgets.text_button ("Quit")
+widgets.on_clicked (quit, function()
+    widgets.quit (main)
+end)
+widgets.add (pad, quit)
+
+widgets.on_resized (pad, function()
+    widgets.set_bounds (quit, widgets.width (pad) - 90, widgets.height (pad) - 40, 80, 30)
+end)
+
+widgets.show_all (pad)
+widgets.set_size (pad, 320, 200)
+widgets.elevate (main, pad)
+widgets.run (main)

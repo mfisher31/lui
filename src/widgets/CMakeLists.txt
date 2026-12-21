@@ -187,3 +187,37 @@ if(LUI_WIDGETS_OPENGL)
         target_link_libraries(lui-widgets-opengl PRIVATE ${LUI_EPOXY_LINK_LIBRARIES} OpenGL::GL X11::X11)
     endif()
 endif()
+
+# lui-widgets-c: the widgets as C functions, for code that can call C but
+# not C++, such as Lui's `widgets` module, which loads it while running. So
+# it's always a shared library, with the toolkit and every backend built
+# inside it.
+add_library(lui-widgets-c SHARED c_api.cpp)
+add_library(lui::widgets-c ALIAS lui-widgets-c)
+lui_widgets_library(lui-widgets-c widgets-c)
+target_compile_definitions(lui-widgets-c PRIVATE LUI_WIDGETS_C_BUILDING)
+target_include_directories(lui-widgets-c PUBLIC
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+if(APPLE OR WIN32)
+    target_compile_definitions(lui-widgets-c PRIVATE LUI_WIDGETS_C_NATIVE=1)
+else()
+    target_compile_definitions(lui-widgets-c PRIVATE LUI_WIDGETS_C_NATIVE=0)
+endif()
+# The backends bring lui-widgets with them; it's named once, since a
+# static library named twice is a linker warning
+set(LUI_WIDGETS_C_LINKS)
+foreach(backend cairo opengl)
+    string(TOUPPER ${backend} upper)
+    if(TARGET lui-widgets-${backend})
+        list(APPEND LUI_WIDGETS_C_LINKS lui-widgets-${backend})
+        target_compile_definitions(lui-widgets-c PRIVATE LUI_WIDGETS_C_${upper}=1)
+    else()
+        target_compile_definitions(lui-widgets-c PRIVATE LUI_WIDGETS_C_${upper}=0)
+    endif()
+endforeach()
+if(NOT LUI_WIDGETS_C_LINKS)
+    set(LUI_WIDGETS_C_LINKS lui-widgets)
+endif()
+target_link_libraries(lui-widgets-c PRIVATE ${LUI_WIDGETS_C_LINKS})

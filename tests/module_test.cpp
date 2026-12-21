@@ -328,3 +328,58 @@ TEST (Module, Math) {
     impl (state).run (math_script);
     EXPECT_EQ (out.str(), math_printed);
 }
+
+#ifdef LUI_WIDGETS_C_LIBRARY
+// The widgets module, with lui-widgets-c loaded from where it's built,
+// used without a window
+TEST (Module, Widgets) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ifstream file { std::filesystem::path (LUI_MODULES_DIR) / "widgets.lui" };
+    std::stringstream read;
+    read << file.rdbuf();
+    std::string source            = read.str();
+    const std::string_view name   = "extern \"lui-widgets-c\"";
+    const auto at                 = source.find (name);
+    ASSERT_NE (at, std::string::npos);
+    source.replace (at, name.size(), "extern \"" LUI_WIDGETS_C_LIBRARY "\"");
+
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    impl (state).find_module = [&source] (const std::string& module) -> std::optional<std::string> {
+        if (module == "widgets")
+            return source;
+        return std::nullopt;
+    };
+    impl (state).run (R"(
+        import widgets
+
+        var resized = 0
+        var pad = widgets.widget()
+        widgets.on_resized (pad, function() resized += 1 end)
+        function add_button()
+            var button = widgets.text_button ("Quit")
+            widgets.add (pad, button)
+            widgets.set_bounds (button, 230, 160, 80, 30)
+        end
+        add_button()
+    )");
+    // pad keeps the function it was given, and the button added to it
+    state.collect();
+    impl (state).run (R"(
+        widgets.set_size (pad, 320, 200)
+        widgets.show_all (pad)
+        print (resized, widgets.width (pad), widgets.height (pad), widgets.visible (pad), len (pad.children))
+        var dial = widgets.dial()
+        widgets.set_range (dial, 0, 10)
+        widgets.set_value (dial, 2.5)
+        print (widgets.value (dial))
+        var button = widgets.text_button ("Again")
+        widgets.add (pad, button)
+        widgets.remove (pad, button)
+        print (len (pad.children), len (pad.child_handles))
+    )");
+    EXPECT_EQ (out.str(), "1\t320\t200\tfalse\t1\n2.5\n1\t1\n");
+}
+#endif
