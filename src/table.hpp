@@ -54,12 +54,16 @@ public:
     Table& operator= (const Table&) = delete;
 
     /** Calls `visit` with every value the table holds: the array part's
-        values, and the hash part's keys and values, including keys that were
-        removed but still hold their slot. */
+        values, an array of pointers' elements, and the hash part's keys and
+        values, including keys that were removed but still hold their slot. */
     template <class Visit>
     void for_each_value (Visit&& visit) const {
         for (const Value& v : _array)
             visit (v);
+        if (_storage == CType::pointer) {
+            for (std::size_t i = 0; i < array_size(); ++i)
+                visit (element (i));
+        }
         for (std::size_t i = 0; i < _capacity; ++i) {
             visit (_nodes[i].key);
             visit (_nodes[i].value);
@@ -151,6 +155,11 @@ public:
         if (_storage == CType::same)
             return _array[index];
         const std::byte* at = _c_elements.data() + index * c_size (_storage);
+        if (_storage == CType::pointer) {
+            void* address;
+            std::memcpy (&address, at, sizeof address);
+            return address != nullptr ? Value (Pointer { address }) : Value();
+        }
         if (_storage == CType::float32) {
             float f;
             std::memcpy (&f, at, sizeof f);
@@ -221,7 +230,10 @@ private:
         if (index * size == _c_elements.size())
             _c_elements.resize (_c_elements.size() + size);
         std::byte* at = _c_elements.data() + index * size;
-        if (_storage == CType::float32) {
+        if (_storage == CType::pointer) {
+            void* const address = value.is_pointer() ? value.as_pointer() : nullptr;
+            std::memcpy (at, &address, sizeof address);
+        } else if (_storage == CType::float32) {
             const auto f = static_cast<float> (value.is_int() ? static_cast<double> (value.as_int()) : value.as_double());
             std::memcpy (at, &f, sizeof f);
         } else {

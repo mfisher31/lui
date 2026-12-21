@@ -558,12 +558,16 @@ private:
     bool c_assignable (TypeRef from, TypeRef to) {
         if (assignable (from, to))
             return true;
-        // A fixed-size array where C takes an array of the same C type
-        if (to->kind == Type::array && to->storage != CType::same && from->kind == Type::fixed)
-            return from->storage == to->storage;
-        // A struct where C takes a pointer to one
+        // A fixed-size array where C takes an array of the same C type, of
+        // the same pointers, or of the same struct
+        if (to->kind == Type::array && from->kind == Type::fixed && (to->storage != CType::same || to->items[0]->kind == Type::c_struct))
+            return from->storage == to->storage && from->items[0] == to->items[0];
+        // A struct where C takes a pointer to one, and a fixed-size array of
+        // structs, by the address of the first
         if (from->kind == Type::c_struct)
             return base (to)->kind == Type::opaque && base (to)->c_struct_type() == from;
+        if (from->kind == Type::fixed && from->items[0]->kind == Type::c_struct)
+            return base (to)->kind == Type::opaque && base (to)->c_struct_type() == from->items[0];
         if (base (to) == any_pointer() && base (from)->kind == Type::opaque)
             return to->kind == Type::optional || from->kind != Type::optional;
         return false;
@@ -1116,11 +1120,11 @@ private:
                 const TypeRef type    = entries_type (node, element, "an array's elements", [] (const auto& entry) -> const Expr& { return *entry.value; });
                 for (const auto& entry : node.entries)
                     entry.to_double = to_double (entry.value->type, type);
-                if (expected != nullptr && expected->storage != CType::same) {
-                    node.storage = expected->storage;
-                    return expected;
-                }
-                return _types.array (type);
+                // Stored as C stores it when its type says so: [float], or
+                // an array of pointers, whose type its elements decide
+                const TypeRef array = expected != nullptr && expected->storage != CType::same ? expected : _types.array (type);
+                node.storage        = array->storage;
+                return array;
             }
             case Type::map: {
                 const TypeRef key   = entries_type (node, expected != nullptr ? expected->items[0] : nullptr, "a map's keys", [] (const auto& entry) -> const Expr& { return *entry.key; });
@@ -1543,16 +1547,23 @@ private:
                         return _types.fixed (nullptr, c, written.length);
                 }
                 const TypeRef type = resolve (element);
-                if (type->kind != Type::integer && type->kind != Type::real)
-                    fail (element.where, "a fixed-size array's elements are numbers: ints, doubles, or one of C's number types such as float, not " + plural (type));
+                if (type->kind != Type::integer && type->kind != Type::real && type->kind != Type::c_struct && ! TypeTable::c_pointer (type))
+                    fail (element.where, "a fixed-size array's elements are numbers, pointers or structs: ints, doubles, one of C's number types such as float, a type declared in an extern block, a pointer to a struct, or a struct, not " + plural (type));
                 return _types.fixed (type, CType::same, written.length);
             }
-            case TypeExpr::array:
+            case TypeExpr::array: {
                 if (written.items[0].kind == TypeExpr::named) {
                     if (const CType c = c_number (written.items[0].name); c != CType::same)
                         return _types.array (c);
                 }
-                return _types.array (part (written.items[0]));
+                // A growable array moves its elements when it grows, so a
+                // struct, which is used where it's stored, can't be one
+                const TypeRef element = resolve (written.items[0]);
+                if (element->kind == Type::c_struct)
+                    fail (written.items[0].where, "an array of structs has a fixed size, such as [" + TypeTable::describe (element) + ", 4], since a growing array moves its elements");
+                not_fixed (element, written.items[0].where);
+                return _types.array (element);
+            }
             case TypeExpr::map: {
                 const TypeRef key = part (written.items[0]);
                 if (key->kind != Type::integer && key->kind != Type::string && key->kind != Type::boolean)

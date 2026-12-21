@@ -48,8 +48,9 @@ struct Type {
     std::vector<std::string> fields {}; // for record
     TypeRef result { nullptr };         // for function: the result, or the none type
     std::string name {};                // for builtin, and for opaque: its global name, such as lilv.World in a module
-    CType storage { CType::same };      // for array and fixed: one of C's types, as in [float], whose elements C can read;
-                                        // items[0] is then the int or double Lui code sees
+    CType storage { CType::same };      // for array and fixed: one of C's types, as in [float], whose elements C can read,
+                                        // with items[0] the int or double Lui code sees; or pointer, for elements of an
+                                        // opaque type
     std::size_t length { 0 };           // for fixed: how many elements; for c_struct: its size in bytes
     std::size_t align { 0 };            // for c_struct: the boundary it starts on, its largest field's
     std::vector<CType> c_fields {};     // for c_struct
@@ -58,7 +59,11 @@ struct Type {
     bool is_number() const noexcept { return kind == integer || kind == real; }
 
     /** For fixed and c_struct: how many bytes it takes. */
-    std::size_t bytes() const noexcept { return kind == c_struct ? length : length * c_size (storage); }
+    std::size_t bytes() const noexcept { return kind == c_struct ? length : length * element_bytes(); }
+
+    /** For array and fixed: how many bytes each element takes where C can
+        read it, which for a struct is the struct's size. */
+    std::size_t element_bytes() const noexcept { return items[0]->kind == c_struct ? items[0]->length : c_size (storage); }
 
     /** Whether a value of this type is stored in its variable: a fixed-size
         array or a struct. */
@@ -102,7 +107,13 @@ public:
         return make ({ Type::optional, { type } });
     }
 
-    TypeRef array (TypeRef element) { return make ({ Type::array, { element } }); }
+    /** [T]. An array of pointers, of an opaque type or optional, keeps them
+        as C keeps an array of pointers, so C can read it. */
+    TypeRef array (TypeRef element) {
+        Type type { Type::array, { element } };
+        type.storage = c_pointer (element) ? CType::pointer : CType::same;
+        return make (std::move (type));
+    }
 
     /** An array of one of C's types, such as [float]: Lui code sees each
         element as an int or a double, and it's stored as C stores it. */
@@ -113,14 +124,22 @@ public:
     }
     TypeRef map (TypeRef key, TypeRef value) { return make ({ Type::map, { key, value } }); }
 
-    /** A fixed-size array, [T, N]: `length` elements of an int or a double,
-        or of one of C's number types when `storage` isn't CType::same. */
+    /** A fixed-size array, [T, N]: `length` elements of an int or a
+        double, of one of C's number types when `storage` is one, of
+        pointers, or of a struct. */
     TypeRef fixed (TypeRef element, CType storage, std::size_t length) {
-        Type type { Type::fixed, { storage == CType::same ? element : c_is_int (storage) ? _integer
-                                                                                         : _real } };
-        type.storage = storage;
+        Type type { Type::fixed, { c_is_number (storage) ? (c_is_int (storage) ? _integer : _real) : element } };
+        type.storage = c_pointer (element) ? CType::pointer : storage;
         type.length  = length;
         return make (std::move (type));
+    }
+
+    /** Whether a value of the type is an address C keeps as a pointer: of
+        an opaque type, or an optional one, with NULL for nil. */
+    static bool c_pointer (TypeRef type) noexcept {
+        if (type == nullptr)
+            return false;
+        return (type->kind == Type::optional ? type->items[0] : type)->kind == Type::opaque;
     }
 
     /** A record with these fields, in any order: they're sorted by name, so
@@ -192,9 +211,9 @@ public:
                 return type->items[0]->kind == Type::function ? "(" + inner + ")?" : inner + "?";
             }
             case Type::array:
-                return "[" + (type->storage != CType::same ? std::string (c_name (type->storage)) : describe (type->items[0])) + "]";
+                return "[" + (c_is_number (type->storage) ? std::string (c_name (type->storage)) : describe (type->items[0])) + "]";
             case Type::fixed:
-                return "[" + (type->storage != CType::same ? std::string (c_name (type->storage)) : describe (type->items[0])) + ", " + std::to_string (type->length) + "]";
+                return "[" + (c_is_number (type->storage) ? std::string (c_name (type->storage)) : describe (type->items[0])) + ", " + std::to_string (type->length) + "]";
             case Type::map:
                 return "[" + describe (type->items[0]) + ": " + describe (type->items[1]) + "]";
             case Type::record: {

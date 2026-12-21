@@ -215,6 +215,63 @@ A pointer to a struct works like any other pointer from C: it can be optional, a
 
 A C function that takes a pointer to a struct is declared with `Point*`. It takes a `Point*`, or a `Point` variable, whose address it's given. A C function can't take or return a struct itself, only a pointer to one.
 
+### Arrays of Structs
+
+C stores an array of structs as one struct after another, each starting where the one before it ends. A C function that moves many points at once takes the address of the first one, and the count:
+
+```c
+void points_shift (struct Point* points, int64_t count, int32_t dx);
+```
+
+In Lui, an array of structs is a fixed-size array, such as `[Point, 3]`. It's stored in place, the same way as any fixed-size array, and its elements are laid out as C lays out a `Point[3]`. A C function declared to take `Point*` takes it, and gets the address of its first element:
+
+```
+extern "shapes"
+    function points_shift (points: Point*, count: int, dx: int32)
+end
+
+var points: [Point, 3]
+points[1].x = 5
+points_shift (points, len (points), 10)
+print (points[0].x, points[1].x)     # 10   15
+```
+
+Step by step:
+
+1. `var points: [Point, 3]` makes three zeroed `Point`s in a row: 72 bytes, since each `Point` takes 24.
+2. `points[1].x = 5` writes into the second `Point`, where it's stored. `points[1]` is that struct itself, not a copy.
+3. `points_shift (points, len (points), 10)` gives C the address of `points[0]`. C reaches the others by counting forward from it, and its changes are there in `points` after the call.
+
+An array of structs always has a fixed size. A growing array moves its elements to a bigger block when it runs out of room, and a struct is used in place, so it would move out from under any code using it. `[Point]` on its own is an error.
+
+### Arrays of Pointers
+
+C also passes lists of pointers: an array whose elements are addresses, often with a `NULL` after the last one to mark where the list ends, instead of a count. A C function that takes such a list is declared like this:
+
+```c
+int64_t points_total (const struct Point* const* list);
+```
+
+An array of pointers to structs, or of an opaque type, stores those addresses one after another as C does, so it can be given to C the same way as an array of numbers. When the list ends with `NULL`, its element type is optional, so that `nil` can be stored as the last element:
+
+```
+extern "shapes"
+    function points_total (list: [Point*?]): int
+end
+
+var origin = shapes_origin()
+var list: [Point*?] = { origin, origin, nil }
+print (points_total (list))
+```
+
+`list` holds three addresses: the origin's twice, then `NULL`. `points_total` adds up the `x` of each point until it reaches the `NULL`.
+
+`nil` is stored as `NULL`, and reading a `NULL` element back gives `nil`. If the element type isn't optional, reading a `NULL` is an error, the same as for a struct's field.
+
+An array of pointers can grow, since its elements are addresses, not the structs themselves: moving the addresses doesn't move what they point to. It can also have a fixed size, such as `[Point*?, 8]`, which starts with every element `NULL`.
+
+The array only holds addresses. The structs they point to have to stay alive for as long as C uses the list, the same as for [fields that hold pointers](#fields-that-hold-pointers).
+
 ### Fields That Hold Pointers
 
 A field that holds a pointer only holds an address, and the collector doesn't look inside structs to see it:

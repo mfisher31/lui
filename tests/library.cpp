@@ -113,6 +113,30 @@ LUI_TEST_EXPORT double lui_library_box_sum (const lui_library_box* b) {
     return b->corner.x + b->corner.y + b->size[0] + b->size[1] + b->size[2] + (b->visible ? 100 : 0);
 }
 
+// Arrays of structs and of pointers
+LUI_TEST_EXPORT double lui_library_points_sum (const lui_library_point* points, int64_t count) {
+    double sum = 0;
+    for (int64_t i = 0; i < count; ++i)
+        sum += lui_library_point_sum (&points[i]);
+    return sum;
+}
+LUI_TEST_EXPORT void lui_library_points_number (lui_library_point* points, int64_t count) {
+    for (int64_t i = 0; i < count; ++i)
+        points[i].x = static_cast<int32_t> (i * 10);
+}
+// The x of each point up to the NULL that ends the list
+LUI_TEST_EXPORT int64_t lui_library_list_sum (const lui_library_point* const* list) {
+    int64_t sum = 0;
+    for (; *list != nullptr; ++list)
+        sum += (*list)->x;
+    return sum;
+}
+// Fills a list with the one point it has and a NULL after it
+LUI_TEST_EXPORT void lui_library_list_fill (const lui_library_point** list) {
+    list[0] = &the_point;
+    list[1] = nullptr;
+}
+
 // A string's length in bytes, or -1 for NULL
 LUI_TEST_EXPORT int64_t lui_library_length (const char* text) { return text != nullptr ? static_cast<int64_t> (std::strlen (text)) : -1; }
 }

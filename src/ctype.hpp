@@ -9,9 +9,9 @@
 
 namespace lui {
 
-/** One of C's types that Lui code sees as an int or a double: how a value
-    is given to C or taken from it, and how an array of C's type stores its
-    elements. */
+/** How a value is stored for C, or given to C and taken from it: one of
+    C's types that Lui code sees as an int or a double, or a pointer, which
+    is how an array of pointers, such as [World], stores its elements. */
 enum class CType : uint8_t {
     same, // C's type is the Lui type's own
     int8,
@@ -20,7 +20,8 @@ enum class CType : uint8_t {
     uint16,
     int32,
     uint32,
-    float32 // C's float
+    float32, // C's float
+    pointer  // an address: an array's element of an opaque type, with NULL for nil
 };
 
 /** How the type is written in Lui code. */
@@ -41,6 +42,7 @@ constexpr const char* c_name (CType type) noexcept {
         case CType::float32:
             return "float";
         case CType::same:
+        case CType::pointer:
             break;
     }
     return "";
@@ -60,14 +62,20 @@ constexpr std::size_t c_size (CType type) noexcept {
         case CType::float32:
             return 4;
         case CType::same:
+        case CType::pointer:
             break;
     }
     return 8;
 }
 
-/** Whether Lui code sees the type as an int, not a double. */
+/** Whether Lui code sees the type as an int: one of C's integer types. */
 constexpr bool c_is_int (CType type) noexcept {
-    return type != CType::same && type != CType::float32;
+    return type != CType::same && type != CType::float32 && type != CType::pointer;
+}
+
+/** Whether the type is one of C's number types. */
+constexpr bool c_is_number (CType type) noexcept {
+    return type != CType::same && type != CType::pointer;
 }
 
 /** An int cut to the type's bits, as C cuts it, and widened back to 64:

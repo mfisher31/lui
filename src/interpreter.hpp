@@ -544,7 +544,7 @@ private:
         const int64_t index = key.as_int();
         if (index < 0 || static_cast<uint64_t> (index) >= type->length)
             throw std::runtime_error (std::format ("index {} is out of range for an array of length {}", index, type->length));
-        return static_cast<std::byte*> (array.as_pointer()) + static_cast<std::size_t> (index) * c_size (type->storage);
+        return static_cast<std::byte*> (array.as_pointer()) + static_cast<std::size_t> (index) * type->element_bytes();
     }
 
     // Where an element of a fixed-size array is, or a field of a struct
@@ -559,8 +559,14 @@ private:
     // address. A pointer or a string that's NULL is nil, and a string is
     // copied.
     Value load (TypeRef type, uint32_t field, const std::byte* at) {
-        if (type->kind == Type::fixed)
-            return load_number (type->items[0], type->storage, at);
+        if (type->kind == Type::fixed) {
+            const TypeRef element = type->items[0];
+            if (element->is_number())
+                return load_number (element, type->storage, at);
+            if (element->in_place()) // a struct
+                return Pointer { const_cast<std::byte*> (at) };
+            return load_pointer (element, at, [&] { return "an element of " + TypeTable::describe (type) + " holds NULL"; });
+        }
         const Type& c_struct = *type->c_struct_type();
         const TypeRef value  = c_struct.items[field];
         if (value->in_place())
@@ -569,11 +575,19 @@ private:
             return load_number (value, c_struct.c_fields[field], at);
         if (value->kind == Type::boolean)
             return *at != std::byte { 0 };
+        return load_pointer (value, at, [&] { return "the field '" + c_struct.fields[field] + "' of " + TypeTable::describe (&c_struct) + " holds NULL"; });
+    }
+
+    // A pointer, or a string, stored at `at`. NULL is nil, which is an
+    // error, that `what` describes, unless the type is optional. A string
+    // is copied.
+    template <class What>
+    Value load_pointer (TypeRef value, const std::byte* at, What&& what) {
         void* address;
         std::memcpy (&address, at, sizeof address);
         if (address == nullptr) {
             if (value->kind != Type::optional)
-                throw std::runtime_error ("the field '" + c_struct.fields[field] + "' of " + TypeTable::describe (&c_struct) + " holds NULL, but it isn't optional: declare it as " + TypeTable::describe (value) + "? if it can");
+                throw std::runtime_error (what() + ", but it isn't optional: declare it as " + TypeTable::describe (value) + "? if it can");
             return Value();
         }
         if (base_kind (value) == Type::opaque)
@@ -587,12 +601,12 @@ private:
     // Stores an element of a fixed-size array, or a field of a struct. A
     // string is stored as the address of its bytes, and nil as NULL.
     static void store (TypeRef type, uint32_t field, std::byte* at, const Value& value) {
-        if (type->kind == Type::fixed)
-            return store_number (type->items[0], type->storage, at, value);
-        const Type& c_struct = *type->c_struct_type();
-        const TypeRef stored = c_struct.items[field];
+        const Type* c_struct = type->kind == Type::fixed ? nullptr : type->c_struct_type();
+        const TypeRef stored = c_struct != nullptr ? c_struct->items[field] : type->items[0];
+        if (c_struct == nullptr && stored->is_number())
+            return store_number (stored, type->storage, at, value);
         if (stored->is_number())
-            return store_number (stored, c_struct.c_fields[field], at, value);
+            return store_number (stored, c_struct->c_fields[field], at, value);
         if (stored->kind == Type::boolean) {
             *at = std::byte { value.as_bool() ? uint8_t { 1 } : uint8_t { 0 } };
             return;

@@ -1596,10 +1596,14 @@ private:
 
     // How a table keeps one of its values: an array of one of C's types
     // keeps C's type, and anything else the value's own IR type
-    static CType storage (TypeRef table) { return table->kind == Type::array || table->kind == Type::fixed ? table->storage : CType::same; }
+    static CType storage (TypeRef table) {
+        return (table->kind == Type::array || table->kind == Type::fixed) && c_is_number (table->storage) ? table->storage : CType::same;
+    }
     static std::string stored_ir (TypeRef table, const Expr& key) {
         if (storage (table) != CType::same)
             return c_number_ir (storage (table));
+        if (table->kind == Type::fixed && table->items[0]->kind == Type::c_struct)
+            return std::format ("[{} x i8]", table->element_bytes()); // a struct, in place
         return ir_type (element_type (table, key), key.where);
     }
 
@@ -1899,7 +1903,7 @@ private:
         switch (type->kind) {
             case Type::array: {
                 const TypeRef element = type->items[0];
-                const auto ir         = type->storage != CType::same ? c_number_ir (type->storage) : ir_type (element, expr.where);
+                const auto ir         = c_is_number (type->storage) ? c_number_ir (type->storage) : ir_type (element, expr.where);
                 const auto layout_of  = layout ({ "1", size_constant (ir), pointer_kind (element) });
                 const auto array      = emit_value (std::format ("call ptr @lui_array_new(i64 {}, i64 {}, ptr {})", node.entries.size(), size_of (ir), layout_of));
                 // Kept in the frame if working out its elements calls a function
@@ -1910,7 +1914,7 @@ private:
                 const auto data = emit_value ("load ptr, ptr " + emit_value ("getelementptr i8, ptr " + array + ", i64 16"));
                 for (std::size_t i = 0; i < node.entries.size(); ++i) {
                     const auto value = convert (expression (*node.entries[i].value), element);
-                    emit (std::format ("store {} {}, ptr {}{}", ir, to_c (value.text, type->storage), emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, data, i)), tbaa (ir)));
+                    emit (std::format ("store {} {}, ptr {}{}", ir, to_c (value.text, storage (type)), emit_value (std::format ("getelementptr {}, ptr {}, i64 {}", ir, data, i)), tbaa (ir)));
                 }
                 return { array, type };
             }
@@ -1965,7 +1969,11 @@ private:
             const TypeRef type = element_type (table.type, *node.key);
             const auto ir      = stored_ir (table.type, *node.key);
             const auto address = element_address (table, key, *node.key, false);
-            const auto loaded  = emit_value (std::format ("load {}, ptr {}{}", ir, address, table.type->kind == Type::array ? tbaa (ir) : ""));
+            if (type->kind == Type::c_struct) // a fixed-size array's struct, used where it's stored
+                return { address, type };
+            const auto loaded = emit_value (std::format ("load {}, ptr {}{}", ir, address, table.type->kind == Type::array ? tbaa (ir) : ""));
+            if (table.type->kind == Type::fixed && TypeTable::c_pointer (type)) // C can store NULL there
+                return from_c_pointer (loaded, type, "an element of " + TypeTable::describe (table.type) + " holds NULL, but it isn't optional: declare it as " + TypeTable::describe (type) + "? if it can");
             return { from_c (loaded, storage (table.type)), type };
         }
 

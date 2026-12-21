@@ -1059,6 +1059,39 @@ TEST (Compiler, Structs) {
     EXPECT_SAME ("extern type T struct S t: T? u: pointer? end end var s: S print (s.t, s.u)");
 }
 
+TEST (Compiler, ArraysOfStructsAndPointers) {
+    EXPECT_SAME ("extern \"" LUI_TEST_LIBRARY "\" " R"(
+        struct Point
+            x: int32
+            y: double
+            flag: uint8
+            name: string?
+        end
+        function lui_library_points_sum (points: Point*, count: int): double
+        function lui_library_points_number (points: Point*, count: int)
+        function lui_library_list_sum (list: [Point*?]): int
+        function lui_library_list_fill (list: [Point*?, 2])
+        function lui_library_the_point(): Point*
+    end
+        var points: [Point, 3]
+        points[1].y = 0.5
+        points[2].name = "ab"
+        lui_library_points_number (points, len (points))
+        print (points[0].x, points[1].x, points[2].x, points[2].name)
+        print (lui_library_points_sum (points, 3))
+        var list: [Point*?] = { lui_library_the_point(), lui_library_the_point(), nil }
+        print (lui_library_list_sum (list), len (list), list[2])
+        list[1] = nil
+        print (lui_library_list_sum (list))
+        var fixed: [Point*?, 2]
+        print (fixed[0], fixed[1])
+        lui_library_list_fill (fixed)
+        var first = fixed[0]
+        if first != nil then print (first.x, first.name, fixed[1]) end
+)");
+    EXPECT_SAME ("extern struct P x: int32 end end var held: [P*, 2] print (held[1])");
+}
+
 TEST (Compiler, CArrays) {
     EXPECT_SAME ("var f: [float] = { 0.1 } print (f[0] == 0.1, f[0])");
     EXPECT_SAME ("var b: [uint8] = { 300, -1 } var c: [int8] = { 255 } print (b[0], b[1], c[0])");
