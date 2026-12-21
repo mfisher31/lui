@@ -400,7 +400,7 @@ Each step works on its own, in both the interpreter and compiled programs:
    2. **Arrays of C's types** *(built)*: `[float]` and the rest, with `int8`, `uint8`, `int16` and `uint16`.
    3. **Fixed-size arrays** *(built)*: `[float, 256]`, in place and never on the heap.
    4. **Structs** *(built)*: `extern struct`, in place, and `Feature*` for C's own, and arrays of structs and of pointers to them. Not yet: a struct whose fields point to its own type, such as a list's `next: Node*`.
-6. **Function pointers and callbacks.** *Milestone: run an LV2 plugin over a buffer.*
+6. **Function pointers and callbacks.** *Milestone: run an LV2 plugin over a buffer.* A test plugin shaped like an LV2 one stands in for it, run through its descriptor's function pointers with a list of features, in the interpreter and compiled. Its descriptor is passed to `instantiate` as a `pointer`, since a struct's field can't name its own struct yet.
    1. **Calling C functions' addresses** *(built)*: a struct field or a C function's result of a function type, such as `run: (Handle, uint32) -> ()`, called the same way as a declared C function.
    2. **Callbacks** *(built)*: a C function's parameter of a function type takes a Lui function, given to C as a function's address and user data, which C gives back first. C refers to it weakly. The interpreter runs it through two fixed C functions, and a compiled program through one compiled for each way of calling.
 7. **Source files in binding modules,** for C layers over C++ and for `static inline` functions.

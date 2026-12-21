@@ -188,6 +188,74 @@ LUI_TEST_EXPORT int64_t lui_library_fire (int32_t n) {
     return 1;
 }
 
+// A plugin shaped like an LV2 one: a descriptor of function pointers, a
+// NULL-terminated list of features given when it's made, and ports
+// connected to buffers of floats. It multiplies its input by a gain, and
+// by 2 more if it was given the "urn:test:boost" feature.
+struct lui_library_feature {
+    const char* uri;
+    void* data;
+};
+struct lui_library_amp {
+    const float* gain   = nullptr;
+    const float* input  = nullptr;
+    float* output       = nullptr;
+    float boost         = 1;
+    bool active         = false;
+};
+struct lui_library_descriptor {
+    const char* uri;
+    void* (*instantiate) (const lui_library_descriptor*, double rate, const char* bundle, const lui_library_feature* const* features);
+    void (*connect_port) (void* handle, uint32_t port, void* data);
+    void (*activate) (void* handle);
+    void (*run) (void* handle, uint32_t frames);
+    void (*deactivate) (void* handle);
+    void (*cleanup) (void* handle);
+    const void* (*extension_data) (const char* uri);
+};
+static lui_library_descriptor amp_descriptor {
+    "urn:test:amp",
+    [] (const lui_library_descriptor*, double rate, const char*, const lui_library_feature* const* features) -> void* {
+        if (rate <= 0)
+            return nullptr;
+        auto* amp = new lui_library_amp();
+        for (; features != nullptr && *features != nullptr; ++features) {
+            if (std::strcmp ((*features)->uri, "urn:test:boost") == 0)
+                amp->boost = 2;
+        }
+        return amp;
+    },
+    [] (void* handle, uint32_t port, void* data) {
+        auto* amp = static_cast<lui_library_amp*> (handle);
+        if (port == 0)
+            amp->gain = static_cast<const float*> (data);
+        else if (port == 1)
+            amp->input = static_cast<const float*> (data);
+        else if (port == 2)
+            amp->output = static_cast<float*> (data);
+    },
+    [] (void* handle) { static_cast<lui_library_amp*> (handle)->active = true; },
+    [] (void* handle, uint32_t frames) {
+        auto* amp = static_cast<lui_library_amp*> (handle);
+        if (! amp->active)
+            return;
+        for (uint32_t i = 0; i < frames; ++i)
+            amp->output[i] = amp->input[i] * *amp->gain * amp->boost;
+    },
+    [] (void* handle) { static_cast<lui_library_amp*> (handle)->active = false; },
+    [] (void* handle) { delete static_cast<lui_library_amp*> (handle); },
+    nullptr,
+};
+static lui_library_feature boost_feature { "urn:test:boost", nullptr };
+static lui_library_feature other_feature { "urn:test:other", nullptr };
+
+// The plugin at index, as lv2_descriptor gives them, and NULL past the last
+LUI_TEST_EXPORT const lui_library_descriptor* lui_library_descriptor (uint32_t index) { return index == 0 ? &amp_descriptor : nullptr; }
+// Features, as a host would have them
+LUI_TEST_EXPORT lui_library_feature* lui_library_feature_named (const char* uri) {
+    return std::strcmp (uri, boost_feature.uri) == 0 ? &boost_feature : &other_feature;
+}
+
 // A string's length in bytes, or -1 for NULL
 LUI_TEST_EXPORT int64_t lui_library_length (const char* text) { return text != nullptr ? static_cast<int64_t> (std::strlen (text)) : -1; }
 }

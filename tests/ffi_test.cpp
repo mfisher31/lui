@@ -852,6 +852,61 @@ TEST (Callbacks, AreCsTypes) {
     EXPECT_EQ (run (library_block (callbacks) + "lui_library_call_twice (function (x: int): double return 1.5 end, 1)"), "error:16:30 argument 1 of 'lui_library_call_twice' must be a function (int) -> int, not a function (int) -> double\n");
 }
 
+// A plugin shaped like an LV2 one: made, connected, run and freed through
+// the function pointers in its descriptor, with a list of features
+TEST (CFunctions, RunAPluginThroughItsDescriptor) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (library_block (R"(
+            type Handle
+            struct Feature
+                uri: string
+                data: pointer?
+            end
+            struct Descriptor
+                uri: string
+                instantiate: (pointer, double, string, [Feature*?]) -> Handle?
+                connect_port: (Handle, uint32, [float]) -> ()
+                activate: (Handle) -> ()
+                run: (Handle, uint32) -> ()
+                deactivate: (Handle) -> ()
+                cleanup: (Handle) -> ()
+                extension_data: ((string) -> pointer?)?
+            end
+            function lui_library_descriptor (index: uint32): Descriptor*?
+            function lui_library_feature_named (uri: string): Feature*
+)") + R"(
+        var plugin = lui_library_descriptor (0)
+        print (lui_library_descriptor (1))
+        if plugin != nil then
+            print (plugin.uri, plugin.extension_data)
+            var features: [Feature*?] = { lui_library_feature_named ("urn:test:other"), lui_library_feature_named ("urn:test:boost"), nil }
+            print (plugin.instantiate (plugin, 0, "/plugins/amp.lv2", features))
+            var amp = plugin.instantiate (plugin, 48000, "/plugins/amp.lv2", features)
+            if amp != nil then
+                var gain: [float, 1]
+                var input: [float, 4]
+                var output: [float, 4]
+                gain[0] = 0.25
+                var i = 0
+                while i < len (input) do
+                    input[i] = i + 1
+                    i += 1
+                end
+                plugin.connect_port (amp, 0, gain)
+                plugin.connect_port (amp, 1, input)
+                plugin.connect_port (amp, 2, output)
+                plugin.activate (amp)
+                plugin.run (amp, len (output))
+                print (output[0], output[1], output[2], output[3])
+                plugin.deactivate (amp)
+                plugin.cleanup (amp)
+            end
+        end
+)"),
+               "nil\nurn:test:amp\tnil\nnil\n0.5\t1.0\t1.5\t2.0\n");
+}
+
 TEST (Structs, NullIsNilOnlyWhenOptional) {
     EXPECT_EQ (run ("extern struct S name: string end end var s: S print (s.name)"),
                "the field 'name' of S holds NULL, but it isn't optional: declare it as string? if it can\n");

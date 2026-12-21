@@ -1132,6 +1132,56 @@ TEST (Compiler, CFunctionAddresses) {
     EXPECT_SAME ("extern struct S f: (int) -> int end end var s: S print (s.f (1))");
 }
 
+TEST (Compiler, PluginThroughItsDescriptor) {
+    EXPECT_SAME ("extern \"" LUI_TEST_LIBRARY "\" " R"(
+            type Handle
+            struct Feature
+                uri: string
+                data: pointer?
+            end
+            struct Descriptor
+                uri: string
+                instantiate: (pointer, double, string, [Feature*?]) -> Handle?
+                connect_port: (Handle, uint32, [float]) -> ()
+                activate: (Handle) -> ()
+                run: (Handle, uint32) -> ()
+                deactivate: (Handle) -> ()
+                cleanup: (Handle) -> ()
+                extension_data: ((string) -> pointer?)?
+            end
+            function lui_library_descriptor (index: uint32): Descriptor*?
+            function lui_library_feature_named (uri: string): Feature*
+    end
+        var plugin = lui_library_descriptor (0)
+        print (lui_library_descriptor (1))
+        if plugin != nil then
+            print (plugin.uri, plugin.extension_data)
+            var features: [Feature*?] = { lui_library_feature_named ("urn:test:other"), lui_library_feature_named ("urn:test:boost"), nil }
+            print (plugin.instantiate (plugin, 0, "/plugins/amp.lv2", features))
+            var amp = plugin.instantiate (plugin, 48000, "/plugins/amp.lv2", features)
+            if amp != nil then
+                var gain: [float, 1]
+                var input: [float, 4]
+                var output: [float, 4]
+                gain[0] = 0.25
+                var i = 0
+                while i < len (input) do
+                    input[i] = i + 1
+                    i += 1
+                end
+                plugin.connect_port (amp, 0, gain)
+                plugin.connect_port (amp, 1, input)
+                plugin.connect_port (amp, 2, output)
+                plugin.activate (amp)
+                plugin.run (amp, len (output))
+                print (output[0], output[1], output[2], output[3])
+                plugin.deactivate (amp)
+                plugin.cleanup (amp)
+            end
+        end
+)");
+}
+
 TEST (Compiler, Callbacks) {
     const std::string block = "extern \"" LUI_TEST_LIBRARY "\" " R"(
         struct Point
