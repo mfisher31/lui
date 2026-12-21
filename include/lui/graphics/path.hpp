@@ -50,10 +50,6 @@ class Path {
 public:
     using value_type = PathItem;
 
-    /** Make an empty path */
-    Path()  = default;
-    ~Path() = default;
-
     /** Clear the path */
     void clear() noexcept { _data.clear(); }
 
