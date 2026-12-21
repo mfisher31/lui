@@ -708,6 +708,59 @@ TEST (Structs, ArraysHoldStructsAndPointers) {
                "an element of [Point*, 2] holds NULL, but it isn't optional: declare it as Point*? if it can\n");
 }
 
+TEST (CFunctions, AreCalledThroughTheirAddresses) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (library_block (R"(
+        struct Point
+            x: int32
+            y: double
+            flag: uint8
+            name: string?
+        end
+        struct Ops
+            name: string
+            add: (int, int) -> int
+            half: (float) -> float
+            scale: (double, int32) -> double
+            touch: (Point*) -> ()
+            label: (bool) -> string?
+            missing: (() -> ())?
+        end
+        function lui_library_the_ops(): Ops*
+        function lui_library_adder(): (int, int) -> int
+        function lui_library_apply (ops: Ops*): int
+)") + R"(
+        var ops = lui_library_the_ops()
+        print (ops.name, ops.add (2, 3), ops.half (3), ops.scale (1.5, 4))
+        var p: Point
+        ops.touch (p)
+        ops.touch (p)
+        print (p.x, ops.label (true), ops.label (false), ops.missing)
+        var add = lui_library_adder()
+        print (add (40, 2))
+        var local: Ops
+        local.add = add
+        print (lui_library_apply (local))
+        local.add = ops.add
+        print (local.add (1, 1))
+        var missing = ops.missing
+        if missing != nil then missing() else print ("none") end
+)"),
+               "ops\t5\t1.5\t6.0\n2\tOPS\tnil\tnil\n42\n42\n2\nnone\n");
+}
+
+TEST (CFunctions, AreOnlyCsOwn) {
+    const std::string s = "extern struct S f: (int) -> int end end var s: S ";
+    EXPECT_EQ (run (s + "s.f = function (x: int): int return x end"), "error:1:56 this element is a C function (int) -> int, so it can't hold a function (int) -> int\n");
+    EXPECT_EQ (run (s + "var g: (int) -> int = s.f"), "error:1:73 'g' is a function (int) -> int, so it can't hold a C function (int) -> int\n");
+    EXPECT_EQ (run (s + "print (s.f (1))"), "the field 'f' of S holds NULL, but it isn't optional: declare it as ((int) -> int)? if it can\n");
+    EXPECT_EQ (run (s + "print (s.f (1.5))"), "error:1:62 argument 1 of this function must be an int, not a double\n");
+    EXPECT_EQ (run ("extern struct S f: ((int) -> int)? end end var s: S s.f (1)"), "error:1:57 a value of type ((int) -> int)? can't be called\n");
+    EXPECT_EQ (run ("extern function floor (f: (int) -> int): double end"), "error:1:27 a C function can't take a function yet\n");
+    EXPECT_EQ (run ("extern struct S f: (int, [string]) -> int end end"), "error:1:26 a C function's parameter can only be an int, a double, a bool, a string, a type declared in an extern block, or one of C's types: int8, uint8, int16, uint16, int32, uint32, float or pointer, or an array of one of C's number types, such as [float], not a value of type [string]\n");
+}
+
 TEST (Structs, NullIsNilOnlyWhenOptional) {
     EXPECT_EQ (run ("extern struct S name: string end end var s: S print (s.name)"),
                "the field 'name' of S holds NULL, but it isn't optional: declare it as string? if it can\n");

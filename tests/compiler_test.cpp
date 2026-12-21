@@ -1092,6 +1092,46 @@ TEST (Compiler, ArraysOfStructsAndPointers) {
     EXPECT_SAME ("extern struct P x: int32 end end var held: [P*, 2] print (held[1])");
 }
 
+TEST (Compiler, CFunctionAddresses) {
+    EXPECT_SAME ("extern \"" LUI_TEST_LIBRARY "\" " R"(
+        struct Point
+            x: int32
+            y: double
+            flag: uint8
+            name: string?
+        end
+        struct Ops
+            name: string
+            add: (int, int) -> int
+            half: (float) -> float
+            scale: (double, int32) -> double
+            touch: (Point*) -> ()
+            label: (bool) -> string?
+            missing: (() -> ())?
+        end
+        function lui_library_the_ops(): Ops*
+        function lui_library_adder(): (int, int) -> int
+        function lui_library_apply (ops: Ops*): int
+    end
+        var ops = lui_library_the_ops()
+        print (ops.name, ops.add (2, 3), ops.half (3), ops.scale (1.5, 4))
+        var p: Point
+        ops.touch (p)
+        ops.touch (p)
+        print (p.x, ops.label (true), ops.label (false), ops.missing)
+        var add = lui_library_adder()
+        print (add (40, 2))
+        var local: Ops
+        local.add = add
+        print (lui_library_apply (local))
+        local.add = ops.add
+        print (local.add (1, 1))
+        var missing = ops.missing
+        if missing != nil then missing() else print ("none") end
+)");
+    EXPECT_SAME ("extern struct S f: (int) -> int end end var s: S print (s.f (1))");
+}
+
 TEST (Compiler, CArrays) {
     EXPECT_SAME ("var f: [float] = { 0.1 } print (f[0] == 0.1, f[0])");
     EXPECT_SAME ("var b: [uint8] = { 300, -1 } var c: [int8] = { 255 } print (b[0], b[1], c[0])");

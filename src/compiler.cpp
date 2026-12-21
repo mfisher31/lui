@@ -156,7 +156,7 @@ bool calls (const Expr& expr) {
             using Node = std::decay_t<decltype (node)>;
             if constexpr (std::is_same_v<Node, Call>)
                 // Built-in and C functions can't call Lui functions
-                return (node.callee->type->kind != Type::builtin && node.external == nullptr) || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return calls (arg); });
+                return (node.callee->type->kind != Type::builtin && node.external == nullptr && node.c_function == nullptr) || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return calls (arg); });
             else if constexpr (std::is_same_v<Node, Binary> || std::is_same_v<Node, Logical>)
                 return calls (node.lhs) || calls (node.rhs);
             else if constexpr (std::is_same_v<Node, Conditional>)
@@ -1491,6 +1491,8 @@ private:
             unsupported (expr.where, "'" + node.builtin->name + "', a built-in module's function,");
         if (node.external != nullptr)
             return call_external (node, expr);
+        if (node.c_function != nullptr)
+            return call_c_function (node, expr);
         if (node.callee->type->kind == Type::builtin) {
             if (node.callee->type->name == "print")
                 return print (node);
@@ -1621,12 +1623,15 @@ private:
     }
 
     std::string c_result_ir (const ExternFunction& function, const SourceLocation& where) {
-        const TypeRef result = function.type->result;
+        return c_result_ir (function.type->result, function.c_result, where);
+    }
+
+    std::string c_result_ir (TypeRef result, CType c_result, const SourceLocation& where) {
         if (result->kind == Type::boolean)
             return "zeroext i1";
-        if (function.c_result != CType::same)
-            return c_extension (function.c_result, "") + c_number_ir (function.c_result);
-        return c_ir_type (result, function.c_result, where);
+        if (c_result != CType::same)
+            return c_extension (c_result, "") + c_number_ir (c_result);
+        return c_ir_type (result, c_result, where);
     }
 
     // A C function: a direct call, as C makes it. A string is passed as the
@@ -1635,13 +1640,25 @@ private:
     // and a double rounded to a float, and the other way for a result.
     Operand call_external (const Call& node, const Expr& expr) {
         const ExternFunction& function = *node.external;
-        const TypeRef type             = function.type;
-        const TypeRef result_type      = type->result;
         const auto symbol              = declare_extern (function, expr.where);
+        return call_c (node, expr, symbol, function.type->items, function.c_params, function.type->result, function.c_result, "the C function '" + function.symbol + "'");
+    }
 
+    // A call through a C function's address: an indirect call, made the
+    // same way
+    Operand call_c_function (const Call& node, const Expr& expr) {
+        const Type& type    = *node.c_function;
+        const auto function = expression (*node.callee);
+        return call_c (node, expr, function.text, type.items, type.c_fields, type.result, type.storage, "this C function");
+    }
+
+    // Calls the C function `function`, which takes `params`, converted as
+    // c_params says, and gives result_type, converted as c_result says.
+    // `name` is what an error calls it.
+    Operand call_c (const Call& node, const Expr& expr, const std::string& function, const std::vector<TypeRef>& params, const std::vector<CType>& c_params, TypeRef result_type, CType c_result, const std::string& name) {
         std::string args;
         for (std::size_t i = 0; i < node.args.size(); ++i) {
-            const TypeRef param = type->items[i];
+            const TypeRef param = params[i];
             auto arg            = expression (*node.args[i]);
             if (arg.type->in_place()) { // where it's stored
                 args += std::format ("{}ptr {}", i > 0 ? ", " : "", arg.text);
@@ -1656,20 +1673,20 @@ private:
                 // The address of its first element
                 arg.text = emit_value ("load ptr, ptr " + emit_value ("getelementptr i8, ptr " + arg.text + ", i64 16"));
             } else {
-                arg.text = to_c (arg.text, function.c_params[i]);
+                arg.text = to_c (arg.text, c_params[i]);
             }
-            args += std::format ("{}{} {}", i > 0 ? ", " : "", c_ir_type (param, function.c_params[i], expr.where), arg.text);
+            args += std::format ("{}{} {}", i > 0 ? ", " : "", c_ir_type (param, c_params[i], expr.where), arg.text);
         }
-        const auto call = std::format ("call {} {}({})", c_result_ir (function, expr.where), symbol, args);
+        const auto call = std::format ("call {} {}({})", c_result_ir (result_type, c_result, expr.where), function, args);
         if (result_type->kind == Type::none) {
             emit (call);
             return { "", result_type };
         }
         auto value = emit_value (call);
-        if (function.c_result != CType::same)
-            return { from_c (value, function.c_result), result_type };
+        if (c_result != CType::same)
+            return { from_c (value, c_result), result_type };
         if (base (result_type)->kind == Type::opaque || base (result_type)->kind == Type::string)
-            return from_c_pointer (value, result_type, "the C function '" + function.symbol + "' gave NULL, but its result isn't optional: declare it as " + TypeTable::describe (result_type) + "? if it can");
+            return from_c_pointer (value, result_type, name + " gave NULL, but its result isn't optional: declare it as " + TypeTable::describe_optional (result_type) + " if it can");
         return { value, result_type };
     }
 
@@ -1706,7 +1723,7 @@ private:
             return { emit_value ("icmp ne i8 " + emit_value ("load i8, ptr " + address) + ", 0"), type };
         if (type->is_number())
             return { emit_value (std::format ("load {}, ptr {}", ir_type (type, where), address)), type };
-        return from_c_pointer (emit_value ("load ptr, ptr " + address), type, "the field '" + c_struct.fields[field] + "' of " + TypeTable::describe (&c_struct) + " holds NULL, but it isn't optional: declare it as " + TypeTable::describe (type) + "? if it can");
+        return from_c_pointer (emit_value ("load ptr, ptr " + address), type, "the field '" + c_struct.fields[field] + "' of " + TypeTable::describe (&c_struct) + " holds NULL, but it isn't optional: declare it as " + TypeTable::describe_optional (type) + " if it can");
     }
 
     // Stores a struct's field. A string is stored as the address of its
@@ -1973,7 +1990,7 @@ private:
                 return { address, type };
             const auto loaded = emit_value (std::format ("load {}, ptr {}{}", ir, address, table.type->kind == Type::array ? tbaa (ir) : ""));
             if (table.type->kind == Type::fixed && TypeTable::c_pointer (type)) // C can store NULL there
-                return from_c_pointer (loaded, type, "an element of " + TypeTable::describe (table.type) + " holds NULL, but it isn't optional: declare it as " + TypeTable::describe (type) + "? if it can");
+                return from_c_pointer (loaded, type, "an element of " + TypeTable::describe (table.type) + " holds NULL, but it isn't optional: declare it as " + TypeTable::describe_optional (type) + " if it can");
             return { from_c (loaded, storage (table.type)), type };
         }
 

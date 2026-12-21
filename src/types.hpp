@@ -38,7 +38,9 @@ struct Type {
         function, // (A, B) -> R: the parameters in items, and the result
         builtin,  // a built-in function the checker knows by name, such as print
         opaque,   // a pointer from C that Lui code passes around but never looks inside, declared with `type` in an extern block;
-                  // or with items[0] a struct, S*: a pointer to one, whose fields are read and written through it
+                  // or with items[0] a struct, S*: a pointer to one, whose fields are read and written through it;
+                  // or with a result, a C function's address: its parameters in items and how C takes each in c_fields,
+                  // and how C gives its result in storage
         c_struct  // a struct declared with `struct` in an extern block, stored in its variable: fields as for record,
                   // with how C stores each in c_fields and where in offsets
     };
@@ -50,7 +52,7 @@ struct Type {
     std::string name {};                // for builtin, and for opaque: its global name, such as lilv.World in a module
     CType storage { CType::same };      // for array and fixed: one of C's types, as in [float], whose elements C can read,
                                         // with items[0] the int or double Lui code sees; or pointer, for elements of an
-                                        // opaque type
+                                        // opaque type; for a C function's address, how C gives its result
     std::size_t length { 0 };           // for fixed: how many elements; for c_struct: its size in bytes
     std::size_t align { 0 };            // for c_struct: the boundary it starts on, its largest field's
     std::vector<CType> c_fields {};     // for c_struct
@@ -73,8 +75,12 @@ struct Type {
     const Type* c_struct_type() const noexcept {
         if (kind == c_struct)
             return this;
-        return kind == opaque && ! items.empty() ? items[0] : nullptr;
+        return kind == opaque && result == nullptr && ! items.empty() ? items[0] : nullptr;
     }
+
+    /** Whether this is the address of a C function, which Lui code calls
+        as C calls it. */
+    bool c_function() const noexcept { return kind == opaque && result != nullptr; }
 };
 
 /** Makes types, one of each. A state keeps one for as long as it exists,
@@ -175,6 +181,23 @@ public:
         return make ({ Type::opaque, { c_struct }, {}, nullptr, c_struct->name + "*" });
     }
 
+    /** The address of a C function that takes `params`, each converted
+        for C as `c_params` says, and gives `result`, converted as
+        `c_result` says. Its name is the type as it's written, with C's own
+        types, so a function taking an int32 isn't the same type as one
+        taking an int. */
+    TypeRef c_function (std::vector<TypeRef> params, std::vector<CType> c_params, TypeRef result, CType c_result) {
+        const auto shown = [] (TypeRef type, CType c) { return c != CType::same ? std::string (c_name (c)) : describe (type); };
+        std::string name = "(";
+        for (std::size_t i = 0; i < params.size(); ++i)
+            name += (i > 0 ? ", " : "") + shown (params[i], c_params[i]);
+        name += ") -> " + (result->kind == Type::none ? std::string ("()") : shown (result, c_result));
+        Type type { Type::opaque, std::move (params), {}, result, std::move (name) };
+        type.c_fields = std::move (c_params);
+        type.storage  = c_result;
+        return make (std::move (type));
+    }
+
     /** A struct named `name`, with its fields worked out already: `type`
         holds its name, fields, items, c_fields, offsets, length and align.
         Each name is one struct. */
@@ -191,6 +214,13 @@ public:
 
     /** How a type is written: `int`, `string?`, `[int]`, `[string: int]`,
         `{ a: int, b: string }` or `(int, double) -> bool`. */
+    /** How T? is written for a T that isn't optional. A function type is
+        put in brackets, or the ? would be its result's. */
+    static std::string describe_optional (TypeRef type) {
+        const auto inner = describe (type);
+        return type->kind == Type::function || type->c_function() ? "(" + inner + ")?" : inner + "?";
+    }
+
     static std::string describe (TypeRef type) {
         switch (type->kind) {
             case Type::none:
@@ -205,11 +235,8 @@ public:
                 return "double";
             case Type::string:
                 return "string";
-            case Type::optional: {
-                // A function type is put in brackets, or the ? would be its result's
-                const auto inner = describe (type->items[0]);
-                return type->items[0]->kind == Type::function ? "(" + inner + ")?" : inner + "?";
-            }
+            case Type::optional:
+                return describe_optional (type->items[0]);
             case Type::array:
                 return "[" + (c_is_number (type->storage) ? std::string (c_name (type->storage)) : describe (type->items[0])) + "]";
             case Type::fixed:

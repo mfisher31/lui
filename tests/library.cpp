@@ -137,6 +137,28 @@ LUI_TEST_EXPORT void lui_library_list_fill (const lui_library_point** list) {
     list[1] = nullptr;
 }
 
+// C functions' addresses, in a struct the way a plugin's descriptor holds them
+static int64_t ops_add (int64_t a, int64_t b) { return a + b; }
+static float ops_half (float x) { return x / 2; }
+static double ops_scale (double x, int32_t times) { return x * times; }
+static void ops_touch (lui_library_point* p) { p->x += 1; }
+static const char* ops_name (bool upper) { return upper ? "OPS" : nullptr; }
+struct lui_library_ops {
+    const char* name;
+    int64_t (*add) (int64_t, int64_t);
+    float (*half) (float);
+    double (*scale) (double, int32_t);
+    void (*touch) (lui_library_point*);
+    const char* (*label) (bool);
+    void (*missing) ();
+};
+static lui_library_ops the_ops { "ops", ops_add, ops_half, ops_scale, ops_touch, ops_name, nullptr };
+
+LUI_TEST_EXPORT lui_library_ops* lui_library_the_ops() { return &the_ops; }
+LUI_TEST_EXPORT int64_t (*lui_library_adder()) (int64_t, int64_t) { return ops_add; }
+// Calls `f` with 20 and 22, to check an address Lui stored
+LUI_TEST_EXPORT int64_t lui_library_apply (const lui_library_ops* ops) { return ops->add (20, 22); }
+
 // A string's length in bytes, or -1 for NULL
 LUI_TEST_EXPORT int64_t lui_library_length (const char* text) { return text != nullptr ? static_cast<int64_t> (std::strlen (text)) : -1; }
 }

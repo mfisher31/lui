@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <memory>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -52,6 +53,8 @@ std::string a (TypeRef type) {
         case Type::builtin:
             return "a built-in function";
         case Type::opaque:
+            if (type->c_function())
+                return "a C function " + TypeTable::describe (type);
             return (std::string_view ("AEIOUaeiou").find (type->name[0]) == std::string_view::npos ? "a " : "an ") + TypeTable::describe (type);
         case Type::function:
             return "a function " + TypeTable::describe (type);
@@ -549,7 +552,62 @@ private:
         }
         if (written.kind == TypeExpr::optional && written.items[0].kind == TypeExpr::named && written.items[0].name == "pointer")
             return { _types.optional (any_pointer()), CType::same };
+        // A function type is a C function's address
+        if (written.kind == TypeExpr::function)
+            return { c_function (written), CType::same };
+        if (written.kind == TypeExpr::optional && written.items[0].kind == TypeExpr::function)
+            return { _types.optional (c_function (written.items[0])), CType::same };
         return { resolve (written), CType::same };
+    }
+
+    // The interpreter gives a C function its ints, bools, strings and
+    // pointers in one set of registers, and its doubles in another, and
+    // fills this many of each
+    static constexpr std::size_t max_c_arguments = 8;
+
+    // A C function's parameters and result, as an extern declaration or a
+    // C function's type writes them: each one's Lui type and how it's
+    // converted for C. `name` is what an error calls the function.
+    struct CSignature {
+        std::vector<TypeRef> params;
+        std::vector<CType> c_params;
+        TypeRef result;
+        CType c_result { CType::same };
+    };
+
+    CSignature c_signature (std::span<const TypeExpr> param_types, const TypeExpr* written_result, const SourceLocation& where, const std::string& name) {
+        CSignature signature;
+        std::size_t ints = 0, doubles = 0;
+        for (const auto& written : param_types) {
+            const auto [type, c] = extern_type (written);
+            // An array of one of C's types is given as the address of its
+            // first element
+            const bool c_array = (type->kind == Type::array && type->storage != CType::same) || type->kind == Type::fixed;
+            if (type->kind == Type::c_struct)
+                fail (written.where, "a C function can't take a struct itself yet, only a pointer to one: write " + TypeTable::describe (type) + "*");
+            if (base (type)->c_function())
+                fail (written.where, "a C function can't take a function yet");
+            if (! c_type (type) && ! c_array)
+                fail (written.where, std::string ("a C function's parameter can only be ") + c_types + ", or an array of one of C's number types, such as [float], not " + a (type));
+            ++(type->kind == Type::real ? doubles : ints);
+            signature.params.push_back (type);
+            signature.c_params.push_back (c);
+        }
+        if (ints > max_c_arguments || doubles > max_c_arguments)
+            fail (where, name + " has too many parameters for a C function: it can have up to " + std::to_string (max_c_arguments) + " doubles, and " + std::to_string (max_c_arguments) + " of everything else");
+        signature.result = _types.none();
+        if (written_result != nullptr)
+            std::tie (signature.result, signature.c_result) = extern_type (*written_result);
+        if (signature.result->kind != Type::none && ! c_type (signature.result))
+            fail (written_result->where, std::string ("a C function can only return ") + c_types + ", not " + a (signature.result));
+        return signature;
+    }
+
+    // A function type written in an extern block: a C function's address
+    TypeRef c_function (const TypeExpr& written) {
+        const std::size_t count = written.items.size() - (written.has_result ? 1 : 0);
+        auto signature          = c_signature ({ written.items.data(), count }, written.has_result ? &written.items.back() : nullptr, written.where, "this function");
+        return _types.c_function (std::move (signature.params), std::move (signature.c_params), signature.result, signature.c_result);
     }
 
     // Whether a value can be given where a C function takes `to`: as
@@ -646,37 +704,11 @@ private:
         added.names[declared.name] = type;
     }
 
-    // The interpreter gives a C function its ints, bools, strings and
-    // pointers in one set of registers, and its doubles in another, and
-    // fills this many of each
-    static constexpr std::size_t max_c_arguments = 8;
-
     void declare_extern (const ExternFunction& function) {
-        std::vector<TypeRef> params;
-        std::size_t ints = 0, doubles = 0;
-        function.c_params.clear();
-        for (const auto& written : function.param_types) {
-            const auto [type, c] = extern_type (written);
-            // An array of one of C's types is given as the address of its
-            // first element
-            const bool c_array = (type->kind == Type::array && type->storage != CType::same) || type->kind == Type::fixed;
-            if (type->kind == Type::c_struct)
-                fail (written.where, "a C function can't take a struct itself yet, only a pointer to one: write " + TypeTable::describe (type) + "*");
-            if (! c_type (type) && ! c_array)
-                fail (written.where, std::string ("a C function's parameter can only be ") + c_types + ", or an array of one of C's number types, such as [float], not " + a (type));
-            ++(type->kind == Type::real ? doubles : ints);
-            params.push_back (type);
-            function.c_params.push_back (c);
-        }
-        if (ints > max_c_arguments || doubles > max_c_arguments)
-            fail (function.where, "'" + shown (function.name) + "' has too many parameters for a C function: it can have up to " + std::to_string (max_c_arguments) + " doubles, and " + std::to_string (max_c_arguments) + " of everything else");
-        TypeRef result = _types.none();
-        if (function.result)
-            std::tie (result, function.c_result) = extern_type (*function.result);
-        if (result->kind != Type::none && ! c_type (result))
-            fail (function.result->where, std::string ("a C function can only return ") + c_types + ", not " + a (result));
-
-        const TypeRef type = _types.function (std::move (params), result);
+        auto signature     = c_signature (function.param_types, function.result.get(), function.where, "'" + shown (function.name) + "'");
+        function.c_params  = std::move (signature.c_params);
+        function.c_result  = signature.c_result;
+        const TypeRef type = _types.function (std::move (signature.params), signature.result);
         if (const TypeRef existing = find_global (function.name)) {
             const ExternFunction* declared = find_extern (function.name);
             if (declared == nullptr)
@@ -706,8 +738,14 @@ private:
 
     // A call to a C function: its arguments are checked as for any function
     TypeRef call_extern (const ExternFunction& function, const Call& node, const Expr& expr) {
-        const auto& params = function.type->items;
-        const auto name    = "'" + shown (function.name) + "'";
+        c_arguments (function.type->items, "'" + shown (function.name) + "'", node, expr);
+        node.external = &function;
+        // Not counted as a call for narrowing: C code can't change Lui's variables
+        return function.type->result;
+    }
+
+    // The arguments of a call to a C function, which take `params`
+    void c_arguments (const std::vector<TypeRef>& params, const std::string& name, const Call& node, const Expr& expr) {
         if (node.args.size() != params.size())
             fail (expr.where, name + " takes " + std::to_string (params.size()) + (params.size() == 1 ? " argument" : " arguments") + ", not " + std::to_string (node.args.size()));
         node.to_double.assign (params.size(), false);
@@ -717,9 +755,14 @@ private:
                 fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
             node.to_double[i] = to_double (type, params[i]);
         }
-        node.external = &function;
-        // Not counted as a call for narrowing: C code can't change Lui's variables
-        return function.type->result;
+    }
+
+    // A call through a C function's address: checked as a call to a
+    // declared C function is
+    TypeRef call_c_function (TypeRef callee, const std::string& name, const Call& node, const Expr& expr) {
+        c_arguments (callee->items, name, node, expr);
+        node.c_function = callee;
+        return callee->result;
     }
 
     void operator() (const TypeDecl& node, const Stmt& stmt) {
@@ -1004,6 +1047,8 @@ private:
         const TypeRef callee = value (*node.callee);
         const auto name      = named != nullptr ? "'" + shown (named->name) + "'" : std::string ("this function");
 
+        if (callee->c_function())
+            return call_c_function (callee, name, node, expr);
         if (callee->kind != Type::function)
             fail (expr.where, a (callee) + " can't be called");
 

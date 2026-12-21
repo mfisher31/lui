@@ -280,6 +280,53 @@ A field that holds a pointer only holds an address, and the collector doesn't lo
 - **Writing a `string` field** stores the address of the Lui string's bytes. The struct doesn't keep the string, so something else, such as a variable, has to keep referring to it for as long as C uses the struct.
 - **A pointer given to `gc`** can be freed by the collector even while a struct field still holds it, once nothing else refers to it.
 
+## C Functions' Addresses
+
+Some C functions have no name a program can look up. C reaches them through their **address**: where the function's code starts in memory, stored like any other pointer. A library often hands out a struct of these addresses, one for each thing it can do, so the caller can reach a plugin's or a driver's functions without knowing their names. C declares such a field with the function's parameters and result:
+
+```c
+struct Ops {
+    const char* name;
+    int64_t (*add) (int64_t, int64_t);
+    void (*reset) (void);
+};
+```
+
+In an `extern` block, a field like this is written with a function type: the parameter types in brackets, `->`, then the result type, or `()` for none. The types are the ones a C function declared in the block can take and return:
+
+```
+extern "ops"
+    struct Ops
+        name: string
+        add: (int, int) -> int
+        reset: () -> ()
+    end
+    function ops_get(): Ops*
+end
+
+var ops = ops_get()
+print (ops.add (2, 3))      # 5
+ops.reset()
+```
+
+Step by step:
+
+1. `ops_get()` gives a pointer to C's `Ops` struct.
+2. `ops.add` reads the address stored in the field `add`.
+3. `ops.add (2, 3)` calls the C function at that address. Its arguments are checked and converted exactly as for a C function declared in the block, and the call is made the same way, so nothing is allocated.
+
+A C function can also return an address, written the same way as its result type: `function ops_adder(): (int, int) -> int`.
+
+An address can be stored in a variable, compared, written into another struct's field, and called from there. It's a value of its own type, a **C function**, not a Lui function: it can't be stored where a Lui function is expected, and a Lui function can't be stored in its place, because C calls the two in different ways. An error shows the difference:
+
+```
+'g' is a function (int) -> int, so it can't hold a C function (int) -> int
+```
+
+A field that C may leave `NULL` is optional. The function type goes in brackets, `add: ((int, int) -> int)?`, since `(int, int) -> int?` is a function that returns an `int?`. As with any optional, check that it isn't `nil` before calling it. Reading a `NULL` from a field that isn't optional is an error.
+
+A C function's parameter can't have a function type yet.
+
 ## Calling a C Function
 
 A C function is called like a Lui function, and the type checker checks its arguments the same way. An `int` argument is turned into a `double` where the function takes a `double`, so `pow (2, 10)` is the same as `pow (2.0, 10.0)`.

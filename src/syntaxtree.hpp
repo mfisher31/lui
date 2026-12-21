@@ -208,6 +208,10 @@ struct Call {
     // A call to a C function (set by the type checker)
     mutable const ExternFunction* external { nullptr };
 
+    // A call through a C function's address, whose type this is (set by
+    // the type checker)
+    mutable const Type* c_function { nullptr };
+
     // A call to the built-in gc (set by the type checker), and the C
     // function it gives the value to free it, or null for gc (value, nil)
     mutable bool gc { false };

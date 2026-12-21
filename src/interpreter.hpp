@@ -437,6 +437,8 @@ public:
             return call_builtin (c);
         if (c.external != nullptr)
             return call_external (c);
+        if (c.c_function != nullptr)
+            return call_c_function (c);
         if (c.gc)
             return call_gc (c);
         if (c.fixed_length != 0)
@@ -587,7 +589,7 @@ private:
         std::memcpy (&address, at, sizeof address);
         if (address == nullptr) {
             if (value->kind != Type::optional)
-                throw std::runtime_error (what() + ", but it isn't optional: declare it as " + TypeTable::describe (value) + "? if it can");
+                throw std::runtime_error (what() + ", but it isn't optional: declare it as " + TypeTable::describe_optional (value) + " if it can");
             return Value();
         }
         if (base_kind (value) == Type::opaque)
@@ -732,6 +734,22 @@ private:
     // element.
     Value call_external (const Call& c) {
         const ExternFunction& function = *c.external;
+        return call_c (function.address, function.c_params, function.type->result, function.c_result, c, [&] { return "the C function '" + function.symbol + "'"; });
+    }
+
+    // A call through a C function's address, read from where C left it
+    Value call_c_function (const Call& c) {
+        const Value callee = evaluate (*c.callee);
+        if (! callee.is_pointer())
+            throw std::runtime_error (std::format ("attempt to call a {} value", callee.type_name()));
+        const Type& type = *c.c_function;
+        return call_c (callee.as_pointer(), type.c_fields, type.result, type.storage, c, [] { return std::string ("this C function"); });
+    }
+
+    // Calls the C function at `function`, which takes c_params and gives
+    // `result`, with the arguments of `c`. `what` names it for an error.
+    template <class What>
+    Value call_c (void* function, const std::vector<CType>& c_params, TypeRef result, CType c_result, const Call& c, What&& what) {
         int64_t ints[ffi::max_ints] {};
         double doubles[ffi::max_doubles] {};
         std::size_t int_count = 0, double_count = 0;
@@ -740,9 +758,9 @@ private:
             const Value value = evaluate (*c.args[i]);
             if (c.to_double[i] || value.is_double()) {
                 const double d          = c.to_double[i] ? static_cast<double> (value.as_int()) : value.as_double();
-                doubles[double_count++] = function.c_params[i] == CType::float32 ? float_slot (d) : d;
+                doubles[double_count++] = c_params[i] == CType::float32 ? float_slot (d) : d;
             } else if (value.is_int())
-                ints[int_count++] = c_cut (function.c_params[i], value.as_int());
+                ints[int_count++] = c_cut (c_params[i], value.as_int());
             else if (value.is_bool())
                 ints[int_count++] = value.as_bool() ? 1 : 0;
             else if (value.is_string()) {
@@ -764,24 +782,23 @@ private:
 
         if constexpr (! ffi::supported)
             throw std::runtime_error ("calling C functions isn't supported on this platform yet");
-        const TypeRef result = function.type->result;
         switch (result->kind) {
             case Type::real: {
-                const double d = ffi::call_double (function.address, ints, doubles);
-                return function.c_result == CType::float32 ? from_float_slot (d) : d;
+                const double d = ffi::call_double (function, ints, doubles);
+                return c_result == CType::float32 ? from_float_slot (d) : d;
             }
             case Type::integer: // only the low bits of a smaller C type's result are C's
-                return c_cut (function.c_result, ffi::call_int (function.address, ints, doubles));
+                return c_cut (c_result, ffi::call_int (function, ints, doubles));
             case Type::boolean: // only its lowest byte is set
-                return (ffi::call_int (function.address, ints, doubles) & 0xff) != 0;
+                return (ffi::call_int (function, ints, doubles) & 0xff) != 0;
             case Type::none:
-                ffi::call_int (function.address, ints, doubles);
+                ffi::call_int (function, ints, doubles);
                 return Value();
             default: { // a string or a pointer, which may be NULL
-                void* const address = reinterpret_cast<void*> (static_cast<std::intptr_t> (ffi::call_int (function.address, ints, doubles)));
+                void* const address = reinterpret_cast<void*> (static_cast<std::intptr_t> (ffi::call_int (function, ints, doubles)));
                 if (address == nullptr) {
                     if (result->kind != Type::optional)
-                        throw std::runtime_error ("the C function '" + function.symbol + "' gave NULL, but its result isn't optional: declare it as " + TypeTable::describe (result) + "? if it can");
+                        throw std::runtime_error (what() + " gave NULL, but its result isn't optional: declare it as " + TypeTable::describe_optional (result) + " if it can");
                     return Value();
                 }
                 if (base_kind (result) == Type::opaque)
