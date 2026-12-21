@@ -425,6 +425,42 @@ static void destroy (Header* header) {
     std::free (header);
 }
 
+// Lui functions given to C to call. C is given a handle as user data,
+// which the function compiled for the call reads the closure from. A
+// handle refers to its closure weakly: a collection that frees the
+// closure clears it, and a call from C after that does nothing. Since C
+// can still hold a handle, each lasts until the program exits.
+struct Callback {
+    void* closure;
+};
+static std::unordered_map<void*, Callback*>* callbacks = nullptr; // by closure; made by the first, and never destroyed
+
+// The handle for a closure: the same one each time, and null for null
+void* lui_callback (void* closure) {
+    if (closure == nullptr)
+        return nullptr;
+    if (callbacks == nullptr)
+        callbacks = new std::unordered_map<void*, Callback*>();
+    auto& handle = (*callbacks)[closure];
+    if (handle == nullptr)
+        handle = new Callback { closure };
+    return handle;
+}
+
+// Clears the handles of the closures this collection frees
+static void clear_callbacks() {
+    if (callbacks == nullptr)
+        return;
+    for (auto it = callbacks->begin(); it != callbacks->end();) {
+        if ((header_of (it->first)->flags & (marked | permanent)) == 0) {
+            it->second->closure = nullptr;
+            it                  = callbacks->erase (it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 // Marks everything the frames and the globals point to, and whatever that
 // points to, then frees every object that wasn't marked
 void lui_gc_collect() {
@@ -458,6 +494,8 @@ void lui_gc_collect() {
             finalizer.free (address);
         }
     }
+
+    clear_callbacks();
 
     size_t live   = 0;
     Header** link = &objects;

@@ -734,7 +734,7 @@ private:
     // element.
     Value call_external (const Call& c) {
         const ExternFunction& function = *c.external;
-        return call_c (function.address, function.c_params, function.type->result, function.c_result, c, [&] { return "the C function '" + function.symbol + "'"; });
+        return call_c (function.address, function.c_params, function.type->result, function.c_result, c, &function.callbacks, [&] { return "the C function '" + function.symbol + "'"; });
     }
 
     // A call through a C function's address, read from where C left it
@@ -743,65 +743,113 @@ private:
         if (! callee.is_pointer())
             throw std::runtime_error (std::format ("attempt to call a {} value", callee.type_name()));
         const Type& type = *c.c_function;
-        return call_c (callee.as_pointer(), type.c_fields, type.result, type.storage, c, [] { return std::string ("this C function"); });
+        return call_c (callee.as_pointer(), type.c_fields, type.result, type.storage, c, nullptr, [] { return std::string ("this C function"); });
     }
 
     // Calls the C function at `function`, which takes c_params and gives
-    // `result`, with the arguments of `c`. `what` names it for an error.
+    // `result`, with the arguments of `c`. `callbacks` says which
+    // parameters take a Lui function for C to call, if any do. `what`
+    // names the function for an error.
+    //
+    // C can call Lui functions while it runs, which can collect, so the
+    // values given to C stay on the stack until it returns. An error in one
+    // of them is kept until then, and thrown here, since it can't pass
+    // through C.
     template <class What>
-    Value call_c (void* function, const std::vector<CType>& c_params, TypeRef result, CType c_result, const Call& c, What&& what) {
+    Value call_c (void* function, const std::vector<CType>& c_params, TypeRef result, CType c_result, const Call& c, const std::vector<const Type*>* callbacks, What&& what) {
         int64_t ints[ffi::max_ints] {};
         double doubles[ffi::max_doubles] {};
         std::size_t int_count = 0, double_count = 0;
-        Value* const top = _top;
+        Scope scope { *this };
         for (std::size_t i = 0; i < c.args.size(); ++i) {
             const Value value = evaluate (*c.args[i]);
-            if (c.to_double[i] || value.is_double()) {
-                const double d          = c.to_double[i] ? static_cast<double> (value.as_int()) : value.as_double();
-                doubles[double_count++] = c_params[i] == CType::float32 ? float_slot (d) : d;
-            } else if (value.is_int())
-                ints[int_count++] = c_cut (c_params[i], value.as_int());
-            else if (value.is_bool())
-                ints[int_count++] = value.as_bool() ? 1 : 0;
-            else if (value.is_string()) {
-                // Its bytes end with a '\0', as C expects. It's kept from
-                // the collector until the call, since a later argument can
-                // collect.
-                root (value);
-                ints[int_count++] = static_cast<int64_t> (reinterpret_cast<std::intptr_t> (value.as_string()->data()));
-            } else if (value.is_pointer())
-                ints[int_count++] = static_cast<int64_t> (reinterpret_cast<std::intptr_t> (value.as_pointer()));
-            else if (value.is_table()) {
-                // Kept from the collector until the call, as a string is
-                root (value);
-                ints[int_count++] = static_cast<int64_t> (reinterpret_cast<std::intptr_t> (value.as_table()->c_data()));
-            } else
-                ints[int_count++] = 0; // nil
+            if (callbacks != nullptr && (*callbacks)[i] != nullptr) {
+                // The address of the C function that runs it, then the
+                // handle that function is given, or two NULLs for nil
+                if (! value.is_nil()) {
+                    const Type& c_type = *(*callbacks)[i];
+                    root (value);
+                    ints[int_count++] = address_of (is_double_result (c_type) ? ffi::callback_double() : ffi::callback_int());
+                    ints[int_count++] = address_of (_state.callback (value, &c_type));
+                } else {
+                    int_count += 2;
+                }
+                continue;
+            }
+            if (c.to_double[i] || value.is_double())
+                doubles[double_count++] = to_c_double (c.to_double[i] ? static_cast<double> (value.as_int()) : value.as_double(), c_params[i]);
+            else {
+                // A string's bytes end with a '\0', as C expects. It, or a
+                // table, is kept from the collector until the call returns.
+                if (value.is_string() || value.is_table())
+                    root (value);
+                ints[int_count++] = to_c_int (value, c_params[i]);
+            }
         }
-        _top = top;
 
         if constexpr (! ffi::supported)
             throw std::runtime_error ("calling C functions isn't supported on this platform yet");
-        switch (result->kind) {
-            case Type::real: {
-                const double d = ffi::call_double (function, ints, doubles);
-                return c_result == CType::float32 ? from_float_slot (d) : d;
-            }
-            case Type::integer: // only the low bits of a smaller C type's result are C's
-                return c_cut (c_result, ffi::call_int (function, ints, doubles));
+        _stack.top                = _top;
+        const bool returns_double = result->kind == Type::real;
+        int64_t int_result        = 0;
+        double double_result      = 0;
+        if (returns_double)
+            double_result = ffi::call_double (function, ints, doubles);
+        else
+            int_result = ffi::call_int (function, ints, doubles);
+        if (_state.callback_error)
+            std::rethrow_exception (std::exchange (_state.callback_error, nullptr));
+        return from_c (result, c_result, int_result, double_result, [&] { return what() + " gave NULL, but its result isn't optional: declare it as " + TypeTable::describe_optional (result) + " if it can"; });
+    }
+
+    static int64_t address_of (const void* address) noexcept {
+        return static_cast<int64_t> (reinterpret_cast<std::intptr_t> (address));
+    }
+
+    // Whether C takes a function's result from a double's register
+    static bool is_double_result (const Type& c_type) noexcept { return c_type.result->kind == Type::real; }
+
+    // A value C takes in an int's register: an int, cut to the bits of `c`,
+    // a bool, a string's bytes, a pointer, an array's first element, or
+    // NULL for nil
+    static int64_t to_c_int (const Value& value, CType c) {
+        if (value.is_int())
+            return c_cut (c, value.as_int());
+        if (value.is_bool())
+            return value.as_bool() ? 1 : 0;
+        if (value.is_string())
+            return address_of (value.as_string()->data());
+        if (value.is_pointer())
+            return address_of (value.as_pointer());
+        if (value.is_table())
+            return address_of (value.as_table()->c_data());
+        return 0;
+    }
+
+    static double to_c_double (double d, CType c) noexcept { return c == CType::float32 ? float_slot (d) : d; }
+
+    // A value of `type` C gave, from an int's register or a double's,
+    // converted as `c` says. A NULL is nil for an optional, and otherwise
+    // an error, with the message `null`.
+    template <class Null>
+    Value from_c (TypeRef type, CType c, int64_t i, double d, Null&& null) {
+        switch (type->kind) {
+            case Type::real:
+                return c == CType::float32 ? from_float_slot (d) : d;
+            case Type::integer: // only the low bits of a smaller C type are C's
+                return c_cut (c, i);
             case Type::boolean: // only its lowest byte is set
-                return (ffi::call_int (function, ints, doubles) & 0xff) != 0;
+                return (i & 0xff) != 0;
             case Type::none:
-                ffi::call_int (function, ints, doubles);
                 return Value();
             default: { // a string or a pointer, which may be NULL
-                void* const address = reinterpret_cast<void*> (static_cast<std::intptr_t> (ffi::call_int (function, ints, doubles)));
+                void* const address = reinterpret_cast<void*> (static_cast<std::intptr_t> (i));
                 if (address == nullptr) {
-                    if (result->kind != Type::optional)
-                        throw std::runtime_error (what() + " gave NULL, but its result isn't optional: declare it as " + TypeTable::describe_optional (result) + " if it can");
+                    if (type->kind != Type::optional)
+                        throw std::runtime_error (null());
                     return Value();
                 }
-                if (base_kind (result) == Type::opaque)
+                if (base_kind (type) == Type::opaque)
                     return Pointer { address };
                 // A copy: the C string still belongs to C
                 const std::string_view text { static_cast<const char*> (address) };
@@ -812,6 +860,37 @@ private:
         }
     }
 
+public:
+    /** Runs `function` for C, which called it as `c_type` says, with the
+        registers C filled: its user data in ints[0], and then the
+        function's arguments. Sets the result C gets in `int_result` or
+        `double_result`. */
+    void call_back (const Value& function, const Type& c_type, const int64_t* ints, const double* doubles, int64_t& int_result, double& double_result) {
+        Scope scope { *this };
+        push (function);
+        Value* const args     = _top;
+        std::size_t int_count = 1, double_count = 0;
+        for (std::size_t i = 0; i < c_type.items.size(); ++i) {
+            const TypeRef type = c_type.items[i];
+            const bool real    = type->kind == Type::real;
+            const int64_t n    = real ? 0 : ints[int_count++];
+            const double d     = real ? doubles[double_count++] : 0;
+            push (from_c (type, c_type.c_fields[i], n, d, [&] { return "C gave NULL as argument " + std::to_string (i + 1) + " of a function it calls, but it isn't optional: declare it as " + TypeTable::describe_optional (type) + " if it can"; }));
+        }
+        Value result;
+        if (function.is_native_function()) {
+            _stack.top = _top;
+            result     = function.as_native_function()->fn (_state, { args, c_type.items.size() });
+        } else {
+            result = call_script (*function.as_script_function(), args, c_type.items.size());
+        }
+        if (is_double_result (c_type))
+            double_result = to_c_double (result.is_int() ? static_cast<double> (result.as_int()) : result.as_double(), c_type.storage);
+        else if (c_type.result->kind != Type::none)
+            int_result = to_c_int (result, c_type.storage);
+    }
+
+private:
     // gc (value, free), or gc (value, nil): gives the collector the pointer
     // to free, or takes it back. nil is left alone.
     Value call_gc (const Call& c) {

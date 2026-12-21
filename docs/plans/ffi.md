@@ -270,8 +270,9 @@ Two directions:
 
 - **Calling a C function pointer:** some functions are only reachable through a pointer stored in a struct. LV2 plugins are run this way: a descriptor struct holds pointers to the plugin's `run` and `connect_port` functions. A struct field or a C function's result can have a function type, and calling it uses the same shape as any C call. Its value is the address, a type of its own, so calling one allocates nothing.
 - **Callbacks:** a C library calls a function the program gives it, such as a GUI calling a click handler. C needs a plain function pointer, and usually takes a `void*` of user data with it.
-  - A compiled Lui function can be given directly.
-  - The interpreter needs a small set of fixed C functions that use the user data to find the Lui function, then run it.
+  - A compiled program has a C function compiled for each way of calling, which reads the closure from the user data and calls it.
+  - The interpreter has two fixed C functions, one for a result in an int register and one for a double, that use the user data to find the Lui function, then run it.
+  - The user data is a handle that refers to the Lui function weakly, so a function that refers to the C object it's given to can still be collected. A collection clears the handle, and a call after that does nothing.
 
 ## Structs Passed by Value
 
@@ -401,7 +402,7 @@ Each step works on its own, in both the interpreter and compiled programs:
    4. **Structs** *(built)*: `extern struct`, in place, and `Feature*` for C's own, and arrays of structs and of pointers to them. Not yet: a struct whose fields point to its own type, such as a list's `next: Node*`.
 6. **Function pointers and callbacks.** *Milestone: run an LV2 plugin over a buffer.*
    1. **Calling C functions' addresses** *(built)*: a struct field or a C function's result of a function type, such as `run: (Handle, uint32) -> ()`, called the same way as a declared C function.
-   2. **Callbacks:** C calling a Lui function. Not yet.
+   2. **Callbacks** *(built)*: a C function's parameter of a function type takes a Lui function, given to C as a function's address and user data, which C gives back first. C refers to it weakly. The interpreter runs it through two fixed C functions, and a compiled program through one compiled for each way of calling.
 7. **Source files in binding modules,** for C layers over C++ and for `static inline` functions.
 8. **Structs passed by value,** if a library Lui needs requires them.
 9. **Library names:** one rule for finding a library's file from its name, which both the interpreter and the compiler follow, for versioned files on Linux, libraries outside the system's folders, and pkg-config names that differ from file names. See [Library Names](#library-names).

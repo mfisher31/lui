@@ -568,30 +568,48 @@ private:
     // A C function's parameters and result, as an extern declaration or a
     // C function's type writes them: each one's Lui type and how it's
     // converted for C. `name` is what an error calls the function.
+    // A parameter of a function type, in a declared C function, is a Lui
+    // function C calls back: `callbacks` has how C calls it, as a C
+    // function's type, and null for any other parameter.
     struct CSignature {
         std::vector<TypeRef> params;
         std::vector<CType> c_params;
+        std::vector<TypeRef> callbacks;
         TypeRef result;
         CType c_result { CType::same };
     };
 
-    CSignature c_signature (std::span<const TypeExpr> param_types, const TypeExpr* written_result, const SourceLocation& where, const std::string& name) {
+    CSignature c_signature (std::span<const TypeExpr> param_types, const TypeExpr* written_result, const SourceLocation& where, const std::string& name, bool takes_callbacks) {
         CSignature signature;
         std::size_t ints = 0, doubles = 0;
         for (const auto& written : param_types) {
+            const bool optional   = written.kind == TypeExpr::optional;
+            const TypeExpr& inner = optional ? written.items[0] : written;
+            if (inner.kind == TypeExpr::function) {
+                if (! takes_callbacks)
+                    fail (written.where, "a C function's address can't take a function yet");
+                // C gets two arguments for it: the address of a function
+                // that runs it, and the user data that function is given
+                const TypeRef c_type = c_function (inner, true);
+                const TypeRef type   = _types.function (c_type->items, c_type->result);
+                ints += 2;
+                signature.params.push_back (optional ? _types.optional (type) : type);
+                signature.c_params.push_back (CType::same);
+                signature.callbacks.push_back (c_type);
+                continue;
+            }
             const auto [type, c] = extern_type (written);
             // An array of one of C's types is given as the address of its
             // first element
             const bool c_array = (type->kind == Type::array && type->storage != CType::same) || type->kind == Type::fixed;
             if (type->kind == Type::c_struct)
                 fail (written.where, "a C function can't take a struct itself yet, only a pointer to one: write " + TypeTable::describe (type) + "*");
-            if (base (type)->c_function())
-                fail (written.where, "a C function can't take a function yet");
             if (! c_type (type) && ! c_array)
                 fail (written.where, std::string ("a C function's parameter can only be ") + c_types + ", or an array of one of C's number types, such as [float], not " + a (type));
             ++(type->kind == Type::real ? doubles : ints);
             signature.params.push_back (type);
             signature.c_params.push_back (c);
+            signature.callbacks.push_back (nullptr);
         }
         if (ints > max_c_arguments || doubles > max_c_arguments)
             fail (where, name + " has too many parameters for a C function: it can have up to " + std::to_string (max_c_arguments) + " doubles, and " + std::to_string (max_c_arguments) + " of everything else");
@@ -603,10 +621,22 @@ private:
         return signature;
     }
 
-    // A function type written in an extern block: a C function's address
-    TypeRef c_function (const TypeExpr& written) {
+    // A function type written in an extern block: a C function's address,
+    // or, for a callback, how C calls a Lui function, with its user data
+    // first
+    TypeRef c_function (const TypeExpr& written, bool callback = false) {
         const std::size_t count = written.items.size() - (written.has_result ? 1 : 0);
-        auto signature          = c_signature ({ written.items.data(), count }, written.has_result ? &written.items.back() : nullptr, written.where, "this function");
+        auto signature          = c_signature ({ written.items.data(), count }, written.has_result ? &written.items.back() : nullptr, written.where, "this function", false);
+        if (callback) {
+            std::size_t ints = 1; // the user data
+            for (const TypeRef param : signature.params) {
+                if (! c_type (param))
+                    fail (written.where, std::string ("a function C calls can only take ") + c_types + ", not " + a (param));
+                ints += param->kind == Type::real ? 0 : 1;
+            }
+            if (ints > max_c_arguments)
+                fail (written.where, "a function C calls can take up to " + std::to_string (max_c_arguments - 1) + " values that aren't doubles, after the user data C gives first");
+        }
         return _types.c_function (std::move (signature.params), std::move (signature.c_params), signature.result, signature.c_result);
     }
 
@@ -705,8 +735,9 @@ private:
     }
 
     void declare_extern (const ExternFunction& function) {
-        auto signature     = c_signature (function.param_types, function.result.get(), function.where, "'" + shown (function.name) + "'");
+        auto signature     = c_signature (function.param_types, function.result.get(), function.where, "'" + shown (function.name) + "'", true);
         function.c_params  = std::move (signature.c_params);
+        function.callbacks = std::move (signature.callbacks);
         function.c_result  = signature.c_result;
         const TypeRef type = _types.function (std::move (signature.params), signature.result);
         if (const TypeRef existing = find_global (function.name)) {

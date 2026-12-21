@@ -1132,6 +1132,93 @@ TEST (Compiler, CFunctionAddresses) {
     EXPECT_SAME ("extern struct S f: (int) -> int end end var s: S print (s.f (1))");
 }
 
+TEST (Compiler, Callbacks) {
+    const std::string block = "extern \"" LUI_TEST_LIBRARY "\" " R"(
+        struct Point
+            x: int32
+            y: double
+            flag: uint8
+            name: string?
+        end
+        function lui_library_call_twice (f: (int) -> int, x: int): int
+        function lui_library_halve_with (f: (float) -> float, x: float): double
+        function lui_library_test_point (f: (Point*) -> bool): bool
+        function lui_library_name_length (f: (int) -> string?): int
+        function lui_library_given (f: (() -> ())?): bool
+        function lui_library_keep (f: (int32, double, string?) -> ())
+        function lui_library_fire (n: int32): int
+        function lui_library_length_after (text: string, f: () -> ()): int
+    end
+)";
+    EXPECT_SAME (block + R"(
+        var calls = 0
+        print (lui_library_call_twice (function (x: int): int calls += 1 return x * 10 end, 3), calls)
+        print (lui_library_halve_with (function (x: double): double return x / 2 end, 5))
+        print (lui_library_test_point (function (p: Point*): bool return p.x == 7 end))
+        print (lui_library_name_length (function (n: int): string? return if n == 3 then "three" else nil end))
+        print (lui_library_name_length (function (n: int): string? return nil end))
+        print (lui_library_given (nil), lui_library_given (function() end))
+        var log = ""
+        lui_library_keep (function (n: int, half: double, name: string?)
+            log = log .. n .. ":" .. half .. ":" .. (if name != nil then name else "none") .. " "
+        end)
+        lui_library_fire (1)
+        lui_library_fire (2)
+        print (log)
+        print (lui_library_call_twice (function (x: int): int return lui_library_call_twice (function (y: int): int return y + 1 end, x) end, 0))
+        function churn()
+            var i = 0
+            while i < 100 do
+                var t = { "x" .. i }
+                i += 1
+            end
+        end
+        var n = 12
+        print (lui_library_length_after ("made " .. n .. " times", churn))
+)");
+    if (! have_clang())
+        GTEST_SKIP() << "clang++ isn't installed";
+    // Collecting at every safe point, inside callbacks too
+    EXPECT_EQ (collecting_always (block + R"(
+        var calls = 0
+        print (lui_library_call_twice (function (x: int): int calls += 1 return x * 10 end, 3), calls)
+        print (lui_library_halve_with (function (x: double): double return x / 2 end, 5))
+        print (lui_library_test_point (function (p: Point*): bool return p.x == 7 end))
+        print (lui_library_name_length (function (n: int): string? return if n == 3 then "three" else nil end))
+        print (lui_library_name_length (function (n: int): string? return nil end))
+        print (lui_library_given (nil), lui_library_given (function() end))
+        var log = ""
+        lui_library_keep (function (n: int, half: double, name: string?)
+            log = log .. n .. ":" .. half .. ":" .. (if name != nil then name else "none") .. " "
+        end)
+        lui_library_fire (1)
+        lui_library_fire (2)
+        print (log)
+        print (lui_library_call_twice (function (x: int): int return lui_library_call_twice (function (y: int): int return y + 1 end, x) end, 0))
+        function churn()
+            var i = 0
+            while i < 100 do
+                var t = { "x" .. i }
+                i += 1
+            end
+        end
+        var n = 12
+        print (lui_library_length_after ("made " .. n .. " times", churn))
+)"), "300\t2\n2.5\ntrue\n5\n-1\nfalse\ttrue\n1:0.5:none 2:1.0:even \n4\n13\n");
+    // C refers to a function weakly: once nothing in Lui does, a collection
+    // frees it, and C calling it does nothing
+    const std::string adders = R"(
+        function tick() var s = "a" .. 1 end
+        function keep_adder (k: int)
+            lui_library_keep (function (n: int, half: double, name: string?) print (k + n) end)
+        end
+        function adder (k: int): (int, double, string?) -> ()
+            return function (n: int, half: double, name: string?) print (k + n) end
+        end
+    )";
+    EXPECT_EQ (collecting_always (block + adders + "keep_adder (10) lui_library_fire (1) tick() lui_library_fire (2) var held = adder (100) lui_library_keep (held) tick() lui_library_fire (3)"), "11\n103\n");
+}
+
 TEST (Compiler, CArrays) {
     EXPECT_SAME ("var f: [float] = { 0.1 } print (f[0] == 0.1, f[0])");
     EXPECT_SAME ("var b: [uint8] = { 300, -1 } var c: [int8] = { 255 } print (b[0], b[1], c[0])");

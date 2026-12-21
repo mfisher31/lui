@@ -79,6 +79,27 @@ inline constexpr std::size_t max_doubles = 8;
 int64_t call_int (void* function, const int64_t* ints, const double* doubles);
 double call_double (void* function, const int64_t* ints, const double* doubles);
 
+/** A Lui function that C calls, through callback_int() or
+    callback_double(). C gives the address of one of these as its user
+    data, the first argument of every call, which is in ints[0]. */
+class Callback {
+public:
+    virtual ~Callback() = default;
+
+    /** Runs the function with the registers C filled, `ints` and
+        `doubles`, each holding max_ints or max_doubles values, and sets
+        `int_result` or `double_result` to what goes back to C. It never
+        throws, since an exception can't pass through C's frames. */
+    virtual void run (const int64_t* ints, const double* doubles, int64_t& int_result, double& double_result) noexcept = 0;
+};
+
+/** The C functions that run a Callback, given as its user data first: one
+    for a function that returns an int, a bool, a pointer or nothing, and
+    one for a function that returns a double or a float. Like call_int,
+    each reads every register a call could fill, and uses the ones C did. */
+void* callback_int();
+void* callback_double();
+
 } // namespace ffi
 
 } // namespace lui

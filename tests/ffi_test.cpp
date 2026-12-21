@@ -757,8 +757,99 @@ TEST (CFunctions, AreOnlyCsOwn) {
     EXPECT_EQ (run (s + "print (s.f (1))"), "the field 'f' of S holds NULL, but it isn't optional: declare it as ((int) -> int)? if it can\n");
     EXPECT_EQ (run (s + "print (s.f (1.5))"), "error:1:62 argument 1 of this function must be an int, not a double\n");
     EXPECT_EQ (run ("extern struct S f: ((int) -> int)? end end var s: S s.f (1)"), "error:1:57 a value of type ((int) -> int)? can't be called\n");
-    EXPECT_EQ (run ("extern function floor (f: (int) -> int): double end"), "error:1:27 a C function can't take a function yet\n");
     EXPECT_EQ (run ("extern struct S f: (int, [string]) -> int end end"), "error:1:26 a C function's parameter can only be an int, a double, a bool, a string, a type declared in an extern block, or one of C's types: int8, uint8, int16, uint16, int32, uint32, float or pointer, or an array of one of C's number types, such as [float], not a value of type [string]\n");
+}
+
+namespace {
+constexpr std::string_view callbacks = R"(
+        struct Point
+            x: int32
+            y: double
+            flag: uint8
+            name: string?
+        end
+        function lui_library_call_twice (f: (int) -> int, x: int): int
+        function lui_library_halve_with (f: (float) -> float, x: float): double
+        function lui_library_test_point (f: (Point*) -> bool): bool
+        function lui_library_name_length (f: (int) -> string?): int
+        function lui_library_given (f: (() -> ())?): bool
+        function lui_library_keep (f: (int32, double, string?) -> ())
+        function lui_library_fire (n: int32): int
+        function lui_library_length_after (text: string, f: () -> ()): int
+)";
+} // namespace
+
+TEST (Callbacks, RunLuiFunctionsForC) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (library_block (callbacks) + R"(
+        var calls = 0
+        print (lui_library_call_twice (function (x: int): int calls += 1 return x * 10 end, 3), calls)
+        print (lui_library_halve_with (function (x: double): double return x / 2 end, 5))
+        print (lui_library_test_point (function (p: Point*): bool return p.x == 7 end))
+        print (lui_library_name_length (function (n: int): string? return if n == 3 then "three" else nil end))
+        print (lui_library_name_length (function (n: int): string? return nil end))
+        print (lui_library_given (nil), lui_library_given (function() end))
+        var log = ""
+        lui_library_keep (function (n: int, half: double, name: string?)
+            log = log .. n .. ":" .. half .. ":" .. (if name != nil then name else "none") .. " "
+        end)
+        lui_library_fire (1)
+        lui_library_fire (2)
+        print (log)
+        print (lui_library_call_twice (function (x: int): int return lui_library_call_twice (function (y: int): int return y + 1 end, x) end, 0))
+        function churn()
+            var i = 0
+            while i < 100 do
+                var t = { "x" .. i }
+                i += 1
+            end
+        end
+        var n = 12
+        print (lui_library_length_after ("made " .. n .. " times", churn))
+)"),
+               "300\t2\n2.5\ntrue\n5\n-1\nfalse\ttrue\n1:0.5:none 2:1.0:even \n4\n13\n");
+}
+
+TEST (Callbacks, AnErrorIsThrownWhenCReturns) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    EXPECT_EQ (run (library_block (callbacks) + "lui_library_keep (function (n: int, half: double, name: string?) var t = { 1 } t[n] = 1 end) lui_library_fire (5) print (\"not reached\")"),
+               "index 5 is out of range for an array of length 1\n");
+    EXPECT_EQ (run (library_block ("function keep_strict (f: (int32, double, string) -> ()) = \"lui_library_keep\" function lui_library_fire (n: int32): int") + "keep_strict (function (n: int, half: double, name: string) end) lui_library_fire (1)"),
+               "C gave NULL as argument 3 of a function it calls, but it isn't optional: declare it as string? if it can\n");
+}
+
+TEST (Callbacks, DontKeepTheirFunctions) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    // C refers to a function weakly: once nothing in Lui does, a collection
+    // frees it, and C calling it does nothing
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    impl (state).run (library_block (callbacks) + R"(
+        function keep_adder (k: int)
+            lui_library_keep (function (n: int, half: double, name: string?) print (k + n) end)
+        end
+        function adder (k: int): (int, double, string?) -> ()
+            return function (n: int, half: double, name: string?) print (k + n) end
+        end
+        keep_adder (10)
+        lui_library_fire (1)
+    )");
+    state.collect();
+    impl (state).run ("lui_library_fire (2) var held = adder (100) lui_library_keep (held)");
+    state.collect();
+    impl (state).run ("lui_library_fire (3)");
+    EXPECT_EQ (out.str(), "11\n103\n");
+}
+
+TEST (Callbacks, AreCsTypes) {
+    EXPECT_EQ (run ("extern function floor (f: ([int]) -> ()): double end"), "error:1:28 a C function's parameter can only be an int, a double, a bool, a string, a type declared in an extern block, or one of C's types: int8, uint8, int16, uint16, int32, uint32, float or pointer, or an array of one of C's number types, such as [float], not a value of type [int]\n");
+    EXPECT_EQ (run ("extern function floor (f: ([float]) -> ()): double end"), "error:1:27 a function C calls can only take an int, a double, a bool, a string, a type declared in an extern block, or one of C's types: int8, uint8, int16, uint16, int32, uint32, float or pointer, not a value of type [float]\n");
+    EXPECT_EQ (run ("extern struct S f: ((int) -> ()) -> () end end"), "error:1:21 a C function's address can't take a function yet\n");
+    EXPECT_EQ (run (library_block (callbacks) + "lui_library_call_twice (function (x: int): double return 1.5 end, 1)"), "error:16:30 argument 1 of 'lui_library_call_twice' must be a function (int) -> int, not a function (int) -> double\n");
 }
 
 TEST (Structs, NullIsNilOnlyWhenOptional) {

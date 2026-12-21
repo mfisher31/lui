@@ -191,7 +191,8 @@ struct ExternFunction {
     mutable const Type* type { nullptr };   // its function type (set by the type checker)
     mutable std::vector<CType> c_params {}; // and how each parameter, and the result, is converted
     mutable CType c_result { CType::same };
-    mutable void* address { nullptr }; // where the function is (set when its file is loaded)
+    mutable std::vector<const Type*> callbacks {}; // for each parameter that's a Lui function C calls, how C calls it; else null
+    mutable void* address { nullptr };             // where the function is (set when its file is loaded)
 };
 
 struct Call {

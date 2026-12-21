@@ -111,6 +111,49 @@ State::Impl::~Impl() {
     }
 }
 
+// What C calls: runs the function, unless a collection has freed it or
+// an earlier call failed
+struct State::Impl::Callback final : ffi::Callback {
+    Callback (Impl& s, const Value& f, const Type* t) noexcept
+        : state (s), function (f), c_type (t) {}
+
+    void run (const int64_t* ints, const double* doubles, int64_t& int_result, double& double_result) noexcept override {
+        if (function.is_nil() || state.callback_error)
+            return;
+        try {
+            Interpreter { state }.call_back (function, *c_type, ints, doubles, int_result, double_result);
+        } catch (...) {
+            state.callback_error = std::current_exception();
+        }
+    }
+
+    Impl& state;
+    Value function;
+    const Type* c_type;
+};
+
+ffi::Callback* State::Impl::callback (const Value& function, const Type* c_type) {
+    const void* key        = function.is_script_function() ? static_cast<const void*> (function.as_script_function()) : static_cast<const void*> (function.as_native_function());
+    const auto [it, added] = callbacks.try_emplace (CallbackKey { key, c_type }, nullptr);
+    if (added)
+        it->second = callback_handles.emplace_back (std::make_unique<Callback> (*this, function, c_type)).get();
+    return it->second;
+}
+
+// Clears the handles of the functions this collection frees. Done after
+// marking and before sweeping, so the handles hold no freed function.
+void State::Impl::clear_callbacks() {
+    for (auto it = callbacks.begin(); it != callbacks.end();) {
+        const Value& function = it->second->function;
+        if (function.is_script_function() && ! function.as_script_function()->marked && ! function.as_script_function()->fixed) {
+            it->second->function = Value();
+            it                   = callbacks.erase (it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 void State::Impl::set_finalizer (void* address, void* free) {
     if (free == nullptr)
         finalizers.erase (address);
@@ -315,6 +358,7 @@ void State::Impl::collect() {
         trace (*object);
     }
     finalize();
+    clear_callbacks();
 
     heap.sweep();
     string_table.sweep();

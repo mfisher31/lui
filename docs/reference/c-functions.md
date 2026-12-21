@@ -325,7 +325,60 @@ An address can be stored in a variable, compared, written into another struct's 
 
 A field that C may leave `NULL` is optional. The function type goes in brackets, `add: ((int, int) -> int)?`, since `(int, int) -> int?` is a function that returns an `int?`. As with any optional, check that it isn't `nil` before calling it. Reading a `NULL` from a field that isn't optional is an error.
 
-A C function's parameter can't have a function type yet.
+## Callbacks
+
+A **callback** is a function a program gives a C library for the library to call later: a GUI calls one when a button is clicked, and a sort calls one to compare two items. C passes a callback as the function's address, and usually a second pointer with it, called **user data**, that it hands back on every call so the function can tell which of its uses it's being called for:
+
+```c
+void button_on_click (Button* b, void (*handler) (void* data, int32_t x, int32_t y), void* data);
+```
+
+A Lui function can be a callback. In an `extern` block, a C function's parameter of a function type takes one:
+
+```
+extern "buttons"
+    type Button
+    function button_on_click (b: Button, handler: (int32, int32) -> ())
+end
+
+var clicks = 0
+button_on_click (ok, function (x: int, y: int)
+    clicks += 1
+end)
+```
+
+Step by step:
+
+1. `handler: (int32, int32) -> ()` declares the parameter as a Lui function that C calls with two `int32`s and that gives back nothing. Its types are the ones a C function declared in the block can take and return, except arrays, since C can't say how long one is.
+2. The call gives C two arguments in the parameter's place: the address of a C function that runs the Lui function, then the user data that C function needs. That's why the parameter is written once in Lui but takes two in C, `handler` and `data`.
+3. When C calls `handler (data, x, y)`, the Lui function runs with `x` and `y`, converted as a C function's result is. Here it counts the click in `clicks`, which it captured.
+
+C has to give the user data **first**, before the function's own arguments, as `button_on_click` does. A C library that puts it last, or takes no user data, needs a small C function in between.
+
+A parameter whose type is optional, `handler: ((int32, int32) -> ())?`, also takes `nil`, which gives C two `NULL`s.
+
+### Keeping a Callback Alive
+
+C refers to a callback **weakly**: giving a Lui function to C doesn't keep it from being collected. Lui code has to keep the function reachable, in a variable or a table, for as long as C may call it. Once nothing in Lui refers to it, a collection can free it, and a call from C after that does nothing and gives back zero.
+
+That's on purpose. A function often refers to the C object it's given to, such as a click handler that changes its own button. If C kept the function alive, the function would keep the button alive, and neither could ever be freed.
+
+In the example above, the function is passed straight to C and kept nowhere else, so a collection can free it before any click. To keep it, store it first:
+
+```
+var on_click = function (x: int, y: int) clicks += 1 end
+button_on_click (ok, on_click)
+```
+
+Each Lui function given to C takes a few bytes that stay until the program ends, because C may still hold them.
+
+### When C Calls
+
+C can only call a callback on the thread that runs Lui, while Lui is calling into C, such as during a call that runs a GUI's event loop. A callback can call C functions itself, which can call callbacks in turn.
+
+A runtime error in a callback can't pass through C's code. It ends the callback, C's calls to callbacks do nothing until the C function Lui called returns, and the error is raised there. In a compiled program, a runtime error ends the program, as it does anywhere else.
+
+A string a callback gives back to C is only good until Lui code runs again: C has to copy it to keep it.
 
 ## Calling a C Function
 

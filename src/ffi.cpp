@@ -3,6 +3,7 @@
 
 #include "ffi.hpp"
 
+#include <cstdint>
 #include <stdexcept>
 #include <utility>
 
@@ -86,5 +87,28 @@ int64_t call_int (void* function, const int64_t* i, const double* d) {
 double call_double (void* function, const int64_t* i, const double* d) {
     return reinterpret_cast<CallDouble> (function) (i[0], i[1], i[2], i[3], i[4], i[5], i[6], i[7], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
 }
+
+namespace {
+int64_t run_int (I i0, I i1, I i2, I i3, I i4, I i5, I i6, I i7, D d0, D d1, D d2, D d3, D d4, D d5, D d6, D d7) {
+    const int64_t ints[max_ints] { i0, i1, i2, i3, i4, i5, i6, i7 };
+    const double doubles[max_doubles] { d0, d1, d2, d3, d4, d5, d6, d7 };
+    int64_t int_result   = 0;
+    double double_result = 0;
+    reinterpret_cast<Callback*> (static_cast<std::intptr_t> (i0))->run (ints, doubles, int_result, double_result);
+    return int_result;
+}
+
+double run_double (I i0, I i1, I i2, I i3, I i4, I i5, I i6, I i7, D d0, D d1, D d2, D d3, D d4, D d5, D d6, D d7) {
+    const int64_t ints[max_ints] { i0, i1, i2, i3, i4, i5, i6, i7 };
+    const double doubles[max_doubles] { d0, d1, d2, d3, d4, d5, d6, d7 };
+    int64_t int_result   = 0;
+    double double_result = 0;
+    reinterpret_cast<Callback*> (static_cast<std::intptr_t> (i0))->run (ints, doubles, int_result, double_result);
+    return double_result;
+}
+} // namespace
+
+void* callback_int() { return reinterpret_cast<void*> (&run_int); }
+void* callback_double() { return reinterpret_cast<void*> (&run_double); }
 
 } // namespace lui::ffi

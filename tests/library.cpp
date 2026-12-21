@@ -159,6 +159,35 @@ LUI_TEST_EXPORT int64_t (*lui_library_adder()) (int64_t, int64_t) { return ops_a
 // Calls `f` with 20 and 22, to check an address Lui stored
 LUI_TEST_EXPORT int64_t lui_library_apply (const lui_library_ops* ops) { return ops->add (20, 22); }
 
+// Callbacks: Lui functions C calls, each given its user data first
+LUI_TEST_EXPORT int64_t lui_library_call_twice (int64_t (*f) (void*, int64_t), void* data, int64_t x) { return f (data, f (data, x)); }
+LUI_TEST_EXPORT double lui_library_halve_with (float (*f) (void*, float), void* data, float x) { return f (data, x); }
+LUI_TEST_EXPORT bool lui_library_test_point (bool (*f) (void*, lui_library_point*), void* data) { return f (data, &the_point); }
+LUI_TEST_EXPORT int64_t lui_library_name_length (const char* (*f) (void*, int64_t), void* data) {
+    const char* name = f (data, 3);
+    return name != nullptr ? static_cast<int64_t> (std::strlen (name)) : -1;
+}
+// Calls `f`, then reads `text`, which has to have outlived anything f did
+LUI_TEST_EXPORT int64_t lui_library_length_after (const char* text, void (*f) (void*), void* data) {
+    f (data);
+    return static_cast<int64_t> (std::strlen (text));
+}
+LUI_TEST_EXPORT bool lui_library_given (void (*f) (void*), void*) { return f != nullptr; }
+
+// One callback kept to be called later, as a GUI keeps a click handler
+static void (*kept) (void*, int32_t, double, const char*) = nullptr;
+static void* kept_data                                    = nullptr;
+LUI_TEST_EXPORT void lui_library_keep (void (*f) (void*, int32_t, double, const char*), void* data) {
+    kept      = f;
+    kept_data = data;
+}
+LUI_TEST_EXPORT int64_t lui_library_fire (int32_t n) {
+    if (kept == nullptr)
+        return 0;
+    kept (kept_data, n, n * 0.5, n % 2 == 0 ? "even" : nullptr);
+    return 1;
+}
+
 // A string's length in bytes, or -1 for NULL
 LUI_TEST_EXPORT int64_t lui_library_length (const char* text) { return text != nullptr ? static_cast<int64_t> (std::strlen (text)) : -1; }
 }

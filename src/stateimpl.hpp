@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -181,6 +182,33 @@ struct State::Impl {
         to it, or with a null `free`, takes it back. */
     void set_finalizer (void* address, void* free);
 
+    // Lui functions given to C to call, each with the handle C was given as
+    // its user data, by the function and the way C calls it. A handle
+    // refers to its function weakly: a collection that frees the function
+    // clears it, and a call from C after that does nothing. Since C can
+    // still hold a handle, each lasts as long as the state.
+    struct Callback;
+    struct CallbackKey {
+        const void* function;
+        const Type* c_type;
+        bool operator== (const CallbackKey&) const = default;
+    };
+    struct CallbackHash {
+        std::size_t operator() (const CallbackKey& key) const noexcept {
+            return std::hash<const void*> {}(key.function) ^ (std::hash<const void*> {}(key.c_type) << 1);
+        }
+    };
+    std::vector<std::unique_ptr<Callback>> callback_handles;
+    std::unordered_map<CallbackKey, Callback*, CallbackHash> callbacks;
+
+    /** The handle C is given to call `function`, a script or native
+        function, as `c_type` says: the same one each time. */
+    ffi::Callback* callback (const Value& function, const Type* c_type);
+
+    // An error in a Lui function C called, kept until the C function that
+    // called it returns, since it can't pass through C
+    std::exception_ptr callback_error;
+
     // Every program and expression run from code, kept because function
     // values point into their syntax trees. Each is allocated on its own, so
     // its address never changes.
@@ -232,6 +260,7 @@ private:
     void mark (const Value& v);
     void trace (const GcObject& object);
     void finalize();
+    void clear_callbacks();
 };
 
 /** The contents of a state. */

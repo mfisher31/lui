@@ -32,6 +32,7 @@ namespace {
 
 // What the generated code calls in the runtime library
 constexpr const char* runtime_declarations = R"(declare void @lui_print_int(i64)
+declare ptr @lui_callback(ptr)
 declare void @lui_print_double(double)
 declare void @lui_print_bool(i1)
 declare void @lui_print_nil()
@@ -155,8 +156,9 @@ bool calls (const Expr& expr) {
         [] (const auto& node) -> bool {
             using Node = std::decay_t<decltype (node)>;
             if constexpr (std::is_same_v<Node, Call>)
-                // Built-in and C functions can't call Lui functions
-                return (node.callee->type->kind != Type::builtin && node.external == nullptr && node.c_function == nullptr) || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return calls (arg); });
+                // Built-in functions can't call Lui functions, and C
+                // functions can, through a callback
+                return node.callee->type->kind != Type::builtin || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return calls (arg); });
             else if constexpr (std::is_same_v<Node, Binary> || std::is_same_v<Node, Logical>)
                 return calls (node.lhs) || calls (node.rhs);
             else if constexpr (std::is_same_v<Node, Conditional>)
@@ -415,9 +417,10 @@ public:
     }
 
 private:
-    std::string _module;              // everything made so far
-    std::string _constants;           // the string literals
-    std::string _extern_declarations; // the C functions called
+    std::string _module;                           // everything made so far
+    std::string _constants;                        // the string literals
+    std::string _extern_declarations;              // the C functions called
+    std::map<const Type*, std::string> _callbacks; // the function C calls for each way of calling a Lui function
     std::set<std::string> _externs_declared;
     std::map<std::string, std::string> _strings;          // each string literal's constant
     std::map<std::string, TypeRef> _globals;              // each global variable's type
@@ -1641,7 +1644,7 @@ private:
     Operand call_external (const Call& node, const Expr& expr) {
         const ExternFunction& function = *node.external;
         const auto symbol              = declare_extern (function, expr.where);
-        return call_c (node, expr, symbol, function.type->items, function.c_params, function.type->result, function.c_result, "the C function '" + function.symbol + "'");
+        return call_c (node, expr, symbol, function.type->items, function.c_params, function.type->result, function.c_result, &function.callbacks, "the C function '" + function.symbol + "'");
     }
 
     // A call through a C function's address: an indirect call, made the
@@ -1649,22 +1652,37 @@ private:
     Operand call_c_function (const Call& node, const Expr& expr) {
         const Type& type    = *node.c_function;
         const auto function = expression (*node.callee);
-        return call_c (node, expr, function.text, type.items, type.c_fields, type.result, type.storage, "this C function");
+        return call_c (node, expr, function.text, type.items, type.c_fields, type.result, type.storage, nullptr, "this C function");
     }
 
     // Calls the C function `function`, which takes `params`, converted as
     // c_params says, and gives result_type, converted as c_result says.
-    // `name` is what an error calls it.
-    Operand call_c (const Call& node, const Expr& expr, const std::string& function, const std::vector<TypeRef>& params, const std::vector<CType>& c_params, TypeRef result_type, CType c_result, const std::string& name) {
+    // `callbacks` says which parameters take a Lui function for C to call,
+    // if any do. `name` is what an error calls it.
+    //
+    // C can call Lui functions while it runs, which can collect, so each
+    // object given to C is kept in the frame until it returns.
+    Operand call_c (const Call& node, const Expr& expr, const std::string& function, const std::vector<TypeRef>& params, const std::vector<CType>& c_params, TypeRef result_type, CType c_result, const std::vector<const Type*>* callbacks, const std::string& name) {
         std::string args;
+        const auto separator = [&] { return args.empty() ? "" : ", "; };
         for (std::size_t i = 0; i < node.args.size(); ++i) {
             const TypeRef param = params[i];
             auto arg            = expression (*node.args[i]);
             if (arg.type->in_place()) { // where it's stored
-                args += std::format ("{}ptr {}", i > 0 ? ", " : "", arg.text);
+                args += std::format ("{}ptr {}", separator(), arg.text);
                 continue;
             }
             arg = convert (arg, param);
+            root (arg);
+            if (callbacks != nullptr && (*callbacks)[i] != nullptr) {
+                // The function that runs it, then the handle it's given:
+                // two nulls for nil
+                const auto runs   = callback_function (*(*callbacks)[i], expr.where);
+                const auto handle = emit_value ("call ptr @lui_callback(ptr " + arg.text + ")");
+                const auto code   = param->kind == Type::optional ? emit_value (std::format ("select i1 {}, ptr {}, ptr null", emit_value ("icmp ne ptr " + arg.text + ", null"), runs)) : runs;
+                args += std::format ("{}ptr {}, ptr {}", separator(), code, handle);
+                continue;
+            }
             if (base (param)->kind == Type::string) {
                 // The bytes are 8 past the start, after the length; nil stays NULL
                 const auto bytes = emit_value (std::format ("getelementptr i8, ptr {}, i64 8", arg.text));
@@ -1675,7 +1693,7 @@ private:
             } else {
                 arg.text = to_c (arg.text, c_params[i]);
             }
-            args += std::format ("{}{} {}", i > 0 ? ", " : "", c_ir_type (param, c_params[i], expr.where), arg.text);
+            args += std::format ("{}{} {}", separator(), c_ir_type (param, c_params[i], expr.where), arg.text);
         }
         const auto call = std::format ("call {} {}({})", c_result_ir (result_type, c_result, expr.where), function, args);
         if (result_type->kind == Type::none) {
@@ -1688,6 +1706,64 @@ private:
         if (base (result_type)->kind == Type::opaque || base (result_type)->kind == Type::string)
             return from_c_pointer (value, result_type, name + " gave NULL, but its result isn't optional: declare it as " + TypeTable::describe_optional (result_type) + " if it can");
         return { value, result_type };
+    }
+
+    // The function C calls to run a Lui function, called as `c_type` says,
+    // with the handle lui_callback gave first: one for each way of calling.
+    // It reads the closure from the handle, and does nothing once the
+    // closure has been collected.
+    std::string callback_function (const Type& c_type, const SourceLocation& where) {
+        if (const auto it = _callbacks.find (&c_type); it != _callbacks.end())
+            return it->second;
+        const auto name = std::format ("@lui.callback.{}", _callbacks.size());
+        _callbacks.emplace (&c_type, name);
+
+        auto outer         = std::exchange (_fn, FunctionState {});
+        _fn.result         = c_type.result;
+        const auto result  = c_result_ir (c_type.result, c_type.storage, where);
+        const auto plain   = result.substr (result.rfind (' ') + 1); // without zeroext or signext
+        std::string params = "ptr %data";
+        for (std::size_t i = 0; i < c_type.items.size(); ++i)
+            params += std::format (", {} %p{}", c_ir_type (c_type.items[i], c_type.c_fields[i], where), i);
+
+        const auto closure = emit_value ("load ptr, ptr %data");
+        const auto alive   = new_label ("callback.alive");
+        const auto gone    = new_label ("callback.gone");
+        end_block (std::format ("br i1 {}, label %{}, label %{}", emit_value ("icmp ne ptr " + closure + ", null"), alive, gone));
+        label (gone);
+        end_block (c_type.result->kind == Type::none ? "ret void" : "ret " + plain + " zeroinitializer");
+        label (alive);
+
+        std::string args = "ptr " + closure;
+        for (std::size_t i = 0; i < c_type.items.size(); ++i) {
+            const TypeRef type = c_type.items[i];
+            const CType c      = c_type.c_fields[i];
+            std::string value  = "%p" + std::to_string (i);
+            if (c != CType::same)
+                value = from_c (value, c);
+            else if (base (type)->kind == Type::opaque || base (type)->kind == Type::string)
+                value = from_c_pointer (value, type, "C gave NULL as argument " + std::to_string (i + 1) + " of a function it calls, but it isn't optional: declare it as " + TypeTable::describe_optional (type) + " if it can").text;
+            args += std::format (", {} {}", ir_type (type, where), value);
+        }
+        const auto code = emit_value ("load ptr, ptr " + closure);
+        const auto call = std::format ("call {} {}({})", ir_type (c_type.result, where), code, args);
+        if (c_type.result->kind == Type::none) {
+            emit (call);
+            end_block ("ret void");
+        } else {
+            std::string value = emit_value (call);
+            if (c_type.storage != CType::same)
+                value = to_c (value, c_type.storage);
+            else if (base (c_type.result)->kind == Type::string) {
+                // The bytes are 8 past the start, after the length; nil stays NULL
+                const auto bytes = emit_value (std::format ("getelementptr i8, ptr {}, i64 8", value));
+                value            = c_type.result->kind == Type::optional ? emit_value (std::format ("select i1 {}, ptr {}, ptr null", emit_value ("icmp ne ptr " + value + ", null"), bytes)) : bytes;
+            }
+            end_block (std::format ("ret {} {}", plain, value));
+        }
+        end_function (std::format ("define internal {} {}({}) {{\n", result, name, params));
+        _fn = std::move (outer);
+        return name;
     }
 
     // A pointer or a string from C as Lui code sees it: NULL is an error,
