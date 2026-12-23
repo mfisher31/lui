@@ -103,6 +103,77 @@ end
 
 A name is only a shorter way to write the type: any record with the same fields, in any order, is a `Voice`.
 
+Types are declared at the top level of a file, and in any order. A type, or a function's parameter, can use a name declared further down the file.
+
+### Types That Name Themselves
+
+Some data holds more of itself. A tree is made of **nodes**, and each node holds other nodes, its **children**. The type of a node names itself:
+
+```
+type Node = { value: int, children: [Node] }
+```
+
+A `Node` holds an `int`, and an array of `Node`s. A node with no children holds an empty array, so the tree ends there. Here's a small tree, and a function that adds up every value in it:
+
+```
+var leaf: Node = { value = 2, children = {} }
+var root: Node = { value = 1, children = { leaf, { value = 3, children = {} } } }
+
+function sum (n: Node): int
+    var total = n.value
+    var i = 0
+    while i < len (n.children) do
+        total += sum (n.children[i])
+        i += 1
+    end
+    return total
+end
+
+print (sum (root))    # 6
+```
+
+Step by step:
+
+1. `leaf` is a node with the value 2 and no children: `{}` is an empty `[Node]`.
+2. `root` has the value 1 and two children: `leaf`, and a node with the value 3 made right inside the array.
+3. `sum` adds a node's own value to the sum of each of its children. A child's sum adds its own children's, and so on down the tree. Each leaf's array is empty, so the calls stop there.
+
+**A type names itself only inside an array, a map, an optional or a function type.** Each of those can be empty or absent, so a value can be made without first having another one. Without one, there'd be no way to make the first value:
+
+```
+type Node = { next: Node }    # error: 'Node' can't hold itself directly
+```
+
+To make a `Node` here, the program would need a `Node` for `next`, which would need another one, without end. An optional ends the chain with `nil`, which is how a list of links is written:
+
+```
+type Link = { name: string, next: Link? }
+
+var c: Link = { name = "c", next = nil }
+var b: Link = { name = "b", next = c }
+var a: Link = { name = "a", next = b }
+```
+
+**A record type that names itself is matched by its name**, not its fields. Writing out its fields would never end, since they name the type again, so the type checker uses the name instead. A record is a `Node` only when it's made as one, which happens wherever a `Node` is expected: a variable whose type is `Node`, a `Node` parameter or result, a `Node` field, or an element of a `[Node]`. It has to give every field. A record made anywhere else is matched by its fields, as any record is, and isn't a `Node`:
+
+```
+var r = { value = 1, children = leaf.children }
+var n: Node = r    # error: 'n' is a Node, so it can't hold a value of type { children: [Node], value: int }
+```
+
+Writing the type where the record is made, as in `var r: Node = { ... }`, makes it a `Node`.
+
+**Types can name each other** too, the same way: a `Tree` holds `Branch`es, and each `Branch` can hold a `Tree`:
+
+```
+type Tree = { branches: [Branch] }
+type Branch = { leaves: int, tree: Tree? }
+```
+
+Both are record types that name themselves, through each other, so both are matched by their names.
+
+**Only a record type names itself.** `type List = [List]` is an error, since a name that only stands for another type has nothing of its own to match by. A record holds the array instead: `type List = { items: [List] }`.
+
 ## Numbers
 
 `int` and `double` are different types. Arithmetic gives an `int` only when both operands are `int`s:

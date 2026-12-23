@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# An example of a type that names itself: a mixer, where a bus holds tracks
+# and other buses. Run it from the top of the repository with:
+#     build/lui examples/trees/main.lui
+# See "Types That Name Themselves" in docs/reference/static-types.md.
+
+# A track can hold other tracks, its children. A bus is a track with
+# children, and the master bus holds everything.
+type Track = { name: string, gain: double, children: [Track] }
+
+# A track with no children yet. The record is made where a Track is
+# expected, the function's result, so it's a Track.
+function track (name: string, gain: double): Track
+    return { name = name, gain = gain, children = {} }
+end
+
+function add (bus: Track, child: Track)
+    bus.children[len (bus.children)] = child
+end
+
+# Prints each track under its bus, one step further in, with the gain it
+# ends up with: its own, times the gain of every bus above it
+function show (t: Track, indent: string, above: double)
+    var gain = t.gain * above
+    print (indent .. t.name, gain)
+    var i = 0
+    while i < len (t.children) do
+        show (t.children[i], indent .. "  ", gain)
+        i += 1
+    end
+end
+
+# How many tracks a track holds, itself included
+function count (t: Track): int
+    var total = 1
+    var i = 0
+    while i < len (t.children) do
+        total += count (t.children[i])
+        i += 1
+    end
+    return total
+end
+
+var drums = track ("drums", 0.5)
+add (drums, track ("kick", 1.0))
+add (drums, track ("snare", 0.8))
+
+var master = track ("master", 0.5)
+add (master, drums)
+add (master, track ("bass", 1.0))
+
+show (master, "", 1.0)
+print ("tracks:", count (master))

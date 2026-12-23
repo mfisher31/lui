@@ -865,7 +865,7 @@ TEST (CFunctions, RunAPluginThroughItsDescriptor) {
             end
             struct Descriptor
                 uri: string
-                instantiate: (pointer, double, string, [Feature*?]) -> Handle?
+                instantiate: (Descriptor*, double, string, [Feature*?]) -> Handle?
                 connect_port: (Handle, uint32, [float]) -> ()
                 activate: (Handle) -> ()
                 run: (Handle, uint32) -> ()
@@ -922,6 +922,15 @@ TEST (Structs, StayInTheirVariable) {
     EXPECT_EQ (run (s + "var a: S print (a.y)"), "error:1:50 the struct S has no field 'y'\n");
     EXPECT_EQ (run (s + "var a: int*"), "error:1:39 only a struct has a pointer type, written with *, not an int\n");
     EXPECT_EQ (run (s + "extern function floor (s: S): double end"), "error:1:58 a C function can't take a struct itself yet, only a pointer to one: write S*\n");
+}
+
+TEST (Structs, CanPointToThemselves) {
+    EXPECT_EQ (run ("extern struct Node value: int next: Node*? end end var n: Node n.value = 3 print (n.value, n.next)"), "3\tnil\n");
+    EXPECT_EQ (run ("extern struct D run: (D*) -> () end end print (\"ok\")"), "ok\n");
+    EXPECT_EQ (run ("extern struct A b: B*? end struct B a: A*? end end print (\"ok\")"), "ok\n");
+    EXPECT_EQ (run ("extern struct S s: S end end"), "error:1:20 the struct 'S' can't hold itself, only a pointer to itself, such as S*\n");
+    EXPECT_EQ (run ("extern struct A b: B end struct B a: A end end"), "error:1:38 the struct 'A' can't hold itself, only a pointer to itself, such as A*\n");
+    EXPECT_EQ (run ("extern struct S s: [S, 2] end end"), "error:1:21 the struct 'S' can't hold itself, only a pointer to itself, such as S*\n");
 }
 
 TEST (Structs, FieldsAreCsTypes) {

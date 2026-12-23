@@ -215,6 +215,53 @@ A pointer to a struct works like any other pointer from C: it can be optional, a
 
 A C function that takes a pointer to a struct is declared with `Point*`. It takes a `Point*`, or a `Point` variable, whose address it's given. A C function can't take or return a struct itself, only a pointer to one.
 
+### Structs That Point to Themselves
+
+C builds lists and trees from structs that point to more of the same struct. Each item of a list points to the next one, and the last points to `NULL`:
+
+```c
+struct Item {
+    int64_t value;
+    struct Item* next;
+};
+```
+
+The Lui declaration has the same shape. `next` is optional, as `Item*?`, because the last item's is `NULL`, which Lui sees as `nil`:
+
+```
+extern "lists"
+    struct Item
+        value: int
+        next: Item*?
+    end
+    function lists_first(): Item*?
+end
+
+function total (item: Item*?): int
+    if item != nil then
+        return item.value + total (item.next)
+    end
+    return 0
+end
+
+print (total (lists_first()))
+```
+
+`total` adds an item's value to the total of the items after it, and stops at `nil`, the end of the list.
+
+A field holding a C function's address can take a pointer to its own struct the same way, such as `run: (Plugin*) -> ()` in a `Plugin`. Structs are declared in any order, so two structs can point to each other.
+
+A struct can't hold itself, only a pointer to itself. A struct is stored in place, so one that held itself would hold another inside it, and that one another, without end:
+
+```
+extern
+    struct Item
+        value: int
+        next: Item    # error: the struct 'Item' can't hold itself, only a pointer to itself, such as Item*
+    end
+end
+```
+
 ### Arrays of Structs
 
 C stores an array of structs as one struct after another, each starting where the one before it ends. A C function that moves many points at once takes the address of the first one, and the count:

@@ -76,6 +76,52 @@ TEST (Checker, RecordFieldsAreKeptInOrderOfName) {
     EXPECT_EQ (TypeTable::describe (a), "{ freq: double, on: bool }");
 }
 
+TEST (Checker, ANamedRecordCanHoldItself) {
+    TypeTable types;
+    const auto node     = types.declare_record ("Node");
+    const auto children = types.array (node);
+    types.define_record (node, { { "value", types.integer() }, { "children", children } });
+    EXPECT_TRUE (node->complete);
+    EXPECT_EQ (node->fields, (std::vector<std::string> { "children", "value" }));
+    EXPECT_EQ (node->items[0], children);
+    EXPECT_EQ (TypeTable::describe (node), "Node");
+    EXPECT_EQ (TypeTable::describe (children), "[Node]");
+    EXPECT_EQ (types.declare_record ("Node"), node);
+}
+
+TEST (Checker, ANamedRecordMatchesOnlyItself) {
+    TypeTable types;
+    const auto named = types.declare_record ("Point");
+    types.define_record (named, { { "x", types.integer() } });
+    EXPECT_NE (named, types.record ({ { "x", types.integer() } }));
+}
+
+TEST (Checker, OnlyADeclaredTypesFieldsAreFilledIn) {
+    TypeTable types;
+    const auto node = types.declare_record ("Node");
+    types.define_record (node, { { "a", types.integer() } });
+    types.define_record (node, { { "b", types.integer() } });
+    EXPECT_EQ (node->fields, (std::vector<std::string> { "b" }));
+    EXPECT_THROW (types.define_record (types.record ({}), {}), std::logic_error);
+}
+
+TEST (Checker, AStructCanPointToItself) {
+    TypeTable types;
+    const auto node = types.declare_c_struct ("Node");
+    EXPECT_FALSE (node->complete);
+    Type laid_out { Type::c_struct };
+    laid_out.fields   = { "next" };
+    laid_out.items    = { types.optional (types.pointer_to (node)) };
+    laid_out.c_fields = { CType::same };
+    laid_out.offsets  = { 0 };
+    laid_out.length   = 8;
+    laid_out.align    = 8;
+    types.define_c_struct (node, std::move (laid_out));
+    EXPECT_TRUE (node->complete);
+    EXPECT_EQ (node->items[0]->items[0]->items[0], node);
+    EXPECT_EQ (types.find_c_struct ("Node"), node);
+}
+
 // ---------------------------------------------------------------------------
 // Inference and annotations
 
@@ -277,6 +323,79 @@ TEST (Checker, ATypeNameKeepsItsType) {
     EXPECT_EQ (run ("type Freq = double type Freq = int"),
                "error:1:20 the type 'Freq' is already double, so it can't be declared again as int\n");
     EXPECT_EQ (run ("if true then type T = int end"), "error:1:14 a type can only be declared at the top level of a program\n");
+}
+
+TEST (Checker, ARecordTypeCanNameItself) {
+    const std::string node = "type Node = { value: int, children: [Node] } ";
+    EXPECT_EQ (type_of ("first", node + "function first (n: Node): int return n.children[0].value end"), "(Node) -> int");
+    EXPECT_EQ (type_of ("kids", node + "function kids (n: Node): [Node] return n.children end"), "(Node) -> [Node]");
+    EXPECT_EQ (run ("type T = { m: [string: T], o: T?, f: (T) -> T, a: [T?] }"), "");
+}
+
+TEST (Checker, ARecordIsMadeAsTheTypeThatNamesItself) {
+    const std::string node = "type Node = { value: int, children: [Node] } ";
+    EXPECT_EQ (run (node + R"(
+        var leaf: Node = { value = 2, children = {} }
+        var root: Node = { children = { leaf, { value = 3, children = {} } }, value = 1 }
+        function sum (n: Node): int
+            var total = n.value
+            var i = 0
+            while i < len (n.children) do
+                total += sum (n.children[i])
+                i += 1
+            end
+            return total
+        end
+        print (sum (root), sum ({ value = 10, children = { root } }))
+    )"), "6\t16\n");
+    EXPECT_EQ (run ("type Link = { value: double, next: Link? } var a: Link = { value = 1, next = { value = 2, next = nil } } var next = a.next if next != nil then print (a.value, next.value) end"), "1.0\t2.0\n");
+}
+
+TEST (Checker, ARecordMadeAsATypeThatNamesItselfGivesItsFields) {
+    const std::string node = "type Node = { value: int, children: [Node] } ";
+    EXPECT_EQ (run (node + "var n: Node = { value = 1 }"), "error:1:60 a Node has the field 'children', so this record has to give it too\n");
+    EXPECT_EQ (run (node + "var n: Node = {}"), "error:1:60 a Node has the field 'children', so this record has to give it too\n");
+    EXPECT_EQ (run (node + "var n: Node = { value = 1, children = {}, extra = 2 }"), "error:1:88 Node has no field 'extra'\n");
+    EXPECT_EQ (run (node + "var n: Node = { value = \"one\", children = {} }"), "error:1:70 the field 'value' is an int, so it can't hold a string\n");
+    EXPECT_EQ (run (node + "var n: Node = { value = 1, value = 1, children = {} }"), "error:1:73 the field 'value' is written twice\n");
+    EXPECT_EQ (run (node + "var n: Node = { value = 1, children = {}, 3 }"),
+               "error:1:88 a table's entries must all be one kind: values on their own make an array, [key] = value a map, and name = value a record\n");
+    // A record made where its type isn't known is matched by its shape
+    EXPECT_EQ (run (node + "var r: { value: int, children: [Node] } = { value = 1, children = {} } var n: Node = r"),
+               "error:1:131 'n' is a Node, so it can't hold a value of type { children: [Node], value: int }: a record is a Node only if it's made where a Node is expected, as in var x: Node = { ... }\n");
+}
+
+TEST (Checker, TypesCanBeDeclaredInAnyOrder) {
+    EXPECT_EQ (run ("function f (x: Later): int return x end type Later = int print (f (3))"), "3\n");
+    EXPECT_EQ (run ("type Pair = { a: Freq, b: Freq } type Freq = double function f (p: Pair): double return p.a end print (\"ok\")"), "ok\n");
+    const std::string forest = "type Tree = { root: Branch? } type Branch = { trees: [Tree] } ";
+    EXPECT_EQ (type_of ("f", forest + "function f (b: Branch): Branch? return b.trees[0].root end"), "(Branch) -> Branch?");
+    EXPECT_EQ (type_of ("f", "type Node = { kids: Kids } type Kids = [Node] function f (n: Node): Kids return n.kids end"), "(Node) -> [Node]");
+}
+
+TEST (Checker, ARecordThatNamesItselfMatchesOnlyItself) {
+    EXPECT_EQ (run ("type Node = { next: Node? } function f (n: { next: Node? }) end function g (n: Node) f (n) end"),
+               "error:1:89 argument 1 of 'f' must be a value of type { next: Node? }, not a Node\n");
+}
+
+TEST (Checker, ATypeCantHoldItselfDirectly) {
+    EXPECT_EQ (run ("type Node = { next: Node }"),
+               "error:1:21 'Node' can't hold itself directly, or no value of it could be made: hold it in an array, a map or an optional, such as [Node] or Node?\n");
+    EXPECT_EQ (run ("type A = { b: B } type B = { a: A }"),
+               "error:1:33 'A' can't hold itself directly, or no value of it could be made: hold it in an array, a map or an optional, such as [A] or A?\n");
+    EXPECT_EQ (run ("type A = { b: B } type B = A"),
+               "error:1:28 'A' can't hold itself directly, or no value of it could be made: hold it in an array, a map or an optional, such as [A] or A?\n");
+    // Only a record type can name itself: a name for another type can't
+    EXPECT_EQ (run ("type L = [L]"), "error:1:1 'L' names itself, which only a record type or a struct can do, as in type L = { items: [L] }\n");
+    EXPECT_EQ (run ("type A = [B] type B = { a: A } type C = [C?]"), "error:1:32 'C' names itself, which only a record type or a struct can do, as in type C = { items: [C] }\n");
+}
+
+TEST (Checker, ARecordThatNamesItselfKeepsItsFields) {
+    EXPECT_EQ (run ({ "type Node = { next: Node? }", "type Node = { next: Node? } print (\"same\")", "type Node = { other: Node? }" }),
+               "same\nerror:1:1 the type 'Node' is already declared with other fields, so it can't be declared again with these\n");
+    // A program that stops at an error keeps none of its types
+    EXPECT_EQ (run ({ "type Node = { a: int, next: Node? } var x: int = \"s\"", "type Node = { b: int, next: Node? } function f (n: Node): int return n.b end print (\"ok\")" }),
+               "error:1:50 'x' is an int, so it can't hold a string\nok\n");
 }
 
 // ---------------------------------------------------------------------------

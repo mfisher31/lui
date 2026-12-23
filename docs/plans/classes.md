@@ -5,7 +5,7 @@
 Lui has records, which hold named values, and functions, which can be stored in them. A script can already build something that acts like an object out of those: a record of functions that share variables they capture. The widgets module works that way. It has two costs:
 
 - **Every object carries its own functions.** Making a hundred widgets makes a hundred copies of each handler's closure.
-- **Nothing ties the functions to the data.** A handler reaches its widget's state only through the variables it happened to capture, so the state is hard to see from outside the function, and a record's type can't name itself, so a widget can't keep its children as a `[Widget]`.
+- **Nothing ties the functions to the data.** A handler reaches its widget's state only through the variables it happened to capture, so the state is hard to see from outside the function.
 
 This plan adds **classes**, which declare a kind of object's data and its functions together, and **interfaces**, which name a set of functions that different kinds of objects can provide. It answers the "Methods and `self`" question in [](../reference/open-questions.md).
 
@@ -46,7 +46,7 @@ c.bump()
 print (c.value())    # 2
 ```
 
-A class is a type, so it can be a parameter's or a variable's type: `function reset (c: Counter)`. Unlike a record type, a class is matched by its name, not by its fields. A record with fields `count` and `step` isn't a `Counter`. That's what lets a class name itself, as in a field `children: [Node]` or a method `function add (child: Node)`: the checker knows what `Node` is before it reads the fields.
+A class is a type, so it can be a parameter's or a variable's type: `function reset (c: Counter)`. A class is matched by its name, not by its fields, as a record type that names itself is (see [](../reference/static-types.md)). A record with fields `count` and `step` isn't a `Counter`. A class can always name itself, as in a field `children: [Node]` or a method `function add (child: Node)`: the checker knows what `Node` is before it reads the fields.
 
 ### Making an Object
 
@@ -303,4 +303,4 @@ Each step is built in the interpreter and in compiled programs, with tests, docs
 2. **Extending a class:** fields stacked after the base's, method tables, `override` and its checks, `super`, `init` calling `super.init`, and direct calls in compiled programs.
 3. **`as`:** a checked conversion from a class to its subclass, with each class's array of bases.
 4. **Interfaces:** matching by shape, interface values and their tables, direct calls for an interface only one class is used as, and classes naming the interfaces they mean to satisfy.
-5. **Widgets as classes:** the `widgets` module's `Widget` and built-ins become classes, `lui-widgets-c` gets the functions that run the toolkit's own versions, and the hello example and [](../widgets/scripts.md) are rewritten with them. Children become a `[Widget]`.
+5. **Widgets as classes:** the `widgets` module's `Widget` and built-ins become classes, `lui-widgets-c` gets the functions that run the toolkit's own versions, and the hello example and [](../widgets/scripts.md) are rewritten with them.

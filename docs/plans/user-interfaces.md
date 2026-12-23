@@ -48,10 +48,6 @@ The `graphics` module draws rectangles, text and paths. lui-graphics has images 
 - loading an image from a file or from bytes, drawing it in a rectangle, and freeing it with `gc`
 - choosing a font by name and size, and measuring text, so a script can lay text out itself
 
-## Children Without the Workaround
-
-A record type can't name itself (see [](../reference/open-questions.md)), so a `Widget` record can't hold a `[Widget]`. The module keeps each child through a function that captures it, next to its handle. Once a record can hold its own type, `children` becomes a `[Widget]`, and the functions go.
-
 ## Classes
 
 A widget is now a record of functions that handle its events: its **handlers**, set with `on_paint`, `on_pressed` and the rest. [](classes.md) plans classes for Lui, and how the `widgets` module's `Widget` becomes one: a script's widget is then a subclass, its methods are its handlers, and nothing under the module changes.
@@ -68,5 +64,4 @@ The toolkit and its C libraries are built and run on macOS only. Linux, with X11
 4. **Images and fonts** in the `graphics` module.
 5. **Linux and Windows:** building and running the toolkit, the C libraries and the example on each.
 6. **The `events` module,** with `widgets` running on it, and `Notify::ASYNC`.
-7. **Children as a `[Widget]`,** once a record type can name itself.
-8. **Widget classes,** once methods and classes are decided.
+7. **Widget classes,** once methods and classes are decided.

@@ -115,6 +115,20 @@ TEST (Gc, CyclesAreFreed) {
     EXPECT_LT (s.interpreter.memory_in_use(), before + 4096);
 }
 
+TEST (Gc, CyclesOfRecordsThatNameThemselvesAreFreed) {
+    Session s;
+    s.interpreter.set_automatic_collection (false);
+    s.interpreter.run ("type Link = { name: string, next: Link? } "
+                       "function cycle() var a: Link = { name = \"a\" .. 1, next = nil } var b: Link = { name = \"b\", next = a } a.next = b end");
+    s.interpreter.collect();
+    const auto before = s.interpreter.memory_in_use();
+
+    s.interpreter.run ("var i = 0 while i < 1000 do cycle() i += 1 end");
+    EXPECT_GT (s.interpreter.memory_in_use(), before + 50000);
+    s.interpreter.collect();
+    EXPECT_LT (s.interpreter.memory_in_use(), before + 4096);
+}
+
 TEST (Gc, StringsMadeWhileRunningAreFreed) {
     Session s;
     s.interpreter.set_automatic_collection (false);

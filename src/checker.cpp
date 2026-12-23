@@ -58,6 +58,10 @@ std::string a (TypeRef type) {
             return (std::string_view ("AEIOUaeiou").find (type->name[0]) == std::string_view::npos ? "a " : "an ") + TypeTable::describe (type);
         case Type::function:
             return "a function " + TypeTable::describe (type);
+        case Type::record:
+            if (! type->name.empty())
+                return (std::string_view ("AEIOUaeiou").find (shown (type->name)[0]) == std::string_view::npos ? "a " : "an ") + TypeTable::describe (type);
+            return "a value of type " + TypeTable::describe (type);
         case Type::optional: {
             // "an int?", "a string?": the article of the name it starts with
             const std::string name = TypeTable::describe (type);
@@ -222,18 +226,15 @@ public:
 
     void program (const Program& program) {
         _program = &program;
-        // Function statements at the top level are declared before anything
-        // is checked, so functions can call ones declared after them. Type
-        // names are declared in the same pass, in order, so a function's
-        // parameters can use one declared above it.
+        // Types are declared before anything else, so they can name each
+        // other in any order. Function statements at the top level and C
+        // functions are declared next, before anything is checked, so
+        // functions can call ones declared after them.
+        declare_types (program);
         for (const auto& stmt : program) {
             if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->is_function)
                 declare_global (node->name, function_type (std::get<Function> (node->init->node)), stmt->where);
-            else if (const auto* type = std::get_if<TypeDecl> (&stmt->node))
-                (*this) (*type, *stmt);
             else if (const auto* node = std::get_if<Extern> (&stmt->node)) {
-                for (const auto& type : node->types)
-                    type.is_struct ? declare_struct (type) : declare_opaque (type);
                 for (const auto& function : node->functions)
                     declare_extern (function);
             }
@@ -408,7 +409,7 @@ private:
             fail (node.value->where, function.name + " has no result type, so its return can't give a value");
         const TypeRef type = value (*node.value, function.result);
         if (! assignable (type, function.result))
-            fail (node.value->where, function.name + " returns " + a (function.result) + ", not " + a (type) + might_be_nil (type, function.result));
+            fail (node.value->where, function.name + " returns " + a (function.result) + ", not " + a (type) + hint (type, function.result));
         node.to_double = to_double (type, function.result);
     }
 
@@ -448,7 +449,7 @@ private:
         TypeRef type = value (*node.init, declared);
         if (declared) {
             if (! assignable (type, declared))
-                fail (node.init->where, "'" + shown (node.name) + "' is " + a (declared) + ", so it can't hold " + a (type) + might_be_nil (type, declared));
+                fail (node.init->where, "'" + shown (node.name) + "' is " + a (declared) + ", so it can't hold " + a (type) + hint (type, declared));
             node.to_double = to_double (type, declared);
             type           = declared;
         } else if (type->kind == Type::nil) {
@@ -477,7 +478,7 @@ private:
 
         const TypeRef type = value (*node.expr, target);
         if (! assignable (type, target))
-            fail (node.expr->where, "'" + shown (node.name) + "' is " + a (target) + ", so it can't hold " + a (type) + might_be_nil (type, target));
+            fail (node.expr->where, "'" + shown (node.name) + "' is " + a (target) + ", so it can't hold " + a (type) + hint (type, target));
         node.to_double = to_double (type, target);
     }
 
@@ -485,7 +486,7 @@ private:
         const TypeRef target = element (*node.object, *node.key, node.array, node.field, true);
         const TypeRef type   = value (*node.value, target);
         if (! assignable (type, target))
-            fail (node.value->where, "this element is " + a (target) + ", so it can't hold " + a (type) + might_be_nil (type, target));
+            fail (node.value->where, "this element is " + a (target) + ", so it can't hold " + a (type) + hint (type, target));
         node.to_double = to_double (type, target);
     }
 
@@ -670,16 +671,304 @@ private:
         return kind == Type::string || kind == Type::opaque;
     }
 
-    // A struct: its fields, and where each one is, as C lays them out.
-    // Each field starts at a multiple of its own alignment, and the struct
-    // is padded to a multiple of its largest.
+    // A top-level declaration that makes a type: `type Name = ...`, or
+    // `type Name` or `struct Name` in an extern block
+    struct TypeDeclaration {
+        std::string name;
+        SourceLocation where;
+        const TypeDecl* alias { nullptr };      // `type Name = ...`
+        const Extern::Type* from_c { nullptr }; // in an extern block
+        // Whether its type is one that can name itself: a record or a struct
+        bool named() const { return from_c != nullptr ? from_c->is_struct : alias->type.kind == TypeExpr::record; }
+    };
+
+    // Where one declaration's type names another's. It's guarded when an
+    // array, a map, an optional, a function or a pointer holds it, so a
+    // value can be made without one.
+    struct TypeUse {
+        std::size_t to;
+        SourceLocation where;
+        bool guarded;
+    };
+
+    // Declares every type the program declares at its top level. Types can
+    // name each other in any order, so each is declared after the ones it
+    // names. A record or a struct can name itself, directly or through
+    // others, where it's guarded: such a record matches only itself.
+    void declare_types (const Program& program) {
+        std::vector<TypeDeclaration> declared;
+        std::vector<TypeDeclaration> again; // a name declared a second time, checked once the first is declared
+        std::unordered_map<std::string, std::size_t> index;
+        const auto add = [&] (TypeDeclaration declaration) {
+            if (index.try_emplace (declaration.name, declared.size()).second)
+                declared.push_back (std::move (declaration));
+            else
+                again.push_back (std::move (declaration));
+        };
+        for (const auto& stmt : program) {
+            if (const auto* node = std::get_if<TypeDecl> (&stmt->node))
+                add ({ node->name, stmt->where, node, nullptr });
+            else if (const auto* node = std::get_if<Extern> (&stmt->node)) {
+                for (const auto& type : node->types)
+                    add ({ type.name, type.where, nullptr, &type });
+            }
+        }
+
+        std::vector<std::vector<TypeUse>> uses (declared.size());
+        for (std::size_t i = 0; i < declared.size(); ++i) {
+            if (declared[i].alias != nullptr)
+                type_uses (declared[i].alias->type, false, index, uses[i]);
+            else {
+                for (const auto& field : declared[i].from_c->field_types)
+                    type_uses (field, false, index, uses[i]);
+            }
+        }
+
+        for (const auto& group : groups (uses))
+            declare_group (declared, uses, group);
+        for (const auto& declaration : again)
+            declare_type (declaration);
+    }
+
+    // Each name `written` uses that's one of the declarations in `index`
+    static void type_uses (const TypeExpr& written, bool guarded, const std::unordered_map<std::string, std::size_t>& index, std::vector<TypeUse>& uses) {
+        if (written.kind == TypeExpr::named) {
+            if (const auto it = index.find (written.name); it != index.end())
+                uses.push_back ({ it->second, written.where, guarded });
+            return;
+        }
+        const bool holds = written.kind == TypeExpr::optional || written.kind == TypeExpr::array || written.kind == TypeExpr::map
+                           || written.kind == TypeExpr::function || written.kind == TypeExpr::pointer;
+        for (const auto& item : written.items)
+            type_uses (item, guarded || holds, index, uses);
+    }
+
+    // The declarations in groups that name each other, each group after
+    // every group it names, and the declarations in each in the order
+    // they're written. These are the strongly connected components of the
+    // graph `uses` makes, found with Tarjan's algorithm, walked with a stack
+    // of its own so a long chain of types can't overflow the C++ stack.
+    static std::vector<std::vector<std::size_t>> groups (const std::vector<std::vector<TypeUse>>& uses) {
+        constexpr std::size_t unvisited = SIZE_MAX;
+        const std::size_t count         = uses.size();
+        std::vector<std::size_t> order (count, unvisited), low (count, 0);
+        std::vector<bool> on_stack (count, false);
+        std::vector<std::size_t> stack;
+        std::vector<std::pair<std::size_t, std::size_t>> walk; // each declaration being visited, and its next use
+        std::vector<std::vector<std::size_t>> found;
+        std::size_t next = 0;
+
+        const auto visit = [&] (std::size_t node) {
+            order[node] = low[node] = next++;
+            stack.push_back (node);
+            on_stack[node] = true;
+            walk.emplace_back (node, 0);
+        };
+        for (std::size_t root = 0; root < count; ++root) {
+            if (order[root] != unvisited)
+                continue;
+            visit (root);
+            while (! walk.empty()) {
+                const auto [node, i] = walk.back();
+                if (i < uses[node].size()) {
+                    ++walk.back().second;
+                    const std::size_t to = uses[node][i].to;
+                    if (order[to] == unvisited)
+                        visit (to);
+                    else if (on_stack[to])
+                        low[node] = std::min (low[node], order[to]);
+                    continue;
+                }
+                walk.pop_back();
+                if (! walk.empty())
+                    low[walk.back().first] = std::min (low[walk.back().first], low[node]);
+                if (low[node] != order[node])
+                    continue;
+                std::vector<std::size_t> group;
+                std::size_t member;
+                do {
+                    member = stack.back();
+                    stack.pop_back();
+                    on_stack[member] = false;
+                    group.push_back (member);
+                } while (member != node);
+                std::sort (group.begin(), group.end());
+                found.push_back (std::move (group));
+            }
+        }
+        return found;
+    }
+
+    // Declares a group of declarations that name each other: either one
+    // that names no other in its group, or records and structs that name
+    // themselves, with the type names that lead from one to another.
+    void declare_group (const std::vector<TypeDeclaration>& declared, const std::vector<std::vector<TypeUse>>& uses, const std::vector<std::size_t>& group) {
+        const bool names_itself = group.size() > 1 || std::ranges::any_of (uses[group[0]], [&] (const TypeUse& use) { return use.to == group[0]; });
+        if (! names_itself) {
+            declare_type (declared[group[0]]);
+            return;
+        }
+
+        cant_hold_itself (declared, uses, group);
+
+        // Each record and struct is declared first, so each type in the
+        // group can name it
+        for (const std::size_t i : group) {
+            const TypeDeclaration& declaration = declared[i];
+            if (! declaration.named())
+                continue;
+            if (declaration.from_c != nullptr) {
+                struct_name (declaration);
+                added.names[declaration.name] = _types.declare_c_struct (declaration.name);
+                continue;
+            }
+            built_in_name (declaration);
+            const TypeRef existing = find_name (declaration.name);
+            if (existing != nullptr && (existing->kind != Type::record || existing->name != declaration.name))
+                fail (declaration.where, "the type '" + shown (declaration.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as a record that names itself");
+            if (existing == nullptr)
+                added.names[declaration.name] = _types.declare_record (declaration.name);
+        }
+
+        // Then each other name in the group, once the names it uses are
+        // declared. One that leads back to itself without a record or a
+        // struct, such as `type List = [List]`, never is.
+        std::vector<std::size_t> waiting;
+        for (const std::size_t i : group) {
+            if (! declared[i].named())
+                waiting.push_back (i);
+        }
+        while (! waiting.empty()) {
+            const auto ready = std::ranges::find_if (waiting, [&] (std::size_t i) {
+                return std::ranges::none_of (uses[i], [&] (const TypeUse& use) { return std::ranges::find (waiting, use.to) != waiting.end(); });
+            });
+            if (ready == waiting.end()) {
+                const TypeDeclaration& declaration = declared[waiting.front()];
+                fail (declaration.where, "'" + shown (declaration.name) + "' names itself, which only a record type or a struct can do, as in type " + shown (declaration.name) + " = { items: [" + shown (declaration.name) + "] }");
+            }
+            declare_type (declared[*ready]);
+            waiting.erase (ready);
+        }
+
+        // Then the fields of each record and struct
+        for (const std::size_t i : group) {
+            const TypeDeclaration& declaration = declared[i];
+            if (! declaration.named())
+                continue;
+            if (declaration.from_c != nullptr) {
+                _types.define_c_struct (find_name (declaration.name), lay_out (*declaration.from_c));
+                continue;
+            }
+            auto fields = record_fields (declaration.alias->type);
+            std::ranges::sort (fields);
+            const TypeRef record = find_name (declaration.name);
+            // Declared by a program before this one: its fields stay as they are
+            if (_globals.names.contains (declaration.name)) {
+                if (fields != fields_of (record))
+                    fail (declaration.where, "the type '" + shown (declaration.name) + "' is already declared with other fields, so it can't be declared again with these");
+                continue;
+            }
+            _types.define_record (record, std::move (fields));
+        }
+    }
+
+    // A record's or a struct's fields, as a list of names and types
+    static std::vector<std::pair<std::string, TypeRef>> fields_of (TypeRef type) {
+        std::vector<std::pair<std::string, TypeRef>> fields;
+        for (std::size_t i = 0; i < type->fields.size(); ++i)
+            fields.emplace_back (type->fields[i], type->items[i]);
+        return fields;
+    }
+
+    // Fails if a type in the group holds itself without anything guarding
+    // it, so no value of it could be made: a record holding a record of its
+    // own type, or a struct holding itself in place. A cycle of uses that
+    // aren't guarded is found with a walk that marks the declarations on its
+    // path.
+    static void cant_hold_itself (const std::vector<TypeDeclaration>& declared, const std::vector<std::vector<TypeUse>>& uses, const std::vector<std::size_t>& group) {
+        enum Mark : uint8_t { unvisited,
+                              on_path,
+                              done };
+        std::unordered_map<std::size_t, Mark> marks;
+        for (const std::size_t i : group)
+            marks[i] = unvisited;
+        for (const std::size_t root : group) {
+            if (marks[root] != unvisited)
+                continue;
+            std::vector<std::pair<std::size_t, std::size_t>> walk { { root, 0 } };
+            marks[root] = on_path;
+            while (! walk.empty()) {
+                const auto [node, i] = walk.back();
+                if (i == uses[node].size()) {
+                    marks[node] = done;
+                    walk.pop_back();
+                    continue;
+                }
+                ++walk.back().second;
+                const TypeUse& use = uses[node][i];
+                const auto mark    = marks.find (use.to);
+                if (use.guarded || mark == marks.end())
+                    continue;
+                if (mark->second == on_path) {
+                    const TypeDeclaration& held = declared[use.to];
+                    const std::string name      = shown (held.name);
+                    if (held.from_c != nullptr)
+                        fail (use.where, "the struct '" + name + "' can't hold itself, only a pointer to itself, such as " + name + "*");
+                    fail (use.where, "'" + name + "' can't hold itself directly, or no value of it could be made: hold it in an array, a map or an optional, such as [" + name + "] or " + name + "?");
+                }
+                if (mark->second == unvisited) {
+                    mark->second = on_path;
+                    walk.emplace_back (use.to, 0);
+                }
+            }
+        }
+    }
+
+    // Declares a type that names no type declared with it
+    void declare_type (const TypeDeclaration& declaration) {
+        if (declaration.alias != nullptr)
+            declare_alias (declaration);
+        else if (declaration.from_c->is_struct)
+            declare_struct (*declaration.from_c);
+        else
+            declare_opaque (*declaration.from_c);
+    }
+
+    void built_in_name (const TypeDeclaration& declaration) {
+        if (basic_type (declaration.name) != nullptr || c_only (shown (declaration.name)))
+            fail (declaration.where, "'" + declaration.name + "' is a built-in type, and can't be declared again");
+    }
+
+    // `type Name = ...`, where the type doesn't name itself: another name
+    // for the type it's given, matched by its shape
+    void declare_alias (const TypeDeclaration& declaration) {
+        built_in_name (declaration);
+        const TypeRef type = resolve (declaration.alias->type);
+        if (const TypeRef existing = find_name (declaration.name); existing != nullptr && existing != type)
+            fail (declaration.where, "the type '" + shown (declaration.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as " + TypeTable::describe (type));
+        added.names[declaration.name] = type;
+    }
+
+    // Fails if a struct can't have this name
+    void struct_name (const TypeDeclaration& declaration) {
+        if (c_only (shown (declaration.name)))
+            fail (declaration.where, "'" + shown (declaration.name) + "' is one of C's types already, so it can't be declared again");
+        if (const TypeRef existing = find_name (declaration.name))
+            fail (declaration.where, "the type '" + shown (declaration.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as a struct");
+    }
+
     void declare_struct (const Extern::Type& declared) {
-        if (c_only (shown (declared.name)))
-            fail (declared.where, "'" + shown (declared.name) + "' is one of C's types already, so it can't be declared again");
-        if (const TypeRef existing = find_name (declared.name))
-            fail (declared.where, "the type '" + shown (declared.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as a struct");
+        struct_name ({ declared.name, declared.where, nullptr, &declared });
+        const TypeRef type         = _types.declare_c_struct (declared.name);
+        added.names[declared.name] = type;
+        _types.define_c_struct (type, lay_out (declared));
+    }
+
+    // A struct's fields, and where each one is, as C lays them out. Each
+    // field starts at a multiple of its own alignment, and the struct is
+    // padded to a multiple of its largest.
+    Type lay_out (const Extern::Type& declared) {
         Type type { Type::c_struct };
-        type.name          = declared.name;
         std::size_t offset = 0, align = 1;
         for (std::size_t i = 0; i < declared.fields.size(); ++i) {
             for (std::size_t j = 0; j < i; ++j) {
@@ -696,9 +985,9 @@ private:
             offset += size;
             align = std::max (align, field_align);
         }
-        type.length                = (offset + align - 1) / align * align;
-        type.align                 = align;
-        added.names[declared.name] = _types.c_struct (std::move (type));
+        type.length = (offset + align - 1) / align * align;
+        type.align  = align;
+        return type;
     }
 
     // How many bytes a struct's field takes, and the boundary it starts on
@@ -783,7 +1072,7 @@ private:
         for (std::size_t i = 0; i < params.size(); ++i) {
             const TypeRef type = argument (*node.args[i], params[i]);
             if (! c_assignable (type, params[i]))
-                fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
+                fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + hint (type, params[i]));
             node.to_double[i] = to_double (type, params[i]);
         }
     }
@@ -796,15 +1085,10 @@ private:
         return callee->result;
     }
 
-    void operator() (const TypeDecl& node, const Stmt& stmt) {
+    void operator() (const TypeDecl&, const Stmt& stmt) {
         if (! _scopes.empty())
             fail (stmt.where, "a type can only be declared at the top level of a program");
-        if (basic_type (node.name) != nullptr || c_only (shown (node.name)))
-            fail (stmt.where, "'" + node.name + "' is a built-in type, and can't be declared again");
-        const TypeRef type = resolve (node.type);
-        if (const TypeRef existing = find_name (node.name); existing != nullptr && existing != type)
-            fail (stmt.where, "the type '" + shown (node.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as " + TypeTable::describe (type));
-        added.names[node.name] = type;
+        // declared before the program is checked
     }
 
     // Expressions
@@ -1090,7 +1374,7 @@ private:
         for (std::size_t i = 0; i < params.size(); ++i) {
             const TypeRef type = argument (*node.args[i], params[i]);
             if (! assignable (type, params[i])) {
-                fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
+                fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + hint (type, params[i]));
             }
         }
         ++_calls; // after its arguments, which are evaluated before it runs
@@ -1167,6 +1451,9 @@ private:
         if (expected != nullptr && expected->kind != Type::array && expected->kind != Type::map && expected->kind != Type::record)
             expected = nullptr;
 
+        if (expected != nullptr && expected->kind == Type::record && ! expected->name.empty() && (node.entries.empty() || node.entries[0].named))
+            return named_record (node, expr, expected);
+
         if (node.entries.empty()) {
             if (expected == nullptr || expected->kind == Type::record)
                 fail (expr.where, "the type of {} can't be worked out here: write it, as in var notes: [int] = {}");
@@ -1242,6 +1529,35 @@ private:
         }
     }
 
+    // `{ ... }` stored where a record type that names itself is expected:
+    // it's made as one, so it has to give each of its fields
+    TypeRef named_record (const TableConstructor& node, const Expr& expr, TypeRef record) {
+        std::vector<bool> given (record->fields.size(), false);
+        for (const auto& entry : node.entries) {
+            if (! entry.named)
+                fail ((entry.key ? entry.key : entry.value)->where, "a table's entries must all be one kind: values on their own make an array, [key] = value a map, and name = value a record");
+            const std::string name (std::get<Literal> (entry.key->node).value.as_string()->view());
+            check (*entry.key);
+            const auto field = std::ranges::find (record->fields, name);
+            if (field == record->fields.end())
+                fail (entry.key->where, TypeTable::describe (record) + " has no field '" + name + "'");
+            const std::size_t i = static_cast<std::size_t> (field - record->fields.begin());
+            if (given[i])
+                fail (entry.key->where, "the field '" + name + "' is written twice");
+            given[i]               = true;
+            const TypeRef declared = record->items[i];
+            const TypeRef type     = value (*entry.value, declared);
+            if (! assignable (type, declared))
+                fail (entry.value->where, "the field '" + name + "' is " + a (declared) + ", so it can't hold " + a (type) + hint (type, declared));
+            entry.to_double = to_double (type, declared);
+        }
+        for (std::size_t i = 0; i < given.size(); ++i) {
+            if (! given[i])
+                fail (expr.where, a (record) + " has the field '" + record->fields[i] + "', so this record has to give it too");
+        }
+        return record;
+    }
+
     // The one type that every entry's key or value, as `part` picks it, can
     // be stored as: `declared` if it's given, or else the type they share,
     // where ints with doubles make doubles and nil with values makes an
@@ -1254,7 +1570,7 @@ private:
             const TypeRef have = value (expr, declared);
             if (declared != nullptr) {
                 if (! assignable (have, declared))
-                    fail (expr.where, what + " are " + plural (declared) + ", not " + plural (have) + might_be_nil (have, declared));
+                    fail (expr.where, what + " are " + plural (declared) + ", not " + plural (have) + hint (have, declared));
             } else if (type == nullptr || assignable (have, type)) {
                 type = type == nullptr ? have : type;
             } else if (assignable (type, have)) {
@@ -1347,7 +1663,7 @@ private:
             for (std::size_t i = 0; i < params.size(); ++i) {
                 const TypeRef type = value (*node.args[i], params[i]);
                 if (! assignable (type, params[i]))
-                    fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of '" + shown (name) + "' must be " + a (params[i]) + ", not " + a (type) + might_be_nil (type, params[i]));
+                    fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of '" + shown (name) + "' must be " + a (params[i]) + ", not " + a (type) + hint (type, params[i]));
             }
         } else {
             std::vector<TypeRef> args;
@@ -1543,10 +1859,17 @@ private:
         return (x->is_number() && y->is_number()) || x == y;
     }
 
-    // A hint for storing an optional where its value is expected
-    static std::string might_be_nil (TypeRef from, TypeRef to) {
+    // A hint for storing a value where another type is expected: an
+    // optional where its value is, or a record where a record type that
+    // names itself is, which a record only is when it's made as one
+    static std::string hint (TypeRef from, TypeRef to) {
         if (from->kind == Type::optional && assignable (from->items[0], to))
             return ": it might be nil, so check that it isn't first";
+        const TypeRef record = base (to);
+        if (from->kind == Type::record && from->name.empty() && record->kind == Type::record && ! record->name.empty()) {
+            const std::string name = TypeTable::describe (record);
+            return ": a record is " + a (record) + " only if it's made where " + a (record) + " is expected, as in var x: " + name + " = { ... }";
+        }
         return {};
     }
 
@@ -1595,6 +1918,19 @@ private:
         const TypeRef type = resolve (written);
         not_fixed (type, written.where);
         return type;
+    }
+
+    // The fields of a written record type, with their types
+    std::vector<std::pair<std::string, TypeRef>> record_fields (const TypeExpr& written) {
+        std::vector<std::pair<std::string, TypeRef>> fields;
+        for (std::size_t i = 0; i < written.fields.size(); ++i) {
+            for (const auto& [name, type] : fields) {
+                if (name == written.fields[i])
+                    fail (written.items[i].where, "the field '" + name + "' is written twice");
+            }
+            fields.emplace_back (written.fields[i], part (written.items[i]));
+        }
+        return fields;
     }
 
     // The type a written type means
@@ -1646,17 +1982,8 @@ private:
                     fail (written.items[0].where, "a map's keys must be ints, strings or bools, not " + TypeTable::describe (key));
                 return _types.map (key, part (written.items[1]));
             }
-            case TypeExpr::record: {
-                std::vector<std::pair<std::string, TypeRef>> fields;
-                for (std::size_t i = 0; i < written.fields.size(); ++i) {
-                    for (const auto& [name, type] : fields) {
-                        if (name == written.fields[i])
-                            fail (written.items[i].where, "the field '" + name + "' is written twice");
-                    }
-                    fields.emplace_back (written.fields[i], part (written.items[i]));
-                }
-                return _types.record (std::move (fields));
-            }
+            case TypeExpr::record:
+                return _types.record (record_fields (written));
             case TypeExpr::function: {
                 const std::size_t count = written.items.size() - (written.has_result ? 1 : 0);
                 std::vector<TypeRef> params;

@@ -623,6 +623,79 @@ TEST (Compiler, UpdatingAMissingKey) {
     EXPECT_SAME ("var m = { [1] = 1 } m[2] |= 1");
 }
 
+TEST (Compiler, RecordsThatNameThemselves) {
+    EXPECT_SAME (R"(
+        type Node = { value: int, children: [Node] }
+        function sum (n: Node): int
+            var total = n.value
+            var i = 0
+            while i < len (n.children) do
+                total += sum (n.children[i])
+                i += 1
+            end
+            return total
+        end
+        var root: Node = { value = 1, children = {} }
+        var i = 0
+        while i < 100 do
+            root.children[len (root.children)] = { value = i, children = { { value = 1, children = {} } } }
+            i += 1
+        end
+        print (sum (root), len (root.children))
+
+        type Link = { name: string, next: Link? }
+        var a: Link = { name = "a", next = nil }
+        var b: Link = { name = "b", next = a }
+        a.next = b
+        var at: Link? = a
+        var names = ""
+        i = 0
+        while i < 5 do
+            var here = at
+            if here != nil then
+                names ..= here.name
+                at = here.next
+            end
+            i += 1
+        end
+        print (names)
+    )");
+}
+
+// Each place the compiler works from a type, with a record type that names
+// itself, which it has to treat as a pointer without looking inside it
+TEST (Compiler, RecordsThatNameThemselvesAreReferences) {
+    EXPECT_SAME (R"(
+        type Button = { label: string, clicks: int, on_click: ((Button) -> ())?, parent: Button? }
+        function count (b: Button) b.clicks += 1 end
+        var ok: Button = { label = "ok", clicks = 0, on_click = count, parent = nil }
+        var cancel: Button = { label = "cancel", clicks = 0, on_click = nil, parent = ok }
+        var click = ok.on_click
+        if click != nil then
+            click (ok)
+        end
+        print (ok.clicks, ok == cancel, ok == ok, cancel.parent == ok, ok.parent == nil)
+
+        var by_name: [string: Button] = { ["ok"] = ok, ["cancel"] = cancel }
+        var found = by_name["cancel"]
+        if found != nil then
+            print (found.label)
+        end
+        var maybe: Button? = nil
+        print (maybe == nil)
+        maybe = ok
+        print (maybe == ok)
+        function make (label: string, parent: Button?): Button
+            return { label = label, clicks = 0, on_click = nil, parent = parent }
+        end
+        var row: [Button] = { make ("a", ok), make ("b", nil) }
+        var p = row[0].parent
+        if p != nil then
+            print (p.label, len (row))
+        end
+    )");
+}
+
 TEST (Compiler, Records) {
     EXPECT_SAME (R"(
         type Voice = { freq: double, gain: double, name: string, on: bool, pan: double? }
@@ -1141,7 +1214,7 @@ TEST (Compiler, PluginThroughItsDescriptor) {
             end
             struct Descriptor
                 uri: string
-                instantiate: (pointer, double, string, [Feature*?]) -> Handle?
+                instantiate: (Descriptor*, double, string, [Feature*?]) -> Handle?
                 connect_port: (Handle, uint32, [float]) -> ()
                 activate: (Handle) -> ()
                 run: (Handle, uint32) -> ()

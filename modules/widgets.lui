@@ -118,8 +118,7 @@ export type Widget = {
     obstructed: ((int, int) -> bool)?,
     clicked: (() -> ())?,
     changed: (() -> ())?,
-    child_handles: [Handle],
-    children: [() -> ()]
+    children: [Widget]
 }
 
 # The widgets shown in windows, kept for as long as the program runs
@@ -134,14 +133,12 @@ export function elevate (main: Main, widget: Widget): bool
     return true
 end
 
-# A widget's record. A record can't hold its own type, so each child is
-# kept by a function that refers to it, next to its handle.
+# The record for a widget the toolkit made
 function wrap (handle: Handle): Widget
     return {
         handle = gc (handle, widget_free),
         paint = nil, resized = nil, pressed = nil, released = nil, drag = nil,
         motion = nil, enter = nil, exit = nil, obstructed = nil, clicked = nil, changed = nil,
-        child_handles = {},
         children = {}
     }
 end
@@ -171,25 +168,19 @@ end
 # Adds a child, which its parent keeps until it's removed
 export function add (parent: Widget, child: Widget)
     widget_add (parent.handle, child.handle)
-    parent.child_handles[len (parent.child_handles)] = child.handle
-    parent.children[len (parent.children)] = function()
-        var kept = child
-    end
+    parent.children[len (parent.children)] = child
 end
 
 export function remove (parent: Widget, child: Widget)
     widget_remove (parent.handle, child.handle)
-    var handles: [Handle] = {}
-    var children: [() -> ()] = {}
+    var children: [Widget] = {}
     var i = 0
-    while i < len (parent.child_handles) do
-        if parent.child_handles[i] != child.handle then
-            handles[len (handles)] = parent.child_handles[i]
+    while i < len (parent.children) do
+        if parent.children[i].handle != child.handle then
             children[len (children)] = parent.children[i]
         end
         i += 1
     end
-    parent.child_handles = handles
     parent.children = children
 end
 

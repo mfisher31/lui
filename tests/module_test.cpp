@@ -49,6 +49,20 @@ namespace {
             end
             export function cube (x: double): double return pow (x, 3.0) end
         )" },
+        { "trees", R"(
+            export type Node = { value: int, children: [Node] }
+            export function leaf (value: int): Node return { value = value, children = {} } end
+            export function add (parent: Node, child: Node) parent.children[len (parent.children)] = child end
+            export function sum (n: Node): int
+                var total = n.value
+                var i = 0
+                while i < len (n.children) do
+                    total += sum (n.children[i])
+                    i += 1
+                end
+                return total
+            end
+        )" },
         { "testlib", "print (\"the file runs\")" }, // the built-in module of this name is imported instead
     };
 
@@ -93,6 +107,15 @@ TEST (Module, FromBringsInNames) {
 TEST (Module, ExportedTypesAreUsedThroughTheModule) {
     EXPECT_EQ (run ("import filters.biquad var c: biquad.Coeffs = { b0 = 1.0, a1 = 2.0 } print (c.b0)"), "biquad runs\n1.0\n");
     EXPECT_EQ (run ("from filters.biquad import Coeffs as C var c: C = { b0 = 1.0, a1 = 2.0 } print (c.a1)"), "biquad runs\n2.0\n");
+}
+
+TEST (Module, ARecordTypeThatNamesItselfIsExported) {
+    EXPECT_EQ (run ("import trees var root = trees.leaf (1) trees.add (root, trees.leaf (2)) "
+                    "var kid: trees.Node = { value = 3, children = {} } trees.add (root, kid) print (trees.sum (root), len (root.children))"),
+               "6\t2\n");
+    EXPECT_EQ (run ("from trees import Node, sum var n: Node = { value = 4, children = { { value = 5, children = {} } } } print (sum (n))"), "9\n");
+    // A file's own Node isn't the module's, though it has the same fields
+    EXPECT_EQ (run ("import trees type Node = { value: int, children: [Node] } var n: Node = trees.leaf (1)"), "error:1:84 'n' is a Node, so it can't hold a trees.Node\n");
 }
 
 TEST (Module, AModuleRunsOnceAndIsShared) {
@@ -424,8 +447,8 @@ TEST (Module, Widgets) {
         var button = widgets.text_button ("Again")
         widgets.add (pad, button)
         widgets.remove (pad, button)
-        print (len (pad.children), len (pad.child_handles))
+        print (len (pad.children), widgets.width (pad.children[0]))
     )");
-    EXPECT_EQ (out.str(), "1\t320\t200\tfalse\t1\n2.5\n1\t1\n");
+    EXPECT_EQ (out.str(), "1\t320\t200\tfalse\t1\n2.5\n1\t80\n");
 }
 #endif

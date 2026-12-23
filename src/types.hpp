@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -34,7 +35,8 @@ struct Type {
         array,    // [T]: items[0] is T, and storage how its elements are stored
         fixed,    // [T, N]: the same, with length N, stored in its variable
         map,      // [K: V]: items[0] is K and items[1] is V
-        record,   // { a: A, b: B }: fields sorted by name, with their types in items
+        record,   // { a: A, b: B }: fields sorted by name, with their types in items;
+                  // with a name, a record type that names itself, which only it matches
         function, // (A, B) -> R: the parameters in items, and the result
         builtin,  // a built-in function the checker knows by name, such as print
         opaque,   // a pointer from C that Lui code passes around but never looks inside, declared with `type` in an extern block;
@@ -49,7 +51,7 @@ struct Type {
     std::vector<TypeRef> items {};
     std::vector<std::string> fields {}; // for record
     TypeRef result { nullptr };         // for function: the result, or the none type
-    std::string name {};                // for builtin, and for opaque: its global name, such as lilv.World in a module
+    std::string name {};                // for builtin, opaque, c_struct and a named record: its global name, such as lilv.World in a module
     CType storage { CType::same };      // for array and fixed: one of C's types, as in [float], whose elements C can read,
                                         // with items[0] the int or double Lui code sees; or pointer, for elements of an
                                         // opaque type; for a C function's address, how C gives its result
@@ -57,6 +59,7 @@ struct Type {
     std::size_t align { 0 };            // for c_struct: the boundary it starts on, its largest field's
     std::vector<CType> c_fields {};     // for c_struct
     std::vector<std::size_t> offsets {};
+    bool complete { true }; // false for a named record or a struct whose fields aren't filled in yet
 
     bool is_number() const noexcept { return kind == integer || kind == real; }
 
@@ -151,13 +154,28 @@ public:
     /** A record with these fields, in any order: they're sorted by name, so
         the same fields always make the same type. */
     TypeRef record (std::vector<std::pair<std::string, TypeRef>> fields) {
-        std::sort (fields.begin(), fields.end());
         Type type { Type::record };
-        for (auto& [name, field] : fields) {
-            type.fields.push_back (std::move (name));
-            type.items.push_back (field);
-        }
+        set_fields (type, std::move (fields));
         return make (std::move (type));
+    }
+
+    /** The record type named `name`, which names itself, with no fields
+        yet: its fields can then name it. define_record fills them in.
+        Each name is one record type, which matches no other. */
+    TypeRef declare_record (std::string name) {
+        Type type { Type::record, {}, {}, nullptr, std::move (name) };
+        type.complete = false;
+        return make (std::move (type));
+    }
+
+    /** Fills in the fields of a record declare_record made. A program
+        that declares one can stop at an error after its fields are filled
+        in, but before its names are kept, so the next program to declare it
+        fills them in again: only a record no kept name refers to is. */
+    void define_record (TypeRef record, std::vector<std::pair<std::string, TypeRef>> fields) {
+        Type& type = declared (record, Type::record, "record ");
+        set_fields (type, std::move (fields));
+        type.complete = true;
     }
 
     /** A function type. `result` is none() for a function that returns no value. */
@@ -198,12 +216,26 @@ public:
         return make (std::move (type));
     }
 
-    /** A struct named `name`, with its fields worked out already: `type`
-        holds its name, fields, items, c_fields, offsets, length and align.
-        Each name is one struct. */
-    TypeRef c_struct (Type type) {
-        type.kind = Type::c_struct;
+    /** The struct named `name`, with no fields yet: its fields can then
+        point to it. define_c_struct fills them in. Each name is one struct. */
+    TypeRef declare_c_struct (std::string name) {
+        Type type { Type::c_struct, {}, {}, nullptr, std::move (name) };
+        type.complete = false;
         return make (std::move (type));
+    }
+
+    /** Fills in a struct declare_c_struct made: `laid_out` holds its
+        fields, items, c_fields, offsets, length and align. As for a
+        record, a struct no kept name refers to can be filled in again. */
+    void define_c_struct (TypeRef c_struct, Type laid_out) {
+        Type& type    = declared (c_struct, Type::c_struct, "struct ");
+        type.fields   = std::move (laid_out.fields);
+        type.items    = std::move (laid_out.items);
+        type.c_fields = std::move (laid_out.c_fields);
+        type.offsets  = std::move (laid_out.offsets);
+        type.length   = laid_out.length;
+        type.align    = laid_out.align;
+        type.complete = true;
     }
 
     /** The struct with this name, if one has been made. */
@@ -244,6 +276,8 @@ public:
             case Type::map:
                 return "[" + describe (type->items[0]) + ": " + describe (type->items[1]) + "]";
             case Type::record: {
+                if (! type->name.empty())
+                    return type->name;
                 std::string text = "{ ";
                 for (std::size_t i = 0; i < type->fields.size(); ++i)
                     text += (i > 0 ? ", " : "") + type->fields[i] + ": " + describe (type->items[i]);
@@ -269,8 +303,10 @@ private:
 
     // Every type made, by its description, which is different for every
     // different type. A type is made from types already made, so describing
-    // it only describes those.
-    std::unordered_map<std::string, std::unique_ptr<const Type>> _types;
+    // it only describes those. A named record and a struct are described by
+    // their names, so a type that names itself is described without
+    // describing its fields.
+    std::unordered_map<std::string, std::unique_ptr<Type>> _types;
 
     TypeRef make (Type type) {
         auto key = describe (&type);
@@ -280,10 +316,32 @@ private:
             key = "opaque " + type.name;
         else if (type.kind == Type::c_struct)
             key = "struct " + type.name;
+        else if (type.kind == Type::record && ! type.name.empty())
+            key = "record " + type.name;
         auto [it, added] = _types.try_emplace (std::move (key));
         if (added)
-            it->second = std::make_unique<const Type> (std::move (type));
+            it->second = std::make_unique<Type> (std::move (type));
         return it->second.get();
+    }
+
+    // A named record or a struct a declare function made. Filling in its
+    // fields is the only change a type ever has, and it's done before any
+    // kept name refers to the type.
+    Type& declared (TypeRef type, Type::Kind kind, const char* prefix) {
+        const auto it = _types.find (prefix + type->name);
+        if (type->kind != kind || type->name.empty() || it == _types.end() || it->second.get() != type)
+            throw std::logic_error (std::string ("filling in the fields of ") + prefix + type->name + ", which isn't a declared type");
+        return *it->second;
+    }
+
+    static void set_fields (Type& type, std::vector<std::pair<std::string, TypeRef>> fields) {
+        std::sort (fields.begin(), fields.end());
+        type.fields.clear();
+        type.items.clear();
+        for (auto& [name, field] : fields) {
+            type.fields.push_back (std::move (name));
+            type.items.push_back (field);
+        }
     }
 };
 
