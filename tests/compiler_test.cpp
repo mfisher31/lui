@@ -842,6 +842,107 @@ TEST (Compiler, AClassFromAModule) {
     )" } });
 }
 
+namespace {
+    const std::string shapes = R"(
+        var log = ""
+        function note (s: string): double log ..= s return 0 end
+        class Shape
+            x: double = note ("x")
+            name: string = "shape"
+            function init (x: double)
+                self.x = x
+                log ..= "S"
+            end
+            function area(): double return 0 end
+            function describe(): string return self.name .. " " .. self.area() end
+        end
+        class Circle : Shape
+            radius: double = note ("r") + 1
+            parts: [string] = {}
+            function init (x: double, r: double)
+                super.init (x)
+                self.radius = r
+                self.name = "circle"
+                log ..= "C"
+            end
+            override function area(): double return 3 * self.radius * self.radius end
+        end
+        class Ring : Circle
+            inner: double = note ("i") + 0.5
+            override function area(): double return super.area() - 3 * self.inner * self.inner end
+        end
+        class Dot : Shape
+            r: double = 0.1
+        end
+    )";
+}
+
+// A subclass's object has its base's fields first, and each call runs the
+// method the object's own class has
+TEST (Compiler, Subclasses) {
+    EXPECT_SAME (shapes + R"(
+        var all: [Shape] = { Shape (1), Circle (2, 1), Ring (3, 2), Dot (4) }
+        var i = 0
+        while i < len (all) do
+            print (all[i].describe(), all[i].x)
+            i += 1
+        end
+        print (log)
+        var r = Ring (5, 1)
+        r.parts[0] = "a"
+        r.inner += 0.25
+        var s: Shape = r
+        print (s.area(), s == r, s == all[0], r.inner, len (r.parts), r.x)
+    )");
+}
+
+// A call is through the method table only where a class that extends the
+// object's class overrides the method
+TEST (Compiler, OnlyOverriddenMethodsAreCalledThroughATable) {
+    State state;
+    give_modules (state, {});
+    const std::string ir = ir_of (state, shapes + R"(
+        function f (s: Shape, r: Ring, d: Dot): string
+            return s.describe() .. s.area() .. r.area() .. d.describe()
+        end
+    )");
+    EXPECT_NE (ir.find ("@lui.table.Ring = internal constant [2 x ptr] [ptr @lui.m.Ring.area, ptr @lui.m.Shape.describe]"), std::string::npos);
+    EXPECT_NE (ir.find ("@lui.table.Dot = internal constant [2 x ptr] [ptr @lui.m.Shape.area, ptr @lui.m.Shape.describe]"), std::string::npos);
+    // s.describe() and d.describe() are direct, since nothing overrides
+    // describe; s.area() goes through the table, and so does r.area(), but
+    // super.area() in Ring's area is direct
+    EXPECT_NE (ir.find ("call ptr @lui.m.Shape.describe("), std::string::npos);
+    EXPECT_EQ (ir.find ("call ptr %"), std::string::npos);
+    EXPECT_NE (ir.find ("call double @lui.m.Circle.area("), std::string::npos);
+    EXPECT_NE (ir.find ("call double %"), std::string::npos);
+}
+
+// A class without subclasses or a base has no method table
+TEST (Compiler, AClassOnItsOwnHasNoMethodTable) {
+    State state;
+    give_modules (state, {});
+    const std::string ir = ir_of (state, "class Counter count: int = 0 function bump() self.count += 1 end end var c = Counter() c.bump()");
+    EXPECT_EQ (ir.find ("lui.table"), std::string::npos);
+}
+
+TEST (Compiler, AClassExtendsAModulesClass) {
+    EXPECT_SAME (R"(
+        import geometry
+        class Square : geometry.Shape
+            side: double = 3
+            override function area(): double return self.side * self.x end
+        end
+        print (geometry.doubled (Square()), geometry.doubled (geometry.Shape()))
+    )",
+                 Modules { { "geometry", R"(
+        export class Shape
+            x: double = 1
+            function area(): double return 0 end
+        end
+        export function doubled (s: Shape): double return s.area() * 2 end
+    )" } });
+}
+
 TEST (Compiler, Records) {
     EXPECT_SAME (R"(
         type Voice = { freq: double, gain: double, name: string, on: bool, pan: double? }

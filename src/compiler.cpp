@@ -342,10 +342,22 @@ public:
                     _methods.emplace (&std::get<Function> (method.function->node), Method { std::format ("lui.m.{}.{}", node->name, method.name), method.function->type });
             }
         }
+        // An object of a class that extends another, or that another
+        // extends, starts with its class's method table, which a call that
+        // can run an override finds the method in
+        _classes = classes;
+        for (const ClassDecl* node : classes) {
+            for (const ClassDecl* at = node->extends; at != nullptr; at = at->extends) {
+                _tabled.insert (node->type);
+                _tabled.insert (at->type);
+            }
+        }
         for (const ClassDecl* node : classes) {
             for (const auto& method : node->methods)
                 function_value (std::get<Function> (method.function->node), *method.function, method.name, _methods.at (&std::get<Function> (method.function->node)).code);
             constructor (*node);
+            if (_tabled.contains (node->type))
+                method_table (*node);
         }
 
         std::map<std::string, std::string> initial;
@@ -455,6 +467,8 @@ private:
         TypeRef type;
     };
     std::map<const Function*, Method> _methods;
+    std::vector<const ClassDecl*> _classes; // every class the program declares
+    std::set<TypeRef> _tabled;              // the classes whose objects start with their method table
     std::size_t _next_label { 0 };
     std::size_t _next_function { 0 };
 
@@ -1600,30 +1614,66 @@ private:
         return emit_call ("@" + constructor_name (*node.constructs), args, type, expr.where);
     }
 
-    // `object.name (...)`: a direct call of the method's code, with the
-    // object after the closure. A method captures nothing, so its closure
-    // is a constant.
+    // `object.name (...)`: a call of the method's code, with the object
+    // after the closure. It's direct, unless a class that extends the
+    // object's class overrides the method: then the method is found in the
+    // method table the object starts with. A method captures nothing, so
+    // its closure is a constant, which its code never reads.
     Operand call_method (const Call& node, const Expr& expr) {
         const Method& method = _methods.at (node.method);
         const auto self      = expression (*std::get<Index> (node.callee->node).object);
         if (later_calls (node, 0))
             root (self);
+        if (node.slot >= 0 && overridden (*class_of (self.type), node.slot)) {
+            const auto table = emit_value ("load ptr, ptr " + self.text);
+            const auto entry = emit_value (std::format ("getelementptr ptr, ptr {}, i64 {}", table, node.slot));
+            const auto code  = emit_value ("load ptr, ptr " + entry);
+            const auto args  = "ptr null, ptr " + self.text + call_arguments (node, method.type->items, 1);
+            return emit_call (code, args, method.type->result, expr.where);
+        }
         const auto args = std::format ("ptr {}, ptr {}", closure_constant (method.code), self.text) + call_arguments (node, method.type->items, 1);
         return emit_call ("@" + method.code, args, method.type->result, expr.where);
     }
 
+    const ClassDecl* class_of (TypeRef object) const {
+        return *std::ranges::find_if (_classes, [&] (const ClassDecl* node) { return node->type == object; });
+    }
+
+    // Whether a class that extends `seen` has another method at `slot` of
+    // its method table. The program is compiled whole, so every class there
+    // is, is known.
+    bool overridden (const ClassDecl& seen, int32_t slot) const {
+        const auto at = static_cast<std::size_t> (slot);
+        for (const ClassDecl* other : _classes) {
+            for (const ClassDecl* above = other->extends; above != nullptr; above = above->extends) {
+                if (above == &seen && other->table[at] != seen.table[at])
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    // A class's method table: a constant with each method's code, at its
+    // place in the table
+    void method_table (const ClassDecl& node) {
+        std::string entries;
+        for (const Function* method : node.table)
+            entries += (entries.empty() ? "ptr @" : ", ptr @") + _methods.at (method).code;
+        _module += std::format ("@{} = internal constant [{} x ptr] {}\n\n", table_name (node), node.table.size(), entries.empty() ? "zeroinitializer" : "[" + entries + "]");
+    }
+
+    static std::string table_name (const ClassDecl& node) { return "lui.table." + node.name; }
+
     static std::string constructor_name (const ClassDecl& node) { return "lui.new." + node.name; }
 
     // A class's constructor: it makes the object, gives each field its
-    // starting value in the order they're written, then calls init with
-    // its own arguments, if the class has one. The object is a record,
-    // with its fields in the same order.
+    // starting value, the top class's first and each class's in the order
+    // they're written, then calls the class's init, or the one it
+    // inherits, with its own arguments. The object is a record, with its
+    // fields in the same order, after its method table if it has one.
     void constructor (const ClassDecl& node) {
         const TypeRef type = node.type;
-        const Method* init = nullptr;
-        for (const auto& method : node.methods)
-            if (method.name == "init")
-                init = &_methods.at (&std::get<Function> (method.function->node));
+        const Method* init = node.init != nullptr ? &_methods.at (node.init) : nullptr;
 
         auto outer = std::exchange (_fn, FunctionState {});
         _fn.result = type;
@@ -1641,10 +1691,19 @@ private:
         const auto ir     = record_ir (type, {});
         const auto object = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", size_of (ir), record_layout (type, ir)));
         root ({ object, type });
-        for (std::size_t i = 0; i < node.fields.size(); ++i) {
-            const auto value = convert (expression (*node.fields[i].value), type->items[i]);
-            const auto field = emit_value (std::format ("getelementptr {}, ptr {}, i32 0, i32 {}", ir, object, i));
-            emit (std::format ("store {} {}, ptr {}", ir_type (type->items[i], {}), value.text, field));
+        if (_tabled.contains (type))
+            emit (std::format ("store ptr @{}, ptr {}", table_name (node), object));
+        std::vector<const ClassDecl*> classes;
+        for (const ClassDecl* at = &node; at != nullptr; at = at->extends)
+            classes.push_back (at);
+        std::size_t i = 0;
+        for (auto at = classes.rbegin(); at != classes.rend(); ++at) {
+            for (const auto& written : (*at)->fields) {
+                const auto value = convert (expression (*written.value), type->items[i]);
+                const auto field = emit_value (std::format ("getelementptr {}, ptr {}, i32 0, i32 {}", ir, object, first_field (type) + i));
+                emit (std::format ("store {} {}, ptr {}", ir_type (type->items[i], {}), value.text, field));
+                ++i;
+            }
         }
         if (init != nullptr)
             emit (std::format ("call void @{}(ptr {}, ptr {}{})", init->code, closure_constant (init->code), object, args));
@@ -2015,19 +2074,26 @@ private:
         return emit_value (std::format ("ptrtoint ptr {} to i64", emit_value (std::format ("getelementptr {}, ptr null, i64 1", ir))));
     }
 
-    // A record is its fields, in the order its type keeps them: by name
-    static std::string record_ir (TypeRef record, const SourceLocation& where) {
-        std::string ir = "{ ";
+    // A record is its fields, in the order its type keeps them: by name.
+    // An object's are in the order its class has them, after its method
+    // table if it has one.
+    std::string record_ir (TypeRef record, const SourceLocation& where) const {
+        std::string ir = _tabled.contains (record) ? "{ ptr" : "{ ";
         for (std::size_t i = 0; i < record->items.size(); ++i)
-            ir += (i > 0 ? ", " : "") + ir_type (record->items[i], where);
+            ir += (i > 0 || _tabled.contains (record) ? ", " : "") + ir_type (record->items[i], where);
         return ir + " }";
     }
 
-    // A record's or an object's layout, for the collector, from its IR type
+    // Where a record's or an object's first field is in its IR type: after
+    // the method table, for an object that has one
+    std::size_t first_field (TypeRef record) const { return _tabled.contains (record) ? 1 : 0; }
+
+    // A record's or an object's layout, for the collector, from its IR
+    // type. The method table is a constant, which the collector leaves alone.
     std::string record_layout (TypeRef record, const std::string& ir) {
         std::vector<std::string> offsets, c_offsets;
         for (std::size_t i = 0; i < record->items.size(); ++i) {
-            const auto offset = std::format ("ptrtoint (ptr getelementptr ({}, ptr null, i32 0, i32 {}) to i64)", ir, i);
+            const auto offset = std::format ("ptrtoint (ptr getelementptr ({}, ptr null, i32 0, i32 {}) to i64)", ir, first_field (record) + i);
             if (is_reference (record->items[i]))
                 offsets.push_back (offset);
             else if (is_c_pointer (record->items[i]))
@@ -2118,7 +2184,7 @@ private:
             case Type::map:
                 return emit_value (std::format ("call ptr @lui_map_store(ptr {}, i64 {})", table.text, map_key (key)));
             default:
-                return emit_value (std::format ("getelementptr {}, ptr {}, i32 0, i32 {}", record_ir (table.type, key_expr.where), table.text, field_index (table.type, key_expr)));
+                return emit_value (std::format ("getelementptr {}, ptr {}, i32 0, i32 {}", record_ir (table.type, key_expr.where), table.text, first_field (table.type) + field_index (table.type, key_expr)));
         }
     }
 

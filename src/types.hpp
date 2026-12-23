@@ -45,7 +45,8 @@ struct Type {
                   // and how C gives its result in storage
         c_struct, // a struct declared with `struct` in an extern block, stored in its variable: fields as for record,
                   // with how C stores each in c_fields and where in offsets
-        object    // an object of the class `name`: its fields in the order they're written, with their types in items
+        object    // an object of the class `name`: its fields in the order they're written, with their types in items,
+                  // the class it extends's fields first
     };
 
     Kind kind;
@@ -60,7 +61,8 @@ struct Type {
     std::size_t align { 0 };            // for c_struct: the boundary it starts on, its largest field's
     std::vector<CType> c_fields {};     // for c_struct
     std::vector<std::size_t> offsets {};
-    bool complete { true }; // false for a named record, a struct or a class whose fields aren't filled in yet
+    bool complete { true };      // false for a named record, a struct or a class whose fields aren't filled in yet
+    TypeRef extends { nullptr }; // for object: the class it extends, or null
 
     bool is_number() const noexcept { return kind == integer || kind == real; }
 
@@ -191,8 +193,9 @@ public:
     /** Fills in the fields of a class declare_class made, in the order
         they're written. As for a record, a class no kept name refers to can
         be filled in again. */
-    void define_class (TypeRef object, std::vector<std::pair<std::string, TypeRef>> fields) {
-        Type& type = declared (object, Type::object, "class ");
+    void define_class (TypeRef object, std::vector<std::pair<std::string, TypeRef>> fields, TypeRef extends = nullptr) {
+        Type& type   = declared (object, Type::object, "class ");
+        type.extends = extends;
         type.fields.clear();
         type.items.clear();
         for (auto& [name, field] : fields) {

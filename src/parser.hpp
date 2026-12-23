@@ -45,6 +45,7 @@ private:
     uint32_t _loops { 0 };     // how many loops the current position is inside, in its function
     uint32_t _blocks { 0 };    // how many blocks the current position is inside: 1 at the top level of a file
     bool _in_method { false }; // inside a class's method, or a function inside one, where `self` is the object
+    bool _has_base { false };  // the class whose methods are being parsed extends another, so `super` means its base
 
     // How deep code can nest: both the syntax tree's height and the parser's
     // own recursion. Deeper is the error "nesting too deep", and so is
@@ -108,6 +109,7 @@ private:
     ExprPtr conditional();
     ExprPtr unary();
     ExprPtr call();
+    std::vector<ExprPtr> arguments();
     ExprPtr primary();
 };
 

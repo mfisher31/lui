@@ -142,6 +142,10 @@ struct State::Impl {
     Heap heap;
     StringTable string_table { heap };
 
+    // What the interpreter keys an object's class with: "class", a keyword,
+    // so never the name of one of its fields
+    const Value class_key { string_table.intern_fixed ("class") };
+
     // Globals are numbered in the order they're defined. A node that uses one
     // finds its number by name the first time it runs, and keeps it in its
     // binding, so after that it's read like a local, by index. Numbers are

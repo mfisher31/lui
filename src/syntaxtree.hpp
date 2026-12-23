@@ -229,6 +229,17 @@ struct Call {
     // A method's call, `object.name (...)`, whose callee is that Index (set
     // by the type checker): the method, which is given the object as self
     mutable const Function* method { nullptr };
+
+    // `super.name (...)`: its callee is `self.name`, and it calls the base
+    // class's version of the method, never an override's
+    bool super_call { false };
+
+    // For a method's call that can run a subclass's override: where the
+    // method is in the method table of the object's class (set by the type
+    // checker), or -1 for a call of exactly `method`; and the class the
+    // checker sees the object as
+    mutable int32_t slot { -1 };
+    mutable const ClassDecl* object_class { nullptr };
 };
 
 using ExprNode = std::variant<Literal, Unary, Binary, Logical, Conditional, Function, TableConstructor, Call, Index, Variable>;
@@ -378,12 +389,26 @@ struct ClassDecl {
         std::string name;
         ExprPtr function; // a Function, with `self` as its first parameter
         SourceLocation where {};
+        bool overrides { false }; // marked `override`: it replaces a base class's method
     };
     std::string name;
+    TypeExprPtr base {}; // the class it extends, after a ':', or null
     std::vector<Field> fields;
     std::vector<Method> methods;
     bool exported { false };              // `export class`: other files can use it
     mutable const Type* type { nullptr }; // the class's type (set by the type checker)
+
+    // Set by the type checker: the class it extends, its init or the one it
+    // inherits, if it has either, and its method table: the method each
+    // position runs for an object of this class
+    mutable const ClassDecl* extends { nullptr };
+    mutable const Function* init { nullptr };
+    mutable std::vector<const Function*> table {};
+
+    // Set by the type checker once any class extends this one, in this
+    // program or a later one; until then, every object seen as this class
+    // is exactly this class
+    mutable bool extended { false };
 };
 
 using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt, TypeDecl, Import, Extern, ClassDecl>;

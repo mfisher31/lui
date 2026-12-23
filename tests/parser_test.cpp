@@ -414,6 +414,52 @@ TEST (Parser, ClassErrors) {
     EXPECT_EQ (syntax_error ("var self = 1"), "error:1:5 expected a variable name, found 'self'");
 }
 
+TEST (Parser, AClassCanExtendAnother) {
+    const auto program = Parser::syntax (R"(
+        class Circle : shapes.Shape
+            radius: double = 1
+            override function area(): double return super.area() + self.radius end
+            function grow() end
+        end
+    )", strings);
+    const auto& node = std::get<ClassDecl> (program[0]->node);
+    ASSERT_NE (node.base, nullptr);
+    EXPECT_EQ (node.base->name, "shapes.Shape");
+    ASSERT_EQ (node.methods.size(), 2u);
+    EXPECT_TRUE (node.methods[0].overrides);
+    EXPECT_FALSE (node.methods[1].overrides);
+    EXPECT_EQ (std::get<ClassDecl> (Parser::syntax ("class Shape end", strings)[0]->node).base, nullptr);
+}
+
+// super.name (...) is a call of a method on self, marked as super's
+TEST (Parser, SuperCallsAMethodOnSelf) {
+    const auto program = Parser::syntax ("class C : B function init (x: int) super.init (x, 2) end function f(): int return super.g().h end end", strings);
+    const auto& node   = std::get<ClassDecl> (program[0]->node);
+    const auto& init   = std::get<Function> (node.methods[0].function->node);
+    const auto& call   = std::get<Call> (std::get<ExprStmt> (init.body[0]->node).expr->node);
+    EXPECT_TRUE (call.super_call);
+    ASSERT_EQ (call.args.size(), 2u);
+    const auto& callee = std::get<Index> (call.callee->node);
+    EXPECT_EQ (std::get<Variable> (callee.object->node).name, "self");
+    EXPECT_EQ (std::get<Literal> (callee.key->node).value.as_string()->view(), "init");
+
+    // super.g() can be followed by more, as any call can
+    const auto& f     = std::get<Function> (node.methods[1].function->node);
+    const auto& value = std::get<Return> (f.body[0]->node).value;
+    const auto& index = std::get<Index> (value->node);
+    EXPECT_TRUE (std::get<Call> (index.object->node).super_call);
+}
+
+TEST (Parser, ExtendingErrors) {
+    EXPECT_EQ (syntax_error ("class C function f() super.f() end end"), "error:1:22 'super' is only in the methods of a class that extends another, where super.name (...) calls the base class's version");
+    EXPECT_EQ (syntax_error ("print (super.f())"), "error:1:8 'super' is only in the methods of a class that extends another, where super.name (...) calls the base class's version");
+    EXPECT_EQ (syntax_error ("class C : B function f() var g = super.f end end"), "error:1:42 expected '(' after super.f: super only calls a method, found 'end'");
+    EXPECT_EQ (syntax_error ("class C : B function f() super = 1 end end"), "error:1:32 expected '.' and a method's name after 'super', as in super.init (...), found '='");
+    EXPECT_EQ (syntax_error ("class C : B override x: int = 0 end"), "error:1:22 expected 'function' after 'override': only a method can override one of its base class's, found 'x'");
+    EXPECT_EQ (syntax_error ("override function f() end"), "error:1:1 expected a statement, found 'override'");
+    EXPECT_EQ (syntax_error ("var super = 1"), "error:1:5 expected a variable name, found 'super'");
+}
+
 TEST (Parser, ExternDeclaresCFunctions) {
     const auto program = Parser::syntax ("extern function floor (x: double): double export function tick() end", strings);
     const auto& node   = std::get<Extern> (program[0]->node);

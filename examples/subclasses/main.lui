@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# An example of extending a class: a mixer whose voices are different kinds
+# of sound. Each kind is a subclass of Voice that overrides how its level
+# changes, and the Mixer only knows it holds Voices. Run it from the top of
+# the repository with:
+#     build/lui examples/subclasses/main.lui
+# See docs/reference/classes.md.
+
+class Voice
+    name: string = "voice"
+    level: double = 1.0
+
+    function init (name: string)
+        self.name = name
+    end
+
+    # One step of sound. Each kind of voice overrides this
+    function step(): double
+        return 0
+    end
+
+    function done(): bool
+        return self.level < 0.1
+    end
+
+    # Written once here, and calls each subclass's own step
+    function report(): string
+        return self.name .. " at " .. self.level
+    end
+end
+
+# A plucked string: loud at first, and fades by half each step
+class Pluck : Voice
+    override function step(): double
+        var out = self.level
+        self.level *= 0.5
+        return out
+    end
+end
+
+# A drone holds its level for a number of steps, then stops
+class Drone : Voice
+    steps: int = 0
+
+    function init (name: string, steps: int)
+        super.init (name)
+        self.steps = steps
+        self.level = 0.25
+    end
+
+    override function step(): double
+        self.steps -= 1
+        if self.steps <= 0 then
+            self.level = 0
+        end
+        return 0.25
+    end
+end
+
+# A drone that swells: it gets louder each step, until the drone it's
+# built on stops
+class Swell : Drone
+    override function step(): double
+        self.level += 0.25
+        var loudness = self.level
+        return loudness * super.step()
+    end
+end
+
+class Mixer
+    voices: [Voice] = {}
+
+    function add (voice: Voice): Mixer
+        self.voices[len (self.voices)] = voice
+        return self
+    end
+
+    function step(): double
+        var mix = 0.0
+        var i = 0
+        while i < len (self.voices) do
+            var voice = self.voices[i]
+            if not voice.done() then
+                mix += voice.step()
+            end
+            i += 1
+        end
+        return mix
+    end
+
+    function sounding(): int
+        var count = 0
+        var i = 0
+        while i < len (self.voices) do
+            if not self.voices[i].done() then
+                count += 1
+            end
+            i += 1
+        end
+        return count
+    end
+end
+
+var mixer = Mixer()
+mixer.add (Pluck ("pluck")).add (Drone ("drone", 3)).add (Swell ("swell", 4))
+
+var step = 0
+while mixer.sounding() > 0 do
+    print ("step", step, "voices", mixer.sounding(), "mix", mixer.step())
+    step += 1
+end
+
+var i = 0
+while i < len (mixer.voices) do
+    print (mixer.voices[i].report())
+    i += 1
+end

@@ -107,6 +107,8 @@ end
 
 A `Circle` has `x`, `y` and `radius`. Its base's fields come first, at the same positions they have in a `Shape`, and its own fields follow. That's why code written for a `Shape` can read a `Circle`'s `x`: it's in the same place.
 
+A subclass can't declare a field with a base field's name, so it can't give an inherited field a different starting value. It sets a different value in its `init` instead.
+
 Only single inheritance: a class with two bases would have two sets of fields that both want to come first, and two versions of any method both bases have. Interfaces, below, cover what a second base would be used for.
 
 ### Overriding
@@ -255,7 +257,7 @@ Speed comes first in this design: a feature that makes every program slower to m
 
 ### Objects
 
-An object is laid out the way a record is in compiled code (see How Values Are Stored in [](../reference/static-types.md)): its fields one after another at fixed positions, an `int` or a `double` stored as the number itself, and a `bool` as one byte. Before the fields is one pointer, to the class's method table. So:
+An object is laid out the way a record is in compiled code (see How Values Are Stored in [](../reference/static-types.md)): its fields one after another at fixed positions, an `int` or a `double` stored as the number itself, and a `bool` as one byte. When the class extends another or another extends it, one pointer to the class's method table comes before the fields. So:
 
 - **Reading a field is one load,** at a position the checker worked out. Nothing is looked up by name, and nothing checks the field's type.
 - **Making an object is one allocation,** however many methods its class has.
@@ -273,7 +275,7 @@ So a call is **direct** whenever the method it runs is known before the program 
 
 That needs no keyword: a class nobody extends gets direct calls without saying so. Only a call that could really run more than one method goes through the table.
 
-The interpreter can't see the whole program, since a host or the console can run another program later that adds a subclass. It always calls through the table, which is cheap next to the rest of what a tree-walking interpreter does.
+The interpreter can't see the whole program, since a host or the console can run another program later that adds a subclass. It calls through the table whenever some class extends the object's class, even one that doesn't override the method. Each class is marked when it's first extended, and a later program is checked before it runs, so a call is direct until the mark is set and goes through the table from then on.
 
 ### Interface Calls
 
@@ -306,8 +308,8 @@ Calling a method, through a class or an interface, never allocates, and neither 
 
 Each step is built in the interpreter and in compiled programs, with tests, docs and benchmarks, before the next starts. The benchmarks compare against a plain function call: a direct method call costs the same as one, and a call through a table costs no more than calling a closure does now. Each new keyword (`class`, `self`, `override`, `super`, `interface`, `as`) goes into the Pygments lexer in `docs/conf.py` and the VSCode grammar along with the code.
 
-1. **Classes** (built): fields with starting values, methods, `self`, calling the class's name, `init`, and a class naming itself. An object holds only its fields: the pointer to a method table comes with step 2, when a call can run more than one method. See [](../reference/classes.md).
-2. **Extending a class:** fields stacked after the base's, method tables, `override` and its checks, `super`, `init` calling `super.init`, and direct calls in compiled programs.
+1. **Classes** (built): fields with starting values, methods, `self`, calling the class's name, `init`, and a class naming itself. See [](../reference/classes.md).
+2. **Extending a class** (built): fields stacked after the base's, method tables, `override` and its checks, `super`, `init` calling `super.init`, and direct calls in compiled programs. Only an object of a class in a hierarchy holds a method-table pointer, so a class that extends none and that none extends costs what it did in step 1. Direct calls come from the first two rules in Direct Calls; calling directly where the object's exact class is known is left for later.
 3. **`as`:** a checked conversion from a class to its subclass, with each class's array of bases.
 4. **Interfaces:** matching by shape, interface values and their tables, direct calls for an interface only one class is used as, and classes naming the interfaces they mean to satisfy.
 5. **Widgets as classes:** the `widgets` module's `Widget` and built-ins become classes, `lui-widgets-c` gets the functions that run the toolkit's own versions, and the hello example and [](../widgets/scripts.md) are rewritten with them.

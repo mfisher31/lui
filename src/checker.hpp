@@ -42,12 +42,23 @@ struct Globals {
     // Functions written in C, declared with `extern`, by global name
     std::unordered_map<std::string, const ExternFunction*> externs;
 
-    // Classes, by global name: each one's declaration, and the types of its
+    // Classes, by global name: each one's declaration, the types of its
     // methods, in the order the declaration lists them, each with self as
-    // its first parameter
+    // its first parameter, and its method table
     struct Class {
+        // A method an object of the class has: which class's method it is,
+        // which of that class's methods, and its type
+        struct Slot {
+            const ClassDecl* owner;
+            std::size_t method;
+            TypeRef type;
+        };
         const ClassDecl* node;
         std::vector<TypeRef> methods;
+        // Every method but init that an object of the class has: the ones
+        // the class it extends has, at the same positions, each replaced by
+        // the class's own override, then the class's new ones
+        std::vector<Slot> table {};
     };
     std::unordered_map<std::string, Class> classes;
 };

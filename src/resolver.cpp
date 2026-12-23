@@ -147,6 +147,8 @@ public:
         if (_top.imports.types.contains (node.name))
             fail (where, "'" + node.name + "' is already imported");
         node.name = top_level_declaration (node.name, where);
+        if (node.base != nullptr)
+            type (*node.base);
         for (auto& field : node.fields) {
             type (field.type);
             expression (*field.value);

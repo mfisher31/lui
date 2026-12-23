@@ -91,6 +91,8 @@ struct Token {
         kw_struct,
         kw_class,
         kw_self,
+        kw_super,
+        kw_override,
 
         end,
         error

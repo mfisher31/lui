@@ -373,6 +373,38 @@ TEST (Resolver, AnImportedClassIsATypeAndAValue) {
     EXPECT_EQ (std::get<Variable> (std::get<Call> (other.init->node).callee->node).name, "trees.Node");
 }
 
+// super.f() calls a method on self, so its object is self's slot, and a
+// function written in a method captures it
+TEST (Resolver, SuperIsCalledOnSelf) {
+    auto program    = parse ("class B function f(): int return 1 end end class C : B function g(): int return super.f() end function h() var k = function(): int return super.f() end end end");
+    const auto& g   = method (class_at (program, 1), 0);
+    const auto& ret = std::get<Return> (g.body.at (0)->node);
+    const auto& callee = std::get<Index> (std::get<Call> (ret.value->node).callee->node);
+    EXPECT_TRUE (is_local (std::get<Variable> (callee.object->node).binding, 0));
+    const auto& k = function_at (method (class_at (program, 1), 1).body, 0);
+    ASSERT_EQ (k.captures.size(), 1u);
+    EXPECT_EQ (k.captures[0].slot, 0u);
+}
+
+// A base class's name is resolved as any type's: in a module it gets the
+// module's name, and in a file that imports it, it's the module's class
+TEST (Resolver, ABaseClassIsResolvedAsAType) {
+    Loaded loaded;
+    auto shapes = Parser::syntax ("export class Shape end class Circle : Shape end", strings);
+    loaded.load ("shapes", shapes);
+    ASSERT_NE (class_at (shapes, 1).base, nullptr);
+    EXPECT_EQ (class_at (shapes, 1).base->name, "shapes.Shape");
+
+    resolver::Imports imports;
+    auto through = Parser::syntax ("import shapes class Square : shapes.Shape end", strings);
+    resolver::resolve (through, imports, loaded.context);
+    EXPECT_EQ (class_at (through, 1).base->name, "shapes.Shape");
+
+    auto from = Parser::syntax ("from shapes import Shape class Square : Shape end", strings);
+    resolver::resolve (from, imports, loaded.context);
+    EXPECT_EQ (class_at (from, 1).base->name, "shapes.Shape");
+}
+
 TEST (Resolver, AClassCantHaveAnImportsName) {
     Loaded loaded;
     auto trees = Parser::syntax ("export class Node end", strings);

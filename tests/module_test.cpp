@@ -63,6 +63,13 @@ namespace {
                 return total
             end
         )" },
+        { "geometry", R"(
+            export class Shape
+                x: double = 1
+                function area(): double return 0 end
+            end
+            export function doubled (s: Shape): double return s.area() * 2 end
+        )" },
         { "counters", R"(
             var made = 0
             export class Counter
@@ -139,6 +146,14 @@ TEST (Module, AnExportedClassIsMadeAndUsedElsewhere) {
     EXPECT_EQ (run ("import counters var c = counters.Counter (5) c.bump().bump() var n: counters.Counter = c print (n.count, n.id)"), "7\t1\n");
     EXPECT_EQ (run ("from counters import Counter, made_so_far var a = Counter (0) var b = Counter (0) print (b.bump().count, made_so_far())"), "1\t2\n");
     EXPECT_EQ (run ("import counters print (counters.Counter)"), "error:1:32 'Counter' is a class: call it to make an object, as in Counter()\n");
+}
+
+// A class can extend one a module exports, and the module's code runs
+// the subclass's override
+TEST (Module, AClassCanExtendAModulesClass) {
+    EXPECT_EQ (run ("import geometry class Square : geometry.Shape side: double = 3 override function area(): double return self.side * self.x end end print (geometry.doubled (Square()), geometry.doubled (geometry.Shape()))"),
+               "6.0\t0.0\n");
+    EXPECT_EQ (run ("from geometry import Shape, doubled class Square : Shape override function area(): double return super.area() + 5 end end var s: Shape = Square() print (doubled (s))"), "10.0\n");
 }
 
 TEST (Module, AModuleRunsOnceAndIsShared) {

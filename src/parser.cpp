@@ -155,6 +155,7 @@ bool starts_expression (Token::Type type) {
         case Token::string:
         case Token::identifier:
         case Token::kw_self:
+        case Token::kw_super:
         case Token::kw_true:
         case Token::kw_false:
         case Token::kw_nil:
@@ -424,8 +425,9 @@ StmtPtr Parser::statement_node() {
     // A name starts an assignment, `x = 1` or `t[k] = 1`, or an expression
     // statement such as a call. Parse the expression first; an assignment
     // operator after it decides which, and what it assigns to. So does
-    // `self`, as in `self.count = 0` or `self.bump()`.
-    if (_current.type == Token::identifier || _current.type == Token::kw_self) {
+    // `self`, as in `self.count = 0` or `self.bump()`, and `super`, as in
+    // `super.init (x)`.
+    if (_current.type == Token::identifier || _current.type == Token::kw_self || _current.type == Token::kw_super) {
         const uint32_t at = _current.position;
         auto expr         = expression();
         if (assignment_operator (_current.type))
@@ -574,8 +576,19 @@ StmtPtr Parser::class_declaration() {
     advance();
     ClassDecl node;
     node.name = expect (Token::identifier, "a class name").lexeme;
+    if (_current.type == Token::colon) {
+        advance();
+        node.base = std::make_unique<TypeExpr> (type_expression());
+    }
+    _has_base = node.base != nullptr;
     while (_current.type != Token::kw_end) {
-        const uint32_t at = _current.position;
+        const uint32_t at    = _current.position;
+        const bool overrides = _current.type == Token::kw_override;
+        if (overrides) {
+            advance();
+            if (_current.type != Token::kw_function)
+                error ("'function' after 'override': only a method can override one of its base class's");
+        }
         if (_current.type == Token::kw_function) {
             advance();
             std::string name { expect (Token::identifier, "a method name").lexeme };
@@ -589,7 +602,7 @@ StmtPtr Parser::class_declaration() {
             self.where = location (at);
             f.args.insert (f.args.begin(), "self");
             f.arg_types.insert (f.arg_types.begin(), std::make_unique<TypeExpr> (std::move (self)));
-            node.methods.push_back ({ std::move (name), std::move (method), location (at) });
+            node.methods.push_back ({ std::move (name), std::move (method), location (at), overrides });
             continue;
         }
         if (_current.type != Token::identifier)
@@ -1027,19 +1040,7 @@ ExprPtr Parser::call() {
     while (true) {
         const uint32_t at = _current.position;
         if (_current.type == Token::lparen) {
-            advance();
-            std::vector<ExprPtr> args;
-
-            if (_current.type != Token::rparen) {
-                args.push_back (expression());
-                while (_current.type == Token::comma) {
-                    advance();
-                    args.push_back (expression());
-                }
-            }
-
-            expect (Token::rparen, "')' after the arguments");
-            expr = make_expr<Call> (at, std::move (expr), std::move (args));
+            expr = make_expr<Call> (at, std::move (expr), arguments());
         } else if (_current.type == Token::lbracket) {
             advance();
             auto key = expression();
@@ -1054,6 +1055,21 @@ ExprPtr Parser::call() {
             return expr;
         }
     }
+}
+
+// `( a, b, ... )`: a call's arguments, from its '('
+std::vector<ExprPtr> Parser::arguments() {
+    advance();
+    std::vector<ExprPtr> args;
+    if (_current.type != Token::rparen) {
+        args.push_back (expression());
+        while (_current.type == Token::comma) {
+            advance();
+            args.push_back (expression());
+        }
+    }
+    expect (Token::rparen, "')' after the arguments");
+    return args;
 }
 
 // if c then a (elseif c then b)* else d. There's no `end`: the `else` branch
@@ -1123,6 +1139,25 @@ ExprPtr Parser::primary() {
             fail ("'self' is only in a class's methods, where it's the object the method was called on");
         advance();
         return make_expr<Variable> (at, std::string ("self"));
+    }
+
+    // `super.name (...)`: a call of the base class's version of a method on
+    // self. It's only ever a call, so it's parsed whole here.
+    if (_current.type == Token::kw_super) {
+        if (! _in_method || ! _has_base)
+            fail ("'super' is only in the methods of a class that extends another, where super.name (...) calls the base class's version");
+        advance();
+        expect (Token::dot, "'.' and a method's name after 'super', as in super.init (...)");
+        const Token name = expect (Token::identifier, "a method's name after 'super.'");
+        if (_current.type != Token::lparen)
+            error ("'(' after super." + std::string (name.lexeme) + ": super only calls a method");
+        auto self                              = make_expr<Variable> (at, std::string ("self"));
+        auto key                               = make_expr<Literal> (name.position, Value { _strings.intern_fixed (name.lexeme) });
+        auto callee                            = make_expr<Index> (at, std::move (self), std::move (key));
+        const uint32_t call_at                 = _current.position;
+        auto call                              = make_expr<Call> (call_at, std::move (callee), arguments());
+        std::get<Call> (call->node).super_call = true;
+        return call;
     }
 
     if (_current.type == Token::kw_function) {

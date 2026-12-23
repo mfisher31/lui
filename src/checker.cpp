@@ -135,6 +135,14 @@ TypeRef base (TypeRef type) {
 bool assignable (TypeRef from, TypeRef to) {
     if (from == to)
         return true;
+    // An object of a class is an object of each class it extends
+    if (from->kind == Type::object && to->kind == Type::object) {
+        for (TypeRef above = from->extends; above != nullptr; above = above->extends) {
+            if (above == to)
+                return true;
+        }
+        return false;
+    }
     if (to->kind == Type::optional) {
         if (from->kind == Type::nil)
             return true;
@@ -309,6 +317,10 @@ private:
 
     // The name of the function statement whose function is being checked next
     std::string _naming;
+
+    // The call of super.init (...) that starts the init being checked, the
+    // only place one is allowed
+    const Call* _first_super_init { nullptr };
 
     // Statements
 
@@ -719,16 +731,22 @@ private:
             else if (const auto* node = std::get_if<Extern> (&stmt->node)) {
                 for (const auto& type : node->types)
                     add ({ type.name, type.where, nullptr, &type });
-            } else if (const auto* node = std::get_if<ClassDecl> (&stmt->node))
+            } else if (const auto* node = std::get_if<ClassDecl> (&stmt->node)) {
                 add ({ node->name, stmt->where, nullptr, nullptr, node });
+            }
         }
+        doesnt_extend_itself (declared, index);
 
         std::vector<std::vector<TypeUse>> uses (declared.size());
         for (std::size_t i = 0; i < declared.size(); ++i) {
             if (declared[i].alias != nullptr)
                 type_uses (declared[i].alias->type, false, index, uses[i]);
             else if (declared[i].from_class != nullptr) {
-                for (const auto& field : declared[i].from_class->fields)
+                // A class's base comes before it, since its fields come first in the class's
+                const ClassDecl& node = *declared[i].from_class;
+                if (node.base != nullptr)
+                    type_uses (*node.base, false, index, uses[i]);
+                for (const auto& field : node.fields)
                     type_uses (field.type, false, index, uses[i]);
             } else {
                 for (const auto& field : declared[i].from_c->field_types)
@@ -742,34 +760,112 @@ private:
             declare_type (declaration);
 
         // Methods are declared once every type is, so they can take and
-        // give any of them
+        // give any of them, and each class's after the class it extends
+        std::unordered_map<std::string, const ClassDecl*> classes;
         for (const auto& declaration : declared) {
             if (declaration.from_class != nullptr)
-                declare_methods (*declaration.from_class);
+                classes.emplace (declaration.name, declaration.from_class);
+        }
+        for (const auto& declaration : declared) {
+            if (declaration.from_class != nullptr)
+                declare_methods (*declaration.from_class, classes);
         }
     }
 
-    // A class's methods: their types, with self first, and their names,
-    // which can't be its fields' too
-    void declare_methods (const ClassDecl& node) {
-        Globals::Class declared { &node, {} };
+    // A class's methods: their types, with self first, and its method
+    // table. A method's name can't be a field's too, and one with the name
+    // of a method it inherits replaces it, so it's marked override.
+    void declare_methods (const ClassDecl& node, const std::unordered_map<std::string, const ClassDecl*>& classes) {
+        if (added.classes.contains (node.name))
+            return;
+        const Globals::Class* base = nullptr;
+        if (node.base != nullptr) {
+            if (find_class (node.base->name) == nullptr)
+                declare_methods (*classes.at (node.base->name), classes);
+            base = find_class (node.base->name);
+        }
+        const TypeRef object = find_name (node.name);
+        Globals::Class declared { &node, {}, base != nullptr ? base->table : std::vector<Globals::Class::Slot> {} };
         for (std::size_t i = 0; i < node.methods.size(); ++i) {
             const auto& method = node.methods[i];
             for (std::size_t j = 0; j < i; ++j) {
                 if (node.methods[j].name == method.name)
                     fail (method.where, "the method '" + method.name + "' is written twice");
             }
-            for (const auto& field : node.fields) {
-                if (field.name == method.name)
-                    fail (method.where, "'" + method.name + "' is a field of " + TypeTable::describe (find_name (node.name)) + " already, so it can't be a method's name too");
+            for (const auto& field : object->fields) {
+                if (field == method.name)
+                    fail (method.where, "'" + method.name + "' is a field of " + TypeTable::describe (object) + " already, so it can't be a method's name too");
             }
             const auto& function = std::get<Function> (method.function->node);
             const TypeRef type   = function_type (function);
-            if (method.name == "init" && type->result->kind != Type::none)
-                fail (function.result->where, "init returns no value: it sets up the object that calling the class's name gives");
             declared.methods.push_back (type);
+            if (method.name == "init") {
+                if (type->result->kind != Type::none)
+                    fail (function.result->where, "init returns no value: it sets up the object that calling the class's name gives");
+                if (method.overrides)
+                    fail (method.where, "init is never marked override: each class has its own, which calls super.init (...) first when the class it extends has one");
+                continue;
+            }
+            const auto inherited = std::ranges::find_if (declared.table, [&] (const Globals::Class::Slot& slot) { return slot.owner->methods[slot.method].name == method.name; });
+            if (inherited == declared.table.end()) {
+                if (method.overrides && base == nullptr)
+                    fail (method.where, "'" + method.name + "' is marked override, but " + shown (node.name) + " doesn't extend a class, so there's no method for it to replace");
+                if (method.overrides)
+                    fail (method.where, "'" + method.name + "' is marked override, but " + shown (base->node->name) + " has no method '" + method.name + "' for it to replace");
+                declared.table.push_back ({ &node, i, type });
+                continue;
+            }
+            const std::string owner = shown (inherited->owner->name);
+            if (! method.overrides)
+                fail (method.where, "'" + method.name + "' is a method of " + owner + " already: mark it override to replace it, as in override function " + method.name);
+            if (! same_signature (inherited->type, type))
+                fail (method.where, "'" + method.name + "' overrides " + owner + "'s, so it takes and gives the same types, " + without_self (inherited->type) + ", not " + without_self (type));
+            *inherited = { &node, i, type };
         }
+        for (const auto& field : node.fields) {
+            if (base != nullptr && find_slot (*base, field.name))
+                fail (field.where, "'" + field.name + "' is a method of " + shown (base->node->name) + " already, so it can't be a field's name too");
+        }
+
+        node.extends = base != nullptr ? base->node : nullptr;
+        for (const ClassDecl* above = node.extends; above != nullptr; above = above->extends)
+            above->extended = true;
+        node.table.clear();
+        for (const auto& slot : declared.table)
+            node.table.push_back (&std::get<Function> (slot.owner->methods[slot.method].function->node));
         added.classes[node.name] = std::move (declared);
+        const auto init          = find_init (added.classes.at (node.name));
+        node.init                = init ? &std::get<Function> (init->owner->methods[init->method].function->node) : nullptr;
+    }
+
+    // Whether two methods take and give the same types, after self
+    static bool same_signature (TypeRef a, TypeRef b) {
+        return a->result == b->result && a->items.size() == b->items.size() && std::equal (a->items.begin() + 1, a->items.end(), b->items.begin() + 1);
+    }
+
+    // A method's type as code that calls it sees it: without self
+    std::string without_self (TypeRef method) {
+        return TypeTable::describe (_types.function ({ method->items.begin() + 1, method->items.end() }, method->result));
+    }
+
+    // Where a method an object of the class has is in its method table, if
+    // it has one with this name. init isn't there.
+    static std::optional<std::size_t> find_slot (const Globals::Class& declared, std::string_view name) {
+        const auto it = std::ranges::find_if (declared.table, [&] (const Globals::Class::Slot& slot) { return slot.owner->methods[slot.method].name == name; });
+        if (it == declared.table.end())
+            return std::nullopt;
+        return static_cast<std::size_t> (it - declared.table.begin());
+    }
+
+    // The init that making an object of the class runs: its own, or the
+    // one the class it extends runs, if any
+    std::optional<Globals::Class::Slot> find_init (const Globals::Class& declared) const {
+        for (const Globals::Class* at = &declared; at != nullptr;) {
+            if (const auto init = method_named (*at, "init"))
+                return Globals::Class::Slot { at->node, *init, at->methods[*init] };
+            at = at->node->base != nullptr ? find_class (at->node->base->name) : nullptr;
+        }
+        return std::nullopt;
     }
 
     const Globals::Class* find_class (const std::string& name) const {
@@ -914,15 +1010,27 @@ private:
             waiting.erase (ready);
         }
 
-        // Then the fields of each record, struct and class
+        // Then the fields of each class, each after the class it extends, if
+        // that's in the group: its fields come first
+        std::vector<std::size_t> classes;
+        for (const std::size_t i : group) {
+            if (declared[i].from_class != nullptr)
+                classes.push_back (i);
+        }
+        while (! classes.empty()) {
+            const auto ready = std::ranges::find_if (classes, [&] (std::size_t i) {
+                const ClassDecl& node = *declared[i].from_class;
+                return node.base == nullptr || std::ranges::none_of (classes, [&] (std::size_t j) { return declared[j].name == node.base->name; });
+            });
+            define_class (*declared[*ready].from_class);
+            classes.erase (ready);
+        }
+
+        // And of each record and struct
         for (const std::size_t i : group) {
             const TypeDeclaration& declaration = declared[i];
-            if (! declaration.named())
+            if (! declaration.named() || declaration.from_class != nullptr)
                 continue;
-            if (declaration.from_class != nullptr) {
-                _types.define_class (find_name (declaration.name), class_fields (*declaration.from_class));
-                continue;
-            }
             if (declaration.from_c != nullptr) {
                 _types.define_c_struct (find_name (declaration.name), lay_out (*declaration.from_c));
                 continue;
@@ -1035,18 +1143,65 @@ private:
 
     void declare_class (const TypeDeclaration& declaration) {
         class_name (declaration);
-        const TypeRef type            = _types.declare_class (declaration.name);
-        added.names[declaration.name] = type;
-        _types.define_class (type, class_fields (*declaration.from_class));
+        added.names[declaration.name] = _types.declare_class (declaration.name);
+        define_class (*declaration.from_class);
+    }
+
+    // Fills in a declared class's fields: those of the class it extends,
+    // then its own
+    void define_class (const ClassDecl& node) {
+        const TypeRef extends = class_base (node);
+        _types.define_class (find_name (node.name), class_fields (node, extends), extends);
+    }
+
+    // The class a class extends, or null
+    TypeRef class_base (const ClassDecl& node) {
+        if (node.base == nullptr)
+            return nullptr;
+        const TypeRef type = resolve (*node.base);
+        if (type->kind != Type::object)
+            fail (node.base->where, "a class can only extend another class, not " + a (type));
+        return type;
+    }
+
+    // Fails if a class the program declares extends itself, through the
+    // classes it extends
+    void doesnt_extend_itself (const std::vector<TypeDeclaration>& declared, const std::unordered_map<std::string, std::size_t>& index) const {
+        for (const TypeDeclaration& declaration : declared) {
+            if (declaration.from_class == nullptr)
+                continue;
+            std::vector<std::string> path;
+            for (const ClassDecl* at = declaration.from_class; at->base != nullptr;) {
+                const auto it = index.find (at->base->name);
+                if (it == index.end() || declared[it->second].from_class == nullptr)
+                    break;
+                at = declared[it->second].from_class;
+                if (at == declaration.from_class) {
+                    std::string through;
+                    for (const auto& name : path)
+                        through += (through.empty() ? ", through " : ", ") + shown (name);
+                    fail (declaration.where, "'" + shown (declaration.name) + "' extends itself" + through + ": a class can't be its own base");
+                }
+                if (std::ranges::find (path, at->name) != path.end())
+                    break; // a loop that another class is on
+                path.push_back (at->name);
+            }
+        }
     }
 
     // A class's fields and their types, in the order they're written
-    std::vector<std::pair<std::string, TypeRef>> class_fields (const ClassDecl& node) {
+    std::vector<std::pair<std::string, TypeRef>> class_fields (const ClassDecl& node, TypeRef extends) {
         std::vector<std::pair<std::string, TypeRef>> fields;
+        if (extends != nullptr)
+            fields = fields_of (extends);
+        const std::size_t inherited = fields.size();
         for (const auto& field : node.fields) {
-            for (const auto& [name, type] : fields) {
-                if (name == field.name)
-                    fail (field.where, "the field '" + name + "' is written twice");
+            for (std::size_t i = 0; i < fields.size(); ++i) {
+                if (fields[i].first != field.name)
+                    continue;
+                if (i < inherited)
+                    fail (field.where, "'" + field.name + "' is a field of " + TypeTable::describe (extends) + " already, so " + shown (node.name) + " can't declare it again: set it in init instead");
+                fail (field.where, "the field '" + field.name + "' is written twice");
             }
             fields.emplace_back (field.name, part (field.type));
         }
@@ -1197,9 +1352,10 @@ private:
         node.type          = type;
         _functions.push_back ({ _types.none(), "the starting value" });
         const std::size_t calls = _calls;
+        const std::size_t first = type->items.size() - node.fields.size(); // after the fields it inherits
         for (std::size_t i = 0; i < node.fields.size(); ++i) {
             const auto& field    = node.fields[i];
-            const TypeRef wanted = type->items[i];
+            const TypeRef wanted = type->items[first + i];
             const TypeRef given  = value (*field.value, wanted);
             if (! assignable (given, wanted))
                 fail (field.value->where, "the field '" + field.name + "' is " + a (wanted) + ", so it can't hold " + a (given) + hint (given, wanted));
@@ -1209,9 +1365,32 @@ private:
         _functions.pop_back();
 
         for (const auto& method : node.methods) {
-            _naming = method.name;
+            _naming           = method.name;
+            _first_super_init = method.name == "init" ? super_init_first (node, method) : nullptr;
             check (*method.function);
+            _first_super_init = nullptr;
         }
+    }
+
+    // The call of super.init (...) that starts a class's init. It has to
+    // when the class it extends makes its objects with an init, so that
+    // class's fields are set up before this init uses them.
+    const Call* super_init_first (const ClassDecl& node, const ClassDecl::Method& init) const {
+        const auto& body  = std::get<Function> (init.function->node).body;
+        const Call* first = nullptr;
+        if (! body.empty()) {
+            if (const auto* stmt = std::get_if<ExprStmt> (&body.front()->node)) {
+                const auto* call = std::get_if<Call> (&stmt->expr->node);
+                if (call != nullptr && call->super_call && std::get<Literal> (std::get<Index> (call->callee->node).key->node).value.as_string()->view() == "init")
+                    first = call;
+            }
+        }
+        if (first == nullptr && node.base != nullptr) {
+            const Globals::Class& base = *find_class (node.base->name);
+            if (find_init (base))
+                fail (init.where, shown (node.name) + "'s init has to call super.init (...) first, so " + shown (base.node->name) + "'s fields are set up before it uses them");
+        }
+        return first;
     }
 
     void operator() (const TypeDecl&, const Stmt& stmt) {
@@ -1497,8 +1676,13 @@ private:
             const auto* key      = std::get_if<Literal> (&index->key->node);
             if (object->kind == Type::object && key != nullptr && key->value.is_string()) {
                 const Globals::Class& declared = *find_class (object->name);
-                if (const auto method = method_named (declared, key->value.as_string()->view()))
-                    return call_method (declared, *method, node, expr);
+                const std::string_view name    = key->value.as_string()->view();
+                if (node.super_call)
+                    return call_super (declared, name, node, expr);
+                if (name == "init" && find_init (declared))
+                    fail (expr.where, "init only runs when an object is made, by calling " + shown (declared.node->name) + " (...)");
+                if (const auto slot = find_slot (declared, name))
+                    return call_method (declared.table[*slot], static_cast<int32_t> (*slot), node, expr, declared.node);
             }
         }
         const TypeRef callee = value (*node.callee);
@@ -1535,10 +1719,9 @@ private:
         node.callee->type  = type;
         node.constructs    = declared.node;
         node.method        = nullptr;
-        if (const auto init = method_named (declared, "init")) {
-            const TypeRef init_type = declared.methods[*init];
-            arguments ({ init_type->items.data() + 1, init_type->items.size() - 1 }, "'" + shown (declared.node->name) + "'", node, expr);
-            node.method = &std::get<Function> (declared.node->methods[*init].function->node);
+        if (const auto init = find_init (declared)) {
+            arguments ({ init->type->items.data() + 1, init->type->items.size() - 1 }, "'" + shown (declared.node->name) + "'", node, expr);
+            node.method = &std::get<Function> (init->owner->methods[init->method].function->node);
         } else if (! node.args.empty()) {
             fail (expr.where, "'" + shown (declared.node->name) + "' has no init, so it's made with no arguments, as in " + shown (declared.node->name) + "()");
         }
@@ -1546,18 +1729,39 @@ private:
         return type;
     }
 
-    // `object.name (...)`: calls the method with the object as self. init
-    // only runs when an object is made, so it's never called this way.
-    TypeRef call_method (const Globals::Class& declared, std::size_t index, const Call& node, const Expr& expr) {
-        const auto& method = declared.node->methods[index];
-        if (method.name == "init")
-            fail (expr.where, "init only runs when an object is made, by calling " + shown (declared.node->name) + " (...)");
-        const TypeRef type = declared.methods[index];
+    // `object.name (...)`: calls the method with the object as self: the
+    // one in the method table of the object's class, at `slot`, which can
+    // be an override of the method the checker sees, or exactly that
+    // method for -1. `object_class` is the class the checker sees the
+    // object as, for a call with a slot
+    TypeRef call_method (const Globals::Class::Slot& method, int32_t slot, const Call& node, const Expr& expr, const ClassDecl* object_class = nullptr) {
+        const TypeRef type = method.type;
         node.callee->type  = type;
-        arguments ({ type->items.data() + 1, type->items.size() - 1 }, "'" + method.name + "'", node, expr);
-        node.method = &std::get<Function> (method.function->node);
+        arguments ({ type->items.data() + 1, type->items.size() - 1 }, "'" + method.owner->methods[method.method].name + "'", node, expr);
+        node.method       = &std::get<Function> (method.owner->methods[method.method].function->node);
+        node.slot         = slot;
+        node.object_class = object_class;
         ++_calls;
         return type->result;
+    }
+
+    // `super.name (...)`: the version of the method that the class extends
+    // has, never an override. super.init (...) is only the first statement
+    // of init, so the base's fields are set up before anything uses them.
+    TypeRef call_super (const Globals::Class& declared, std::string_view name, const Call& node, const Expr& expr) {
+        const Globals::Class& base = *find_class (declared.node->base->name);
+        if (name == "init") {
+            if (&node != _first_super_init)
+                fail (expr.where, "super.init (...) is only the first statement of init");
+            const auto init = find_init (base);
+            if (! init)
+                fail (expr.where, shown (base.node->name) + " has no init for super.init to call");
+            return call_method (*init, -1, node, expr);
+        }
+        const auto slot = find_slot (base, name);
+        if (! slot)
+            fail (expr.where, shown (base.node->name) + " has no method '" + std::string (name) + "' for super to call");
+        return call_method (base.table[*slot], -1, node, expr);
     }
 
     TypeRef operator() (const TableConstructor& node, const Expr& expr) { return table_constructor (node, expr, nullptr); }
@@ -1619,7 +1823,7 @@ private:
                         return table->items[i];
                     }
                 }
-                if (method_named (*find_class (table->name), wanted))
+                if (const Globals::Class& declared = *find_class (table->name); find_slot (declared, wanted) || (wanted == "init" && find_init (declared)))
                     fail (key.where, "'" + wanted + "' is a method of " + TypeTable::describe (table) + ": it can only be called, not used as a value");
                 fail (key.where, TypeTable::describe (table) + " has no field or method '" + wanted + "'");
             }
@@ -2053,6 +2257,9 @@ private:
         }
         const TypeRef x = base (l);
         const TypeRef y = base (r);
+        // Objects of two classes, when one extends the other: a Shape can be the Circle it's compared with
+        if (x->kind == Type::object && y->kind == Type::object)
+            return assignable (x, y) || assignable (y, x);
         return (x->is_number() && y->is_number()) || x == y;
     }
 

@@ -150,6 +150,32 @@ TEST (Gc, ObjectsAreFreed) {
     EXPECT_LT (s.interpreter.memory_in_use(), before + 4096);
 }
 
+// A subclass's objects keep their class, which isn't the collector's to
+// free, and are freed like any other
+TEST (Gc, SubclassObjectsAreFreed) {
+    Session s;
+    s.interpreter.set_automatic_collection (false);
+    s.interpreter.run (R"(
+        class Node
+            children: [Node] = {}
+            parent: Node? = nil
+            function add (child: Node) child.parent = self self.children[len (self.children)] = child end
+        end
+        class Named : Node
+            name: string = "n" .. 1
+            override function add (child: Node) super.add (child) self.name ..= "+" end
+        end
+        function tree() var root = Named() root.add (Named()) root.add (Node()) end
+    )");
+    s.interpreter.collect();
+    const auto before = s.interpreter.memory_in_use();
+
+    s.interpreter.run ("var i = 0 while i < 1000 do tree() i += 1 end");
+    EXPECT_GT (s.interpreter.memory_in_use(), before + 100000);
+    s.interpreter.collect();
+    EXPECT_LT (s.interpreter.memory_in_use(), before + 4096);
+}
+
 TEST (Gc, StringsMadeWhileRunningAreFreed) {
     Session s;
     s.interpreter.set_automatic_collection (false);

@@ -436,6 +436,183 @@ TEST (Checker, ClassErrors) {
 }
 
 namespace {
+    const std::string shapes = R"(
+        class Circle : Shape
+            radius: double = 1
+        end
+        class Shape
+            x: double = 0
+            y: double = 0
+        end
+        class Ring : Circle
+            inner: double = 0.5
+        end
+        class Square : Shape
+            side: double = 1
+        end
+    )";
+}
+
+// A class's fields start with those of the class it extends, which can be
+// declared anywhere in the program
+TEST (Checker, AClassHasItsBasesFieldsFirst) {
+    State state;
+    auto& s = impl (state);
+    s.run (shapes);
+    EXPECT_EQ (TypeTable::describe (checker::check (*Parser::parse_expression ("function (r: Ring): double return r.x + r.radius + r.inner end", s.strings()), s.types, s.type_globals)), "(Ring) -> double");
+    const auto* ring = s.type_globals.names.at ("Ring");
+    ASSERT_NE (ring, nullptr);
+    EXPECT_EQ (ring->fields, (std::vector<std::string> { "x", "y", "radius", "inner" }));
+    EXPECT_EQ (TypeTable::describe (ring->extends), "Circle");
+    EXPECT_EQ (TypeTable::describe (ring->extends->extends), "Shape");
+    EXPECT_EQ (ring->extends->extends->extends, nullptr);
+    EXPECT_EQ (run (shapes + "function f (c: Circle) c.x = 2 c.radius += 1 end"), "");
+}
+
+// An object of a class can be used where an object of a class it extends is
+// expected, but not the other way, and an array of them isn't an array of
+// the base, since another class's objects could then be stored in it
+TEST (Checker, AClassIsItsBase) {
+    EXPECT_EQ (run (shapes + "function f (r: Ring): Shape return r end"), "");
+    EXPECT_EQ (run (shapes + "function f (c: Circle?): Shape? return c end"), "");
+    EXPECT_EQ (run (shapes + "function f (r: Ring) var s: Shape = r var all: [Shape] = { r } end"), "");
+    EXPECT_EQ (run (shapes + "function f (s: Shape): Circle return s end"), "error:15:42 'f' returns a Circle, not a Shape\n");
+    EXPECT_EQ (run (shapes + "function f (c: Circle): Square return c end"), "error:15:43 'f' returns a Square, not a Circle\n");
+    EXPECT_EQ (run (shapes + "function f (cs: [Circle]): [Shape] return cs end"), "error:15:47 'f' returns a value of type [Shape], not a value of type [Circle]\n");
+}
+
+TEST (Checker, RelatedObjectsAreCompared) {
+    EXPECT_EQ (run (shapes + "function f (s: Shape, r: Ring): bool return s == r or r != s end"), "");
+    EXPECT_EQ (run (shapes + "function f (s: Square, c: Circle): bool return s == c end"), "error:15:54 '==' compares values of the same type, not a Square and a Circle\n");
+}
+
+// A class can extend one an earlier program declared
+TEST (Checker, AClassCanExtendAnEarlierProgramsClass) {
+    EXPECT_EQ (run ({ "class Shape x: double = 0 end", "class Circle : Shape r: double = 1 end function f (c: Circle): Shape c.x = c.r return c end" }), "");
+}
+
+TEST (Checker, ExtendingErrors) {
+    EXPECT_EQ (run ("class C : int end"), "error:1:11 a class can only extend another class, not an int\n");
+    EXPECT_EQ (run ("type P = { x: int } class C : P end"), "error:1:31 a class can only extend another class, not a value of type { x: int }\n");
+    EXPECT_EQ (run ("class C : Missing end"), "error:1:11 unknown type 'Missing'\n");
+    EXPECT_EQ (run ("class C : C end"), "error:1:1 'C' extends itself: a class can't be its own base\n");
+    EXPECT_EQ (run ("class A : B end class B : C end class C : A end"), "error:1:1 'A' extends itself, through B, C: a class can't be its own base\n");
+    EXPECT_EQ (run ("class Shape x: double = 0 end class Circle : Shape x: double = 1 end"),
+               "error:1:52 'x' is a field of Shape already, so Circle can't declare it again: set it in init instead\n");
+    EXPECT_EQ (run ("class C : B f: int = 0 end class B x: int = 0 end"), "");
+    EXPECT_EQ (run ("class C : B override function f() end end class B end"), "error:1:13 'f' is marked override, but B has no method 'f' for it to replace\n");
+}
+
+namespace {
+    const std::string painted = R"(
+        class Shape
+            x: double = 0
+            function area(): double return 0 end
+            function moved (dx: double): Shape
+                self.x += dx
+                return self
+            end
+        end
+        class Circle : Shape
+            radius: double = 1
+            override function area(): double return 3 * self.radius * self.radius end
+            function grow (by: double) self.radius += by end
+        end
+        class Ring : Circle
+            inner: double = 0.5
+            override function area(): double return super.area() - 3 * self.inner * self.inner end
+        end
+    )";
+
+    // The method table of a class the program declares
+    std::vector<std::string> table_of (State& state, const std::string& name) {
+        std::vector<std::string> names;
+        const auto& declared = impl (state).type_globals.classes.at (name);
+        for (const auto& slot : declared.table)
+            names.push_back (slot.owner->name + "." + slot.owner->methods[slot.method].name);
+        return names;
+    }
+}
+
+// A class's method table starts with the one of the class it extends, with
+// each override in its base's method's place, then the class's new methods
+TEST (Checker, AClassInheritsItsBasesMethods) {
+    State state;
+    impl (state).run (painted);
+    EXPECT_EQ (table_of (state, "Shape"), (std::vector<std::string> { "Shape.area", "Shape.moved" }));
+    EXPECT_EQ (table_of (state, "Circle"), (std::vector<std::string> { "Circle.area", "Shape.moved", "Circle.grow" }));
+    EXPECT_EQ (table_of (state, "Ring"), (std::vector<std::string> { "Ring.area", "Shape.moved", "Circle.grow" }));
+    EXPECT_EQ (run (painted + "function f (r: Ring): double r.grow (1) return r.moved (2).area() + r.area() end"), "");
+}
+
+// A call that a subclass's override can answer keeps the method's place in
+// the table; super's call is of exactly the base's method
+TEST (Checker, MethodCallsKnowTheirPlaceInTheTable) {
+    State state;
+    auto& s = impl (state);
+    s.run (painted);
+    const auto& ring = s.type_globals.classes.at ("Ring");
+    const auto& area = std::get<Function> (ring.node->methods[0].function->node);
+    const auto& ret  = std::get<Return> (area.body[0]->node);
+    const auto& sum  = std::get<Binary> (ret.value->node);
+    const auto& call = std::get<Call> (sum.lhs->node);
+    EXPECT_TRUE (call.super_call);
+    EXPECT_EQ (call.slot, -1);
+    EXPECT_EQ (call.method, &std::get<Function> (s.type_globals.classes.at ("Circle").node->methods[0].function->node));
+    EXPECT_EQ (ring.node->table.size(), 3u);
+    EXPECT_EQ (ring.node->extends, s.type_globals.classes.at ("Circle").node);
+
+    const auto expr = Parser::parse_expression ("function (s: Shape): double return s.area() end", s.strings());
+    checker::check (*expr, s.types, s.type_globals);
+    const auto& f        = std::get<Function> (expr->node);
+    const auto& through  = std::get<Call> (std::get<Return> (f.body[0]->node).value->node);
+    EXPECT_EQ (through.slot, 0);
+}
+
+TEST (Checker, OverrideErrors) {
+    const std::string shape = "class Shape function area(): double return 0 end end ";
+    EXPECT_EQ (run (shape + "class Circle : Shape function area(): double return 1 end end"),
+               "error:1:75 'area' is a method of Shape already: mark it override to replace it, as in override function area\n");
+    EXPECT_EQ (run (shape + "class Circle : Shape override function aera(): double return 1 end end"),
+               "error:1:75 'aera' is marked override, but Shape has no method 'aera' for it to replace\n");
+    EXPECT_EQ (run ("class C override function f() end end"), "error:1:9 'f' is marked override, but C doesn't extend a class, so there's no method for it to replace\n");
+    EXPECT_EQ (run (shape + "class Circle : Shape override function area(): int return 1 end end"),
+               "error:1:75 'area' overrides Shape's, so it takes and gives the same types, () -> double, not () -> int\n");
+    EXPECT_EQ (run (shape + "class Circle : Shape override function area (scale: double): double return 1 end end"),
+               "error:1:75 'area' overrides Shape's, so it takes and gives the same types, () -> double, not (double) -> double\n");
+    EXPECT_EQ (run (shape + "class Circle : Shape area: double = 0 end"), "error:1:75 'area' is a method of Shape already, so it can't be a field's name too\n");
+    EXPECT_EQ (run ("class Shape x: double = 0 end class Circle : Shape function x() end end"), "error:1:52 'x' is a field of Circle already, so it can't be a method's name too\n");
+    EXPECT_EQ (run (shape + "class Circle : Shape override function init() end end"),
+               "error:1:75 init is never marked override: each class has its own, which calls super.init (...) first when the class it extends has one\n");
+}
+
+TEST (Checker, SuperCallsTheBasesMethod) {
+    const std::string shape = "class Shape function area(): double return 0 end end ";
+    EXPECT_EQ (run (shape + "class Circle : Shape override function area(): double return super.area() + 1 end end"), "");
+    EXPECT_EQ (run (shape + "class Circle : Shape function f(): double var g = function(): double return super.area() end return g() end end"), "");
+    EXPECT_EQ (run (shape + "class Circle : Shape function f() super.paint() end end"), "error:1:99 Shape has no method 'paint' for super to call\n");
+    EXPECT_EQ (run (shape + "class Circle : Shape function f(): int return super.area() end end"), "error:1:110 'f' returns an int, not a double\n");
+}
+
+// A subclass's init calls super.init (...) first when its base has an
+// init, and a subclass without one is made with its base's arguments
+TEST (Checker, InitAndSuperInit) {
+    const std::string voice = "class Voice freq: double = 440 function init (freq: double) self.freq = freq end end ";
+    EXPECT_EQ (run (voice + "class Lead : Voice gain: double = 1 function init (freq: double, gain: double) super.init (freq) self.gain = gain end end function f(): Lead return Lead (220, 0.5) end"), "");
+    EXPECT_EQ (run (voice + "class Lead : Voice end function f(): Lead return Lead (220) end"), "");
+    EXPECT_EQ (run (voice + "class Lead : Voice end function f(): Lead return Lead() end"), "error:1:139 'Lead' takes 1 argument, not 0\n");
+    EXPECT_EQ (run (voice + "class Lead : Voice function init() end end"),
+               "error:1:105 Lead's init has to call super.init (...) first, so Voice's fields are set up before it uses them\n");
+    EXPECT_EQ (run (voice + "class Lead : Voice function init() self.freq = 1 super.init (2) end end"),
+               "error:1:105 Lead's init has to call super.init (...) first, so Voice's fields are set up before it uses them\n");
+    EXPECT_EQ (run (voice + "class Lead : Voice function init() super.init (2) end function f() super.init (3) end end"),
+               "error:1:164 super.init (...) is only the first statement of init\n");
+    EXPECT_EQ (run ("class Shape end class Circle : Shape function init() super.init() end end"), "error:1:64 Shape has no init for super.init to call\n");
+    EXPECT_EQ (run ("class Shape end class Circle : Shape function init() end end function f(): Circle return Circle() end"), "");
+    EXPECT_EQ (run (voice + "class Lead : Voice end function f (l: Lead) l.init (1) end"), "error:1:137 init only runs when an object is made, by calling Lead (...)\n");
+}
+
+namespace {
     const std::string counter = R"(
         class Counter
             count: int = 0

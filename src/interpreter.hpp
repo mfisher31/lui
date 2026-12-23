@@ -484,10 +484,22 @@ private:
         Value* const args = _top;
         Table* object     = _state.new_table();
         push (Value (object));
-        object->reserve (0, node.fields.size());
-        for (const auto& field : node.fields) {
-            const Value value = evaluate (*field.value);
-            object->set (field.key, field.to_double ? as_double (value) : value);
+
+        // Its class, which a method's call finds the method in, then each
+        // field's starting value: the top class's first
+        std::vector<const ClassDecl*> classes;
+        std::size_t fields = 1;
+        for (const ClassDecl* at = &node; at != nullptr; at = at->extends) {
+            classes.push_back (at);
+            fields += at->fields.size();
+        }
+        object->reserve (0, fields);
+        object->set (_state.class_key, Value (Pointer { const_cast<ClassDecl*> (&node) }));
+        for (auto it = classes.rbegin(); it != classes.rend(); ++it) {
+            for (const auto& field : (*it)->fields) {
+                const Value value = evaluate (*field.value);
+                object->set (field.key, field.to_double ? as_double (value) : value);
+            }
         }
         if (c.method != nullptr) {
             for (const auto& arg : c.args)
@@ -498,17 +510,26 @@ private:
     }
 
     // `object.name (...)`: the method, with the object as its first
-    // argument, self. A method is written at the top level, so it captures
-    // nothing, and its closure is the fixed one it shares.
+    // argument, self. A call a subclass's override can answer runs the
+    // method at its place in the method table of the object's class. A
+    // method is written at the top level, so it captures nothing, and its
+    // closure is the fixed one it shares.
     Value call_method (const Call& c) {
         const auto& index = std::get<Index> (c.callee->node);
         Scope scope { *this };
-        push (Value (&c.method->shared));
-        Value* const args = _top;
-        push (evaluate (*index.object));
+        Value* const closure = _top;
+        push (Value());
+        const Value object     = evaluate (*index.object);
+        const Function* method = c.method;
+        if (c.slot >= 0 && c.object_class->extended) {
+            const auto* type = static_cast<const ClassDecl*> (object.as_table()->get (_state.class_key).as_pointer());
+            method           = type->table[static_cast<std::size_t> (c.slot)];
+        }
+        *closure = Value (&method->shared);
+        push (object);
         for (const auto& arg : c.args)
             push (evaluate (*arg));
-        return call_script (c.method->shared, args, c.args.size() + 1);
+        return call_script (method->shared, closure + 1, c.args.size() + 1);
     }
 
     State::Impl& _state;

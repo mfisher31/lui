@@ -2169,3 +2169,76 @@ TEST (Interpreter, AClassIsUsedInLaterPrograms) {
     impl (state).run ("c.bump() var d = Counter() d.bump() d.bump() print (c.count, d.count)");
     EXPECT_EQ (out.str(), "1\t2\n");
 }
+
+namespace {
+    const std::string shapes = R"(
+        var log = ""
+        function note (s: string): double log ..= s return 0 end
+        class Shape
+            x: double = note ("x")
+            name: string = "shape"
+            function init (x: double)
+                self.x = x
+                log ..= "S"
+            end
+            function area(): double return 0 end
+            function describe(): string return self.name .. " " .. self.area() end
+        end
+        class Circle : Shape
+            radius: double = note ("r") + 1
+            function init (x: double, r: double)
+                super.init (x)
+                self.radius = r
+                self.name = "circle"
+                log ..= "C"
+            end
+            override function area(): double return 3 * self.radius * self.radius end
+        end
+        class Ring : Circle
+            inner: double = note ("i") + 0.5
+            override function area(): double return super.area() - 3 * self.inner * self.inner end
+        end
+    )";
+}
+
+// A subclass's object gets each field's starting value, its base's first,
+// then runs its init, which runs its base's first
+TEST (Interpreter, ASubclassesObjectIsSetUpBaseFirst) {
+    EXPECT_EQ (run (shapes + R"(
+        var r = Ring (3, 2)
+        print (log, r.x, r.radius, r.inner, r.name)
+    )"),
+               "xriSC\t3.0\t2.0\t0.5\tcircle\n");
+}
+
+// A method's call runs the version the object's own class has, whatever
+// type the object is seen as; super's runs the base's
+TEST (Interpreter, MethodsAreCalledOnTheObjectsOwnClass) {
+    EXPECT_EQ (run (shapes + R"(
+        var all: [Shape] = { Shape (1), Circle (2, 1), Ring (3, 2) }
+        var i = 0
+        while i < len (all) do
+            print (all[i].describe(), all[i].x)
+            i += 1
+        end
+        var s: Shape = all[2]
+        print (s.area(), s == all[2], s == all[1])
+    )"),
+               "shape 0.0\t1.0\ncircle 3.0\t2.0\ncircle 11.25\t3.0\n11.25\ttrue\tfalse\n");
+}
+
+// A subclass without init is made with its base's arguments
+TEST (Interpreter, ASubclassCanUseItsBasesInit) {
+    EXPECT_EQ (run (shapes + "class Dot : Shape r: double = 0.1 end var d = Dot (4) print (d.x, d.r, d.describe(), log)"), "4.0\t0.1\tshape 0.0\txS\n");
+}
+
+// A class a later program declares can override a method, and code an
+// earlier program wrote runs the override
+TEST (Interpreter, ALaterProgramsSubclassOverrides) {
+    State state;
+    std::ostringstream out;
+    state.set_output (out);
+    impl (state).run ("class Shape function area(): double return 1 end end function total (s: Shape): double return s.area() * 2 end");
+    impl (state).run ("class Square : Shape side: double = 3 override function area(): double return self.side * self.side end end print (total (Shape()), total (Square()))");
+    EXPECT_EQ (out.str(), "2.0\t18.0\n");
+}
