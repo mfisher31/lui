@@ -43,15 +43,16 @@ struct Type {
                   // or with items[0] a struct, S*: a pointer to one, whose fields are read and written through it;
                   // or with a result, a C function's address: its parameters in items and how C takes each in c_fields,
                   // and how C gives its result in storage
-        c_struct  // a struct declared with `struct` in an extern block, stored in its variable: fields as for record,
+        c_struct, // a struct declared with `struct` in an extern block, stored in its variable: fields as for record,
                   // with how C stores each in c_fields and where in offsets
+        object    // an object of the class `name`: its fields in the order they're written, with their types in items
     };
 
     Kind kind;
     std::vector<TypeRef> items {};
     std::vector<std::string> fields {}; // for record
     TypeRef result { nullptr };         // for function: the result, or the none type
-    std::string name {};                // for builtin, opaque, c_struct and a named record: its global name, such as lilv.World in a module
+    std::string name {};                // for builtin, opaque, c_struct, object and a named record: its global name, such as lilv.World in a module
     CType storage { CType::same };      // for array and fixed: one of C's types, as in [float], whose elements C can read,
                                         // with items[0] the int or double Lui code sees; or pointer, for elements of an
                                         // opaque type; for a C function's address, how C gives its result
@@ -59,7 +60,7 @@ struct Type {
     std::size_t align { 0 };            // for c_struct: the boundary it starts on, its largest field's
     std::vector<CType> c_fields {};     // for c_struct
     std::vector<std::size_t> offsets {};
-    bool complete { true }; // false for a named record or a struct whose fields aren't filled in yet
+    bool complete { true }; // false for a named record, a struct or a class whose fields aren't filled in yet
 
     bool is_number() const noexcept { return kind == integer || kind == real; }
 
@@ -178,6 +179,29 @@ public:
         type.complete = true;
     }
 
+    /** The class named `name`, with no fields yet: its fields can then
+        name it. define_class fills them in. Each name is one class, which
+        matches no other type. */
+    TypeRef declare_class (std::string name) {
+        Type type { Type::object, {}, {}, nullptr, std::move (name) };
+        type.complete = false;
+        return make (std::move (type));
+    }
+
+    /** Fills in the fields of a class declare_class made, in the order
+        they're written. As for a record, a class no kept name refers to can
+        be filled in again. */
+    void define_class (TypeRef object, std::vector<std::pair<std::string, TypeRef>> fields) {
+        Type& type = declared (object, Type::object, "class ");
+        type.fields.clear();
+        type.items.clear();
+        for (auto& [name, field] : fields) {
+            type.fields.push_back (std::move (name));
+            type.items.push_back (field);
+        }
+        type.complete = true;
+    }
+
     /** A function type. `result` is none() for a function that returns no value. */
     TypeRef function (std::vector<TypeRef> params, TypeRef result) {
         return make ({ Type::function, std::move (params), {}, result });
@@ -293,6 +317,7 @@ public:
                 return "the built-in function " + type->name;
             case Type::opaque:
             case Type::c_struct:
+            case Type::object:
                 return type->name;
         }
         return {};
@@ -318,13 +343,15 @@ private:
             key = "struct " + type.name;
         else if (type.kind == Type::record && ! type.name.empty())
             key = "record " + type.name;
+        else if (type.kind == Type::object)
+            key = "class " + type.name;
         auto [it, added] = _types.try_emplace (std::move (key));
         if (added)
             it->second = std::make_unique<Type> (std::move (type));
         return it->second.get();
     }
 
-    // A named record or a struct a declare function made. Filling in its
+    // A named record, a struct or a class a declare function made. Filling in its
     // fields is the only change a type ever has, and it's done before any
     // kept name refers to the type.
     Type& declared (TypeRef type, Type::Kind kind, const char* prefix) {

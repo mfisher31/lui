@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <memory>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -58,6 +59,8 @@ std::string a (TypeRef type) {
             return (std::string_view ("AEIOUaeiou").find (type->name[0]) == std::string_view::npos ? "a " : "an ") + TypeTable::describe (type);
         case Type::function:
             return "a function " + TypeTable::describe (type);
+        case Type::object:
+            return (std::string_view ("AEIOUaeiou").find (shown (type->name)[0]) == std::string_view::npos ? "a " : "an ") + TypeTable::describe (type);
         case Type::record:
             if (! type->name.empty())
                 return (std::string_view ("AEIOUaeiou").find (shown (type->name)[0]) == std::string_view::npos ? "a " : "an ") + TypeTable::describe (type);
@@ -671,15 +674,20 @@ private:
         return kind == Type::string || kind == Type::opaque;
     }
 
-    // A top-level declaration that makes a type: `type Name = ...`, or
-    // `type Name` or `struct Name` in an extern block
+    // A top-level declaration that makes a type: `type Name = ...`, `type
+    // Name` or `struct Name` in an extern block, or `class Name`
     struct TypeDeclaration {
         std::string name;
         SourceLocation where;
-        const TypeDecl* alias { nullptr };      // `type Name = ...`
-        const Extern::Type* from_c { nullptr }; // in an extern block
-        // Whether its type is one that can name itself: a record or a struct
-        bool named() const { return from_c != nullptr ? from_c->is_struct : alias->type.kind == TypeExpr::record; }
+        const TypeDecl* alias { nullptr };       // `type Name = ...`
+        const Extern::Type* from_c { nullptr };  // in an extern block
+        const ClassDecl* from_class { nullptr }; // `class Name`
+        // Whether its type is one that can name itself: a record, a struct or a class
+        bool named() const {
+            if (from_class != nullptr)
+                return true;
+            return from_c != nullptr ? from_c->is_struct : alias->type.kind == TypeExpr::record;
+        }
     };
 
     // Where one declaration's type names another's. It's guarded when an
@@ -711,14 +719,18 @@ private:
             else if (const auto* node = std::get_if<Extern> (&stmt->node)) {
                 for (const auto& type : node->types)
                     add ({ type.name, type.where, nullptr, &type });
-            }
+            } else if (const auto* node = std::get_if<ClassDecl> (&stmt->node))
+                add ({ node->name, stmt->where, nullptr, nullptr, node });
         }
 
         std::vector<std::vector<TypeUse>> uses (declared.size());
         for (std::size_t i = 0; i < declared.size(); ++i) {
             if (declared[i].alias != nullptr)
                 type_uses (declared[i].alias->type, false, index, uses[i]);
-            else {
+            else if (declared[i].from_class != nullptr) {
+                for (const auto& field : declared[i].from_class->fields)
+                    type_uses (field.type, false, index, uses[i]);
+            } else {
                 for (const auto& field : declared[i].from_c->field_types)
                     type_uses (field, false, index, uses[i]);
             }
@@ -728,6 +740,53 @@ private:
             declare_group (declared, uses, group);
         for (const auto& declaration : again)
             declare_type (declaration);
+
+        // Methods are declared once every type is, so they can take and
+        // give any of them
+        for (const auto& declaration : declared) {
+            if (declaration.from_class != nullptr)
+                declare_methods (*declaration.from_class);
+        }
+    }
+
+    // A class's methods: their types, with self first, and their names,
+    // which can't be its fields' too
+    void declare_methods (const ClassDecl& node) {
+        Globals::Class declared { &node, {} };
+        for (std::size_t i = 0; i < node.methods.size(); ++i) {
+            const auto& method = node.methods[i];
+            for (std::size_t j = 0; j < i; ++j) {
+                if (node.methods[j].name == method.name)
+                    fail (method.where, "the method '" + method.name + "' is written twice");
+            }
+            for (const auto& field : node.fields) {
+                if (field.name == method.name)
+                    fail (method.where, "'" + method.name + "' is a field of " + TypeTable::describe (find_name (node.name)) + " already, so it can't be a method's name too");
+            }
+            const auto& function = std::get<Function> (method.function->node);
+            const TypeRef type   = function_type (function);
+            if (method.name == "init" && type->result->kind != Type::none)
+                fail (function.result->where, "init returns no value: it sets up the object that calling the class's name gives");
+            declared.methods.push_back (type);
+        }
+        added.classes[node.name] = std::move (declared);
+    }
+
+    const Globals::Class* find_class (const std::string& name) const {
+        if (const auto it = added.classes.find (name); it != added.classes.end())
+            return &it->second;
+        if (const auto it = _globals.classes.find (name); it != _globals.classes.end())
+            return &it->second;
+        return nullptr;
+    }
+
+    // Which of a class's methods has this name, if one does
+    static std::optional<std::size_t> method_named (const Globals::Class& declared, std::string_view name) {
+        const auto& methods = declared.node->methods;
+        const auto it       = std::ranges::find_if (methods, [&] (const ClassDecl::Method& method) { return method.name == name; });
+        if (it == methods.end())
+            return std::nullopt;
+        return static_cast<std::size_t> (it - methods.begin());
     }
 
     // Each name `written` uses that's one of the declarations in `index`
@@ -811,12 +870,17 @@ private:
 
         cant_hold_itself (declared, uses, group);
 
-        // Each record and struct is declared first, so each type in the
-        // group can name it
+        // Each record, struct and class is declared first, so each type in
+        // the group can name it
         for (const std::size_t i : group) {
             const TypeDeclaration& declaration = declared[i];
             if (! declaration.named())
                 continue;
+            if (declaration.from_class != nullptr) {
+                class_name (declaration);
+                added.names[declaration.name] = _types.declare_class (declaration.name);
+                continue;
+            }
             if (declaration.from_c != nullptr) {
                 struct_name (declaration);
                 added.names[declaration.name] = _types.declare_c_struct (declaration.name);
@@ -844,17 +908,21 @@ private:
             });
             if (ready == waiting.end()) {
                 const TypeDeclaration& declaration = declared[waiting.front()];
-                fail (declaration.where, "'" + shown (declaration.name) + "' names itself, which only a record type or a struct can do, as in type " + shown (declaration.name) + " = { items: [" + shown (declaration.name) + "] }");
+                fail (declaration.where, "'" + shown (declaration.name) + "' names itself, which only a record type, a struct or a class can do, as in type " + shown (declaration.name) + " = { items: [" + shown (declaration.name) + "] }");
             }
             declare_type (declared[*ready]);
             waiting.erase (ready);
         }
 
-        // Then the fields of each record and struct
+        // Then the fields of each record, struct and class
         for (const std::size_t i : group) {
             const TypeDeclaration& declaration = declared[i];
             if (! declaration.named())
                 continue;
+            if (declaration.from_class != nullptr) {
+                _types.define_class (find_name (declaration.name), class_fields (*declaration.from_class));
+                continue;
+            }
             if (declaration.from_c != nullptr) {
                 _types.define_c_struct (find_name (declaration.name), lay_out (*declaration.from_c));
                 continue;
@@ -926,7 +994,9 @@ private:
 
     // Declares a type that names no type declared with it
     void declare_type (const TypeDeclaration& declaration) {
-        if (declaration.alias != nullptr)
+        if (declaration.from_class != nullptr)
+            declare_class (declaration);
+        else if (declaration.alias != nullptr)
             declare_alias (declaration);
         else if (declaration.from_c->is_struct)
             declare_struct (*declaration.from_c);
@@ -947,6 +1017,40 @@ private:
         if (const TypeRef existing = find_name (declaration.name); existing != nullptr && existing != type)
             fail (declaration.where, "the type '" + shown (declaration.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as " + TypeTable::describe (type));
         added.names[declaration.name] = type;
+    }
+
+    // Fails if a class can't have this name. Its name is the class's, from
+    // the first program that declares it on: a later program can't declare
+    // it again, since its methods could be different
+    void class_name (const TypeDeclaration& declaration) {
+        built_in_name (declaration);
+        const TypeRef existing = find_name (declaration.name);
+        if (existing != nullptr && existing->kind == Type::object && existing->name == declaration.name)
+            fail (declaration.where, "the class '" + shown (declaration.name) + "' is declared already, and a class can only be declared once");
+        if (existing != nullptr)
+            fail (declaration.where, "the type '" + shown (declaration.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as a class");
+        if (const TypeRef variable = find_global (declaration.name))
+            fail (declaration.where, "'" + shown (declaration.name) + "' is already " + a (variable) + ", so it can't be declared again as a class");
+    }
+
+    void declare_class (const TypeDeclaration& declaration) {
+        class_name (declaration);
+        const TypeRef type            = _types.declare_class (declaration.name);
+        added.names[declaration.name] = type;
+        _types.define_class (type, class_fields (*declaration.from_class));
+    }
+
+    // A class's fields and their types, in the order they're written
+    std::vector<std::pair<std::string, TypeRef>> class_fields (const ClassDecl& node) {
+        std::vector<std::pair<std::string, TypeRef>> fields;
+        for (const auto& field : node.fields) {
+            for (const auto& [name, type] : fields) {
+                if (name == field.name)
+                    fail (field.where, "the field '" + name + "' is written twice");
+            }
+            fields.emplace_back (field.name, part (field.type));
+        }
+        return fields;
     }
 
     // Fails if a struct can't have this name
@@ -1085,6 +1189,31 @@ private:
         return callee->result;
     }
 
+    // A class's starting values. They're worked out each time an object is
+    // made, which is later and wherever that is, so they're checked as a
+    // function's body is: nothing known about globals here holds in them.
+    void operator() (const ClassDecl& node, const Stmt&) {
+        const TypeRef type = find_name (node.name);
+        node.type          = type;
+        _functions.push_back ({ _types.none(), "the starting value" });
+        const std::size_t calls = _calls;
+        for (std::size_t i = 0; i < node.fields.size(); ++i) {
+            const auto& field    = node.fields[i];
+            const TypeRef wanted = type->items[i];
+            const TypeRef given  = value (*field.value, wanted);
+            if (! assignable (given, wanted))
+                fail (field.value->where, "the field '" + field.name + "' is " + a (wanted) + ", so it can't hold " + a (given) + hint (given, wanted));
+            field.to_double = to_double (given, wanted);
+        }
+        _calls = calls;
+        _functions.pop_back();
+
+        for (const auto& method : node.methods) {
+            _naming = method.name;
+            check (*method.function);
+        }
+    }
+
     void operator() (const TypeDecl&, const Stmt& stmt) {
         if (! _scopes.empty())
             fail (stmt.where, "a type can only be declared at the top level of a program");
@@ -1189,6 +1318,8 @@ private:
             const TypeRef narrowed = it != _narrowed_globals.end() ? known (it->second, true) : nullptr;
             return narrowed != nullptr ? narrowed : type;
         }
+        if (find_class (node.name) != nullptr)
+            fail (expr.where, "'" + shown (node.name) + "' is a class: call it to make an object, as in " + shown (node.name) + "()");
         fail (expr.where, "undefined variable '" + shown (node.name) + "'");
     }
 
@@ -1358,6 +1489,17 @@ private:
                 node.callee->type = function->type;
                 return call_extern (*function, node, expr);
             }
+            if (const Globals::Class* declared = find_class (named->name))
+                return construct (*declared, node, expr);
+        }
+        if (const auto* index = std::get_if<Index> (&node.callee->node)) {
+            const TypeRef object = place (*index->object);
+            const auto* key      = std::get_if<Literal> (&index->key->node);
+            if (object->kind == Type::object && key != nullptr && key->value.is_string()) {
+                const Globals::Class& declared = *find_class (object->name);
+                if (const auto method = method_named (declared, key->value.as_string()->view()))
+                    return call_method (declared, *method, node, expr);
+            }
         }
         const TypeRef callee = value (*node.callee);
         const auto name      = named != nullptr ? "'" + shown (named->name) + "'" : std::string ("this function");
@@ -1367,7 +1509,13 @@ private:
         if (callee->kind != Type::function)
             fail (expr.where, a (callee) + " can't be called");
 
-        const auto& params = callee->items;
+        arguments ({ callee->items.data(), callee->items.size() }, name, node, expr);
+        ++_calls; // after its arguments, which are evaluated before it runs
+        return callee->result;
+    }
+
+    // Checks a call's arguments against the parameters it's given
+    void arguments (std::span<const TypeRef> params, const std::string& name, const Call& node, const Expr& expr) {
         if (node.args.size() != params.size()) {
             fail (expr.where, name + " takes " + std::to_string (params.size()) + (params.size() == 1 ? " argument" : " arguments") + ", not " + std::to_string (node.args.size()));
         }
@@ -1377,8 +1525,39 @@ private:
                 fail (node.args[i]->where, "argument " + std::to_string (i + 1) + " of " + name + " must be " + a (params[i]) + ", not " + a (type) + hint (type, params[i]));
             }
         }
-        ++_calls; // after its arguments, which are evaluated before it runs
-        return callee->result;
+    }
+
+    // `Name (...)`: makes an object of the class, giving each field its
+    // starting value, then calls init with the arguments, if the class has
+    // one. A class without init is made with no arguments.
+    TypeRef construct (const Globals::Class& declared, const Call& node, const Expr& expr) {
+        const TypeRef type = find_name (declared.node->name);
+        node.callee->type  = type;
+        node.constructs    = declared.node;
+        node.method        = nullptr;
+        if (const auto init = method_named (declared, "init")) {
+            const TypeRef init_type = declared.methods[*init];
+            arguments ({ init_type->items.data() + 1, init_type->items.size() - 1 }, "'" + shown (declared.node->name) + "'", node, expr);
+            node.method = &std::get<Function> (declared.node->methods[*init].function->node);
+        } else if (! node.args.empty()) {
+            fail (expr.where, "'" + shown (declared.node->name) + "' has no init, so it's made with no arguments, as in " + shown (declared.node->name) + "()");
+        }
+        ++_calls; // its starting values and init run
+        return type;
+    }
+
+    // `object.name (...)`: calls the method with the object as self. init
+    // only runs when an object is made, so it's never called this way.
+    TypeRef call_method (const Globals::Class& declared, std::size_t index, const Call& node, const Expr& expr) {
+        const auto& method = declared.node->methods[index];
+        if (method.name == "init")
+            fail (expr.where, "init only runs when an object is made, by calling " + shown (declared.node->name) + " (...)");
+        const TypeRef type = declared.methods[index];
+        node.callee->type  = type;
+        arguments ({ type->items.data() + 1, type->items.size() - 1 }, "'" + method.name + "'", node, expr);
+        node.method = &std::get<Function> (method.function->node);
+        ++_calls;
+        return type->result;
     }
 
     TypeRef operator() (const TableConstructor& node, const Expr& expr) { return table_constructor (node, expr, nullptr); }
@@ -1427,6 +1606,22 @@ private:
                 if (! assignable (type, table->items[0]))
                     fail (key.where, "this map's keys are " + plural (table->items[0]) + ", not " + plural (type));
                 return storing ? table->items[1] : _types.optional (table->items[1]);
+            }
+            case Type::object: {
+                const auto* name = std::get_if<Literal> (&key.node);
+                if (name == nullptr || ! name->value.is_string())
+                    fail (key.where, "an object's fields are written by name, as in voice.freq");
+                check (key);
+                const std::string wanted (name->value.as_string()->view());
+                for (std::size_t i = 0; i < table->fields.size(); ++i) {
+                    if (table->fields[i] == wanted) {
+                        field = static_cast<uint32_t> (i);
+                        return table->items[i];
+                    }
+                }
+                if (method_named (*find_class (table->name), wanted))
+                    fail (key.where, "'" + wanted + "' is a method of " + TypeTable::describe (table) + ": it can only be called, not used as a value");
+                fail (key.where, TypeTable::describe (table) + " has no field or method '" + wanted + "'");
             }
             case Type::record: {
                 const auto* name = std::get_if<Literal> (&key.node);
@@ -1741,6 +1936,8 @@ private:
 
     // A global keeps its type: declaring it again has to give the same one
     void declare_global (const std::string& name, TypeRef type, const SourceLocation& where) {
+        if (find_class (name) != nullptr)
+            fail (where, "'" + shown (name) + "' is a class, so it can't be declared again as a variable");
         if (find_extern (name) != nullptr)
             fail (where, "'" + shown (name) + "' is a C function, so it can't be declared again");
         if (const TypeRef existing = find_global (name); existing != nullptr && existing != type)
@@ -1866,6 +2063,8 @@ private:
         if (from->kind == Type::optional && assignable (from->items[0], to))
             return ": it might be nil, so check that it isn't first";
         const TypeRef record = base (to);
+        if (from->kind == Type::record && record->kind == Type::object)
+            return ": " + a (record) + " is made by calling " + TypeTable::describe (record) + " (...), not written as a record";
         if (from->kind == Type::record && from->name.empty() && record->kind == Type::record && ! record->name.empty()) {
             const std::string name = TypeTable::describe (record);
             return ": a record is " + a (record) + " only if it's made where " + a (record) + " is expected, as in var x: " + name + " = { ... }";
@@ -2010,6 +2209,8 @@ void check (const Program& program, TypeTable& types, Globals& globals) {
         globals.names[name] = type;
     for (auto& [name, function] : checker.added.externs)
         globals.externs[name] = function;
+    for (auto& [name, declared] : checker.added.classes)
+        globals.classes[name] = std::move (declared);
 }
 
 TypeRef check (const Expr& expr, TypeTable& types, const Globals& globals) {

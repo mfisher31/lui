@@ -9,6 +9,7 @@ grammar
 statements
 types
 static-types
+classes
 modules
 math
 c-functions

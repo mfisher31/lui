@@ -2035,3 +2035,137 @@ TEST (Interpreter, ClosureMadeBeforeBreakKeepsTheLoopVariable) {
                "20\n");
 }
 
+
+// ---------------------------------------------------------------------------
+// Classes
+
+TEST (Interpreter, AnObjectsMethodsWorkOnItsFields) {
+    EXPECT_EQ (run (R"(
+        class Counter
+            count: int = 0
+            step: int = 1
+            function bump()
+                self.count = self.count + self.step
+            end
+            function value(): int
+                return self.count
+            end
+        end
+        var c = Counter()
+        c.bump()
+        c.bump()
+        var d = Counter()
+        d.step = 10
+        d.bump()
+        print (c.value(), d.value(), c.count)
+    )"),
+               "2\t10\t2\n");
+}
+
+TEST (Interpreter, InitRunsAfterTheStartingValues) {
+    EXPECT_EQ (run (R"(
+        var made = 0
+        function next(): int
+            made += 1
+            return made
+        end
+        class Voice
+            id: int = next()
+            freq: double = 440
+            gain: double = 1
+            function init (freq: double)
+                print ("init sees", self.freq, self.id)
+                self.freq = freq
+            end
+        end
+        var a = Voice (220)
+        var b = Voice (110.5)
+        print (a.freq, a.gain, a.id, b.freq, b.id)
+    )"),
+               "init sees\t440.0\t1\ninit sees\t440.0\t2\n220.0\t1.0\t1\t110.5\t2\n");
+}
+
+TEST (Interpreter, EachObjectGetsItsOwnStartingValues) {
+    EXPECT_EQ (run (R"(
+        class Bag
+            items: [int] = {}
+        end
+        var a = Bag()
+        var b = Bag()
+        a.items[0] = 1
+        print (len (a.items), len (b.items))
+    )"),
+               "1\t0\n");
+}
+
+TEST (Interpreter, ObjectsHoldObjects) {
+    EXPECT_EQ (run (R"(
+        class Node
+            value: int = 0
+            children: [Node] = {}
+            parent: Node? = nil
+            function init (value: int)
+                self.value = value
+            end
+            function add (child: Node): Node
+                child.parent = self
+                self.children[len (self.children)] = child
+                return child
+            end
+            function sum(): int
+                var total = self.value
+                var i = 0
+                while i < len (self.children) do
+                    total += self.children[i].sum()
+                    i += 1
+                end
+                return total
+            end
+        end
+        var root = Node (1)
+        var kid = root.add (Node (2))
+        kid.add (Node (3))
+        var up = kid.parent
+        print (root.sum(), up == root, root == kid, kid.children[0].parent == kid)
+    )"),
+               "6\ttrue\tfalse\ttrue\n");
+}
+
+TEST (Interpreter, AFunctionMadeInAMethodKeepsSelf) {
+    EXPECT_EQ (run (R"(
+        class Clicker
+            clicks: int = 0
+            function handler(): () -> ()
+                return function() self.clicks += 1 end
+            end
+        end
+        var c = Clicker()
+        var click = c.handler()
+        click()
+        click()
+        print (c.clicks)
+    )"),
+               "2\n");
+}
+
+TEST (Interpreter, AFieldCanHoldAFunction) {
+    EXPECT_EQ (run (R"(
+        class Op
+            apply: (int) -> int = function (x: int): int return x * 2 end
+        end
+        var op = Op()
+        print (op.apply (21))
+        op.apply = function (x: int): int return x + 1 end
+        print (op.apply (21))
+    )"),
+               "42\n22\n");
+}
+
+TEST (Interpreter, AClassIsUsedInLaterPrograms) {
+    State state;
+    std::ostringstream out;
+    state.set_output (out);
+    impl (state).run ("class Counter count: int = 0 function bump() self.count += 1 end end var c = Counter()");
+    impl (state).run ("c.bump() var d = Counter() d.bump() d.bump() print (c.count, d.count)");
+    EXPECT_EQ (out.str(), "1\t2\n");
+}

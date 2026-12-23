@@ -1,0 +1,10 @@
+step	0	voices	3	mix	3.0
+step	1	voices	3	mix	1.5
+step	2	voices	2	mix	0.8125
+step	3	voices	2	mix	0.546875
+step	4	voices	1	mix	0.31640625
+step	5	voices	1	mix	0.2373046875
+step	6	voices	1	mix	0.177978515625
+step	7	voices	1	mix	0.13348388671875
+step	8	voices	1	mix	0.1001129150390625
+silent after	9	steps

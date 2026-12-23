@@ -100,7 +100,11 @@
                 },
                 {
                     "name": "storage.type.lui",
-                    "match": "\\b(var|function|type|export|extern|struct)\\b"
+                    "match": "\\b(var|function|type|export|extern|struct|class)\\b"
+                },
+                {
+                    "name": "variable.language.self.lui",
+                    "match": "\\bself\\b"
                 },
                 {
                     "name": "constant.language.lui",

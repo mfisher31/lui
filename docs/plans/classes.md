@@ -46,6 +46,13 @@ c.bump()
 print (c.value())    # 2
 ```
 
+The rules for fields and methods:
+
+- **Every field has a starting value,** written in the class. Each object gets its own: a field `children: [Node] = {}` starts as a new, empty array in every object. So an object is complete before `init` runs.
+- **Fields and methods are reached through `self`:** `self.count`, `self.bump()`. A bare name inside a method is always a local, a parameter or a global.
+- **A method is only called.** `c.bump()` calls it; `c.bump` without the call is an error. So a method call never makes a closure.
+- **`self` is a keyword,** and only means something inside a method, including a function written inside one.
+
 A class is a type, so it can be a parameter's or a variable's type: `function reset (c: Counter)`. A class is matched by its name, not by its fields, as a record type that names itself is (see [](../reference/static-types.md)). A record with fields `count` and `step` isn't a `Counter`. A class can always name itself, as in a field `children: [Node]` or a method `function add (child: Node)`: the checker knows what `Node` is before it reads the fields.
 
 ### Making an Object
@@ -65,7 +72,7 @@ end
 var v = Voice (220)
 ```
 
-A class without `init` is made with no arguments.
+A class without `init` is made with no arguments. `init` returns no value, and runs only when an object is made: calling `v.init (110)` is an error, so an object is set up exactly once.
 
 ### How It's Stored
 
@@ -299,7 +306,7 @@ Calling a method, through a class or an interface, never allocates, and neither 
 
 Each step is built in the interpreter and in compiled programs, with tests, docs and benchmarks, before the next starts. The benchmarks compare against a plain function call: a direct method call costs the same as one, and a call through a table costs no more than calling a closure does now. Each new keyword (`class`, `self`, `override`, `super`, `interface`, `as`) goes into the Pygments lexer in `docs/conf.py` and the VSCode grammar along with the code.
 
-1. **Classes:** fields with starting values, methods, `self`, calling the class's name, `init`, and a class naming itself.
+1. **Classes** (built): fields with starting values, methods, `self`, calling the class's name, `init`, and a class naming itself. An object holds only its fields: the pointer to a method table comes with step 2, when a call can run more than one method. See [](../reference/classes.md).
 2. **Extending a class:** fields stacked after the base's, method tables, `override` and its checks, `super`, `init` calling `super.init`, and direct calls in compiled programs.
 3. **`as`:** a checked conversion from a class to its subclass, with each class's array of bases.
 4. **Interfaces:** matching by shape, interface values and their tables, direct calls for an interface only one class is used as, and classes naming the interfaces they mean to satisfy.

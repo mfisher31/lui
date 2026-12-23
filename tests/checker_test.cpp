@@ -386,8 +386,8 @@ TEST (Checker, ATypeCantHoldItselfDirectly) {
     EXPECT_EQ (run ("type A = { b: B } type B = A"),
                "error:1:28 'A' can't hold itself directly, or no value of it could be made: hold it in an array, a map or an optional, such as [A] or A?\n");
     // Only a record type can name itself: a name for another type can't
-    EXPECT_EQ (run ("type L = [L]"), "error:1:1 'L' names itself, which only a record type or a struct can do, as in type L = { items: [L] }\n");
-    EXPECT_EQ (run ("type A = [B] type B = { a: A } type C = [C?]"), "error:1:32 'C' names itself, which only a record type or a struct can do, as in type C = { items: [C] }\n");
+    EXPECT_EQ (run ("type L = [L]"), "error:1:1 'L' names itself, which only a record type, a struct or a class can do, as in type L = { items: [L] }\n");
+    EXPECT_EQ (run ("type A = [B] type B = { a: A } type C = [C?]"), "error:1:32 'C' names itself, which only a record type, a struct or a class can do, as in type C = { items: [C] }\n");
 }
 
 TEST (Checker, ARecordThatNamesItselfKeepsItsFields) {
@@ -396,6 +396,131 @@ TEST (Checker, ARecordThatNamesItselfKeepsItsFields) {
     // A program that stops at an error keeps none of its types
     EXPECT_EQ (run ({ "type Node = { a: int, next: Node? } var x: int = \"s\"", "type Node = { b: int, next: Node? } function f (n: Node): int return n.b end print (\"ok\")" }),
                "error:1:50 'x' is an int, so it can't hold a string\nok\n");
+}
+
+// ---------------------------------------------------------------------------
+// Classes
+
+TEST (Checker, AClassIsAType) {
+    EXPECT_EQ (type_of ("reset", "class Counter count: int = 0 step: int = 1 end function reset (c: Counter): Counter? return nil end"), "(Counter) -> Counter?");
+}
+
+TEST (Checker, ClassesCanNameThemselvesAndEachOther) {
+    EXPECT_EQ (run ("class Node children: [Node] = {} parent: Node? = nil end"), "");
+    EXPECT_EQ (run ("class A b: B? = nil end class B a: [A] = {} end"), "");
+    EXPECT_EQ (run ("class Node next: Node = Node() end"),
+               "error:1:18 'Node' can't hold itself directly, or no value of it could be made: hold it in an array, a map or an optional, such as [Node] or Node?\n");
+    EXPECT_EQ (run ("class A b: B = B() end class B a: A = A() end"),
+               "error:1:35 'A' can't hold itself directly, or no value of it could be made: hold it in an array, a map or an optional, such as [A] or A?\n");
+}
+
+TEST (Checker, StartingValuesFitTheirFields) {
+    EXPECT_EQ (run ("class Voice freq: double = 440 gain: double = 0.5 on: bool = true end"), "");
+    EXPECT_EQ (run ("class Voice freq: double = \"a4\" end"), "error:1:28 the field 'freq' is a double, so it can't hold a string\n");
+    EXPECT_EQ (run ("class C x: int = later() end function later(): int return 1 end"), "");
+    EXPECT_EQ (run ("class C x: int = missing end"), "error:1:18 undefined variable 'missing'\n");
+    EXPECT_EQ (run ("class C f: (int) -> int = function (x: int): int return x * 2 end end"), "");
+    // What's known where the class is written doesn't hold when an object is made
+    EXPECT_EQ (run ("var g: int? = 1 class C x: int = g end"), "error:1:34 the field 'x' is an int, so it can't hold an int?: it might be nil, so check that it isn't first\n");
+}
+
+TEST (Checker, ClassErrors) {
+    EXPECT_EQ (run ("class C x: int = 0 x: int = 1 end"), "error:1:20 the field 'x' is written twice\n");
+    EXPECT_EQ (run ("class C a: [float, 4] = {} end"),
+               "error:1:12 [float, 4] is a fixed-size array, stored in its variable, so it can only be a variable's or a parameter's type, not part of another type\n");
+    EXPECT_EQ (run ("type C = int class C end"), "error:1:14 the type 'C' is already int, so it can't be declared again as a class\n");
+    EXPECT_EQ (run ("class int end"), "error:1:1 'int' is a built-in type, and can't be declared again\n");
+    EXPECT_EQ (run ({ "class C end", "class C end" }), "error:1:1 the class 'C' is declared already, and a class can only be declared once\n");
+    EXPECT_EQ (run ("class C x: int = 0 end var c: C = { x = 1 }"),
+               "error:1:35 'c' is a C, so it can't hold a value of type { x: int }: a C is made by calling C (...), not written as a record\n");
+}
+
+namespace {
+    const std::string counter = R"(
+        class Counter
+            count: int = 0
+            step: int = 1
+            function bump()
+                self.count = self.count + self.step
+            end
+            function value(): int
+                return self.count
+            end
+        end
+    )";
+
+    const std::string voice = R"(
+        class Voice
+            freq: double = 440
+            gain: double = 1
+            function init (freq: double)
+                self.freq = freq
+            end
+        end
+    )";
+}
+
+TEST (Checker, CallingAClassMakesAnObject) {
+    EXPECT_EQ (type_of ("make", counter + "function make(): Counter return Counter() end"), "() -> Counter");
+    EXPECT_EQ (type_of ("make", voice + "function make(): Voice return Voice (220) end"), "() -> Voice");
+}
+
+TEST (Checker, MethodsAreCalledOnAnObject) {
+    EXPECT_EQ (type_of ("twice", counter + "function twice (c: Counter): int c.bump() c.bump() return c.value() end"), "(Counter) -> int");
+    // A method can call the class's others, and name classes declared after it
+    EXPECT_EQ (type_of ("f", R"(
+        class A
+            n: int = 0
+            function more(): B return B (self.n + 1) end
+            function again(): int return self.more().n end
+        end
+        class B
+            n: int = 0
+            function init (n: int) self.n = n end
+        end
+        function f (a: A): int return a.again() end
+    )"), "(A) -> int");
+}
+
+TEST (Checker, FieldsAreReadAndWritten) {
+    EXPECT_EQ (type_of ("f", counter + "function f (c: Counter): int c.count = 5 c.count += c.step return c.count end"), "(Counter) -> int");
+    // A field holding a function is called as one
+    EXPECT_EQ (type_of ("g", "class C f: (int) -> int = function (x: int): int return x end end function g (c: C): int return c.f (2) end"), "(C) -> int");
+}
+
+TEST (Checker, AFunctionInAMethodSeesSelf) {
+    EXPECT_EQ (type_of ("f", counter + R"(
+        class Clicker
+            clicks: int = 0
+            function handler(): () -> ()
+                return function() self.clicks += 1 end
+            end
+        end
+        function f (c: Clicker): () -> () return c.handler() end
+    )"), "(Clicker) -> () -> ()");
+}
+
+TEST (Checker, MakingAnObjectErrors) {
+    EXPECT_EQ (run (counter + "var c = Counter (1)"), "error:12:21 'Counter' has no init, so it's made with no arguments, as in Counter()\n");
+    EXPECT_EQ (run (voice + "var v = Voice()"), "error:9:18 'Voice' takes 1 argument, not 0\n");
+    EXPECT_EQ (run (voice + "var v = Voice (\"a\")"), "error:9:20 argument 1 of 'Voice' must be a double, not a string\n");
+    EXPECT_EQ (run (counter + "print (Counter)"), "error:12:12 'Counter' is a class: call it to make an object, as in Counter()\n");
+    EXPECT_EQ (run (counter + "var Counter = 1"), "error:12:5 'Counter' is a class, so it can't be declared again as a variable\n");
+    EXPECT_EQ (run ("function C() end class C end"), "error:1:1 'C' is a class, so it can't be declared again as a variable\n");
+    EXPECT_EQ (run ("class C function init(): int return 1 end end"), "error:1:26 init returns no value: it sets up the object that calling the class's name gives\n");
+}
+
+TEST (Checker, MethodErrors) {
+    EXPECT_EQ (run (voice + "function f (v: Voice) v.init (110) end"), "error:9:34 init only runs when an object is made, by calling Voice (...)\n");
+    EXPECT_EQ (run (counter + "function f (c: Counter) var b = c.bump end"), "error:12:39 'bump' is a method of Counter: it can only be called, not used as a value\n");
+    EXPECT_EQ (run (counter + "function f (c: Counter) c.reset() end"), "error:12:31 Counter has no field or method 'reset'\n");
+    EXPECT_EQ (run (counter + "function f (c: Counter) c.bump (1) end"), "error:12:36 'bump' takes 0 arguments, not 1\n");
+    EXPECT_EQ (run (counter + "function f (c: Counter) c.count = \"s\" end"), "error:12:39 this element is an int, so it can't hold a string\n");
+    EXPECT_EQ (run (counter + "function f (c: Counter?) c.bump() end"), "error:12:30 a Counter? can't be indexed: it might be nil, so check that it isn't first\n");
+    EXPECT_EQ (run ("class C function f(): int return \"s\" end end"), "error:1:34 'f' returns an int, not a string\n");
+    EXPECT_EQ (run ("class C function f() end function f() end end"), "error:1:26 the method 'f' is written twice\n");
+    EXPECT_EQ (run ("class C f: int = 0 function f() end end"), "error:1:20 'f' is a field of C already, so it can't be a method's name too\n");
+    EXPECT_EQ (run ("class C function f() self.g() end end"), "error:1:27 C has no field or method 'g'\n");
 }
 
 // ---------------------------------------------------------------------------

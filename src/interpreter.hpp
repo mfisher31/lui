@@ -130,6 +130,7 @@ public:
     }
 
     Outcome operator() (const TypeDecl&) { return {}; }
+    Outcome operator() (const ClassDecl&) { return {}; }
     Outcome operator() (const Import&) { return {}; } // the module has run already
     Outcome operator() (const Extern&) { return {}; } // its functions were found when it was loaded
 
@@ -443,6 +444,10 @@ public:
             return call_gc (c);
         if (c.fixed_length != 0)
             return c.fixed_length;
+        if (c.constructs != nullptr)
+            return construct (c);
+        if (c.method != nullptr)
+            return call_method (c);
         const Value f = evaluate (*c.callee);
         if (! f.is_function()) {
             throw std::runtime_error (
@@ -467,6 +472,45 @@ public:
     }
 
 private:
+    // `Name (...)`: a new object, a table keyed by its fields' names, each
+    // set to its starting value in the order they're written, then given to
+    // init with the arguments. The object stays on the stack throughout, as
+    // init's first argument.
+    Value construct (const Call& c) {
+        const ClassDecl& node = *c.constructs;
+        Scope scope { *this };
+        if (c.method != nullptr)
+            push (Value (&c.method->shared));
+        Value* const args = _top;
+        Table* object     = _state.new_table();
+        push (Value (object));
+        object->reserve (0, node.fields.size());
+        for (const auto& field : node.fields) {
+            const Value value = evaluate (*field.value);
+            object->set (field.key, field.to_double ? as_double (value) : value);
+        }
+        if (c.method != nullptr) {
+            for (const auto& arg : c.args)
+                push (evaluate (*arg));
+            call_script (c.method->shared, args, c.args.size() + 1);
+        }
+        return Value (object);
+    }
+
+    // `object.name (...)`: the method, with the object as its first
+    // argument, self. A method is written at the top level, so it captures
+    // nothing, and its closure is the fixed one it shares.
+    Value call_method (const Call& c) {
+        const auto& index = std::get<Index> (c.callee->node);
+        Scope scope { *this };
+        push (Value (&c.method->shared));
+        Value* const args = _top;
+        push (evaluate (*index.object));
+        for (const auto& arg : c.args)
+            push (evaluate (*arg));
+        return call_script (c.method->shared, args, c.args.size() + 1);
+    }
+
     State::Impl& _state;
     CallStack& _stack;
 

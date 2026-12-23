@@ -62,6 +62,14 @@ struct ChildHeight {
     uint32_t operator() (const TypeDecl&) const { return 0; }
     uint32_t operator() (const Import&) const { return 0; }
     uint32_t operator() (const Extern&) const { return 0; }
+    uint32_t operator() (const ClassDecl& c) const {
+        uint32_t h = 0;
+        for (const auto& field : c.fields)
+            h = std::max (h, height (field.value));
+        for (const auto& method : c.methods)
+            h = std::max (h, height (method.function));
+        return h;
+    }
     uint32_t operator() (const Break&) const { return 0; }
     uint32_t operator() (const Continue&) const { return 0; }
     uint32_t operator() (const Return& r) const { return height (r.value); }
@@ -146,6 +154,7 @@ bool starts_expression (Token::Type type) {
         case Token::number:
         case Token::string:
         case Token::identifier:
+        case Token::kw_self:
         case Token::kw_true:
         case Token::kw_false:
         case Token::kw_nil:
@@ -371,6 +380,9 @@ StmtPtr Parser::statement_node() {
     if (_current.type == Token::kw_extern)
         return extern_block();
 
+    if (_current.type == Token::kw_class)
+        return class_declaration();
+
     if (_current.type == Token::kw_if)
         return if_statement();
 
@@ -411,8 +423,9 @@ StmtPtr Parser::statement_node() {
 
     // A name starts an assignment, `x = 1` or `t[k] = 1`, or an expression
     // statement such as a call. Parse the expression first; an assignment
-    // operator after it decides which, and what it assigns to.
-    if (_current.type == Token::identifier) {
+    // operator after it decides which, and what it assigns to. So does
+    // `self`, as in `self.count = 0` or `self.bump()`.
+    if (_current.type == Token::identifier || _current.type == Token::kw_self) {
         const uint32_t at = _current.position;
         auto expr         = expression();
         if (assignment_operator (_current.type))
@@ -553,6 +566,46 @@ StmtPtr Parser::extern_block() {
     return make_stmt<Extern> (std::move (node));
 }
 
+// class Name, then its fields, `name: T = value`, and its methods,
+// `function name (...) ... end`, in any order, then end
+StmtPtr Parser::class_declaration() {
+    if (_blocks > 1)
+        fail ("'class' only at the top level of a file");
+    advance();
+    ClassDecl node;
+    node.name = expect (Token::identifier, "a class name").lexeme;
+    while (_current.type != Token::kw_end) {
+        const uint32_t at = _current.position;
+        if (_current.type == Token::kw_function) {
+            advance();
+            std::string name { expect (Token::identifier, "a method name").lexeme };
+            _in_method  = true;
+            auto method = function (at);
+            _in_method  = false;
+            // Its first parameter is self, the object it's called on
+            auto& f = std::get<Function> (method->node);
+            TypeExpr self;
+            self.name  = node.name;
+            self.where = location (at);
+            f.args.insert (f.args.begin(), "self");
+            f.arg_types.insert (f.arg_types.begin(), std::make_unique<TypeExpr> (std::move (self)));
+            node.methods.push_back ({ std::move (name), std::move (method), location (at) });
+            continue;
+        }
+        if (_current.type != Token::identifier)
+            error ("a field, 'function' or 'end' in a class");
+        std::string name { _current.lexeme };
+        advance();
+        expect (Token::colon, "':' and a type after the field name");
+        TypeExpr type = type_expression();
+        expect (Token::assign, "'=' and a starting value after the field's type: every field has one, as in count: int = 0");
+        const Value key { _strings.intern_fixed (name) };
+        node.fields.push_back ({ std::move (name), std::move (type), expression(), location (at), key });
+    }
+    advance();
+    return make_stmt<ClassDecl> (std::move (node));
+}
+
 // A module's name: names joined by dots, such as filters.biquad
 std::string Parser::module_name() {
     std::string name { expect (Token::identifier, "a module name").lexeme };
@@ -564,16 +617,18 @@ std::string Parser::module_name() {
     return name;
 }
 
-// export var ..., export function ..., or export type ...
+// export var ..., export function ..., export type ... or export class ...
 StmtPtr Parser::export_statement() {
     if (_blocks > 1)
         fail ("'export' only at the top level of a file");
     advance();
-    if (_current.type != Token::kw_var && _current.type != Token::kw_function && _current.type != Token::kw_type)
-        error ("'var', 'function' or 'type' after 'export'");
+    if (_current.type != Token::kw_var && _current.type != Token::kw_function && _current.type != Token::kw_type && _current.type != Token::kw_class)
+        error ("'var', 'function', 'type' or 'class' after 'export'");
     auto stmt = statement_node();
     if (auto* var = std::get_if<VarAssign> (&stmt->node))
         var->exported = true;
+    else if (auto* node = std::get_if<ClassDecl> (&stmt->node))
+        node->exported = true;
     else
         std::get<TypeDecl> (stmt->node).exported = true;
     return stmt;
@@ -1060,6 +1115,14 @@ ExprPtr Parser::primary() {
         std::string name { _current.lexeme };
         advance();
         return make_expr<Variable> (at, name);
+    }
+
+    // The object a method was called on: its first parameter
+    if (_current.type == Token::kw_self) {
+        if (! _in_method)
+            fail ("'self' is only in a class's methods, where it's the object the method was called on");
+        advance();
+        return make_expr<Variable> (at, std::string ("self"));
     }
 
     if (_current.type == Token::kw_function) {

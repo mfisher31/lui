@@ -32,6 +32,7 @@ using StmtPtr = std::unique_ptr<Stmt>;
 using Block = std::vector<StmtPtr>;
 
 struct BuiltinFunction;
+struct ClassDecl;
 
 struct TypeExpr;
 using TypeExprPtr = std::unique_ptr<TypeExpr>;
@@ -174,7 +175,7 @@ struct Index {
     ExprPtr object;
     ExprPtr key;
     mutable bool array { false }; // the object is an array, so the key is checked against its length (set by the type checker)
-    mutable uint32_t field { 0 }; // for a C struct: which of its fields the key names (set by the type checker)
+    mutable uint32_t field { 0 }; // for a C struct or an object: which of its fields the key names (set by the type checker)
 };
 
 // A function written in C, declared in an `extern` block
@@ -220,6 +221,14 @@ struct Call {
 
     // `len` of a fixed-size array, which is its length (set by the type checker)
     mutable int64_t fixed_length { 0 };
+
+    // Calling a class's name, which makes an object of it (set by the type
+    // checker): the class, and its init, which `method` is then, or null
+    mutable const ClassDecl* constructs { nullptr };
+
+    // A method's call, `object.name (...)`, whose callee is that Index (set
+    // by the type checker): the method, which is given the object as self
+    mutable const Function* method { nullptr };
 };
 
 using ExprNode = std::variant<Literal, Unary, Binary, Logical, Conditional, Function, TableConstructor, Call, Index, Variable>;
@@ -351,7 +360,33 @@ struct Break {};
 // Skips the rest of the innermost loop's body, to its next test
 struct Continue {};
 
-using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt, TypeDecl, Import, Extern>;
+// `class Name`, then its fields and methods, then `end`. Each field has a
+// type and a starting value, `count: int = 0`, and each method is a
+// function, `function bump() ... end`, whose first parameter is `self`, the
+// object it's called on, added by the parser. Calling the class's name makes
+// an object.
+struct ClassDecl {
+    struct Field {
+        std::string name;
+        TypeExpr type;
+        ExprPtr value; // its starting value, worked out for each object made
+        SourceLocation where {};
+        Value key {};                     // its name, as the string that keys it in an object
+        mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
+    };
+    struct Method {
+        std::string name;
+        ExprPtr function; // a Function, with `self` as its first parameter
+        SourceLocation where {};
+    };
+    std::string name;
+    std::vector<Field> fields;
+    std::vector<Method> methods;
+    bool exported { false };              // `export class`: other files can use it
+    mutable const Type* type { nullptr }; // the class's type (set by the type checker)
+};
+
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt, TypeDecl, Import, Extern, ClassDecl>;
 
 struct Stmt {
     StmtNode node;

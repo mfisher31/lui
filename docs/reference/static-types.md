@@ -45,6 +45,7 @@ If step 3 finds an error, step 4 never happens. Nothing in the program runs, not
 | `(A, B) -> R` | a **function** taking an `A` and a `B`, and returning an `R` | `(double) -> double` |
 | `(A) -> ()` | a **function** that returns no value | `(string) -> ()` |
 | `T?` | an **optional**: either a value of type `T`, or `nil` | `string?` |
+| a class's name | an **object** of that class: see [](classes.md) | `Counter` |
 
 The type of an array, map, record or function is built from other types, so there are as many of them as there are ways to combine types: `[[double]]` is an array of arrays of doubles, and `[string: (double) -> double]` is a map from names to functions.
 
@@ -443,7 +444,7 @@ Since every type is known before the program runs, a value doesn't have to carry
 | `bool` | 1 byte |
 | `string`, tables, functions | 8 bytes: a pointer to the object |
 | `[double]`, `[int]` | the numbers one after another, 8 bytes each, with nothing in between |
-| a record | its fields one after another, each at a fixed position |
+| a record, an object | its fields one after another, each at a fixed position |
 | `T?` | a pointer type uses the null pointer for `nil`. A number type keeps one extra byte saying whether there's a value. |
 
 That's where much of the speed comes from:

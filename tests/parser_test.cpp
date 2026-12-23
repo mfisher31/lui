@@ -354,8 +354,64 @@ TEST (Parser, ImportsAndExportsAreOnlyAtTheTopLevel) {
     EXPECT_EQ (syntax_error ("function f() import a end"), "error:1:14 'import' only at the top level of a file");
     EXPECT_EQ (syntax_error ("if true then from a import b end"), "error:1:14 'from' only at the top level of a file");
     EXPECT_EQ (syntax_error ("while true do export var x = 1 end"), "error:1:15 'export' only at the top level of a file");
-    EXPECT_EQ (syntax_error ("export x = 1"), "error:1:8 expected 'var', 'function' or 'type' after 'export', found 'x'");
+    EXPECT_EQ (syntax_error ("export x = 1"), "error:1:8 expected 'var', 'function', 'type' or 'class' after 'export', found 'x'");
     EXPECT_EQ (syntax_error ("from a b"), "error:1:8 expected 'import' after the module name, found 'b'");
+}
+
+TEST (Parser, AClassHasFieldsAndMethods) {
+    const auto program = Parser::syntax (R"(
+        export class Counter
+            count: int = 0
+            function bump (by: int)
+                self.count += by
+            end
+            step: int = 1
+            function value(): int return self.count end
+        end
+    )", strings);
+    const auto& node = std::get<ClassDecl> (program[0]->node);
+    EXPECT_EQ (node.name, "Counter");
+    EXPECT_TRUE (node.exported);
+    ASSERT_EQ (node.fields.size(), 2u);
+    EXPECT_EQ (node.fields[0].name, "count");
+    EXPECT_EQ (node.fields[0].type.name, "int");
+    EXPECT_EQ (std::get<Literal> (node.fields[0].value->node).value.as_int(), 0);
+    EXPECT_EQ (node.fields[1].name, "step");
+    ASSERT_EQ (node.methods.size(), 2u);
+    EXPECT_EQ (node.methods[0].name, "bump");
+    EXPECT_EQ (node.methods[1].name, "value");
+    EXPECT_FALSE (std::get<ClassDecl> (Parser::syntax ("class Empty end", strings)[0]->node).exported);
+}
+
+TEST (Parser, AMethodsFirstParameterIsSelf) {
+    const auto program = Parser::syntax ("class C function add (n: int): int return n end end", strings);
+    const auto& f      = std::get<Function> (std::get<ClassDecl> (program[0]->node).methods[0].function->node);
+    EXPECT_EQ (f.args, (std::vector<std::string> { "self", "n" }));
+    EXPECT_EQ (f.arg_types[0]->name, "C");
+    EXPECT_EQ (f.arg_types[1]->name, "int");
+    EXPECT_EQ (f.result->name, "int");
+    // A return's value can start with self
+    const auto returns = Parser::syntax ("class C x: int = 0 function f(): int return self.x end end", strings);
+    const auto& body   = std::get<Function> (std::get<ClassDecl> (returns[0]->node).methods[0].function->node).body;
+    EXPECT_NE (std::get<Return> (body[0]->node).value, nullptr);
+}
+
+TEST (Parser, SelfIsAnExpressionInAMethod) {
+    const auto program = Parser::syntax ("class C x: int = 0 function f() self.x = 1 var g = function() self.f() end end end", strings);
+    const auto& body   = std::get<Function> (std::get<ClassDecl> (program[0]->node).methods[0].function->node).body;
+    const auto& assign = std::get<IndexAssign> (body[0]->node);
+    EXPECT_EQ (std::get<Variable> (assign.object->node).name, "self");
+}
+
+TEST (Parser, ClassErrors) {
+    EXPECT_EQ (syntax_error ("print (self)"), "error:1:8 'self' is only in a class's methods, where it's the object the method was called on");
+    EXPECT_EQ (syntax_error ("class C x: int = self end"), "error:1:18 'self' is only in a class's methods, where it's the object the method was called on");
+    EXPECT_EQ (syntax_error ("class C x: int end"), "error:1:16 expected '=' and a starting value after the field's type: every field has one, as in count: int = 0, found 'end'");
+    EXPECT_EQ (syntax_error ("class C x = 1 end"), "error:1:11 expected ':' and a type after the field name, found '='");
+    EXPECT_EQ (syntax_error ("class C var x = 1 end"), "error:1:9 expected a field, 'function' or 'end' in a class, found 'var'");
+    EXPECT_EQ (syntax_error ("class C function() end end"), "error:1:17 expected a method name, found '('");
+    EXPECT_EQ (syntax_error ("function f() class C end end"), "error:1:14 'class' only at the top level of a file");
+    EXPECT_EQ (syntax_error ("var self = 1"), "error:1:5 expected a variable name, found 'self'");
 }
 
 TEST (Parser, ExternDeclaresCFunctions) {

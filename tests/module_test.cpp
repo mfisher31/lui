@@ -63,6 +63,23 @@ namespace {
                 return total
             end
         )" },
+        { "counters", R"(
+            var made = 0
+            export class Counter
+                count: int = 0
+                id: int = 0
+                function init (start: int)
+                    made += 1
+                    self.id = made
+                    self.count = start
+                end
+                function bump(): Counter
+                    self.count += 1
+                    return self
+                end
+            end
+            export function made_so_far(): int return made end
+        )" },
         { "testlib", "print (\"the file runs\")" }, // the built-in module of this name is imported instead
     };
 
@@ -116,6 +133,12 @@ TEST (Module, ARecordTypeThatNamesItselfIsExported) {
     EXPECT_EQ (run ("from trees import Node, sum var n: Node = { value = 4, children = { { value = 5, children = {} } } } print (sum (n))"), "9\n");
     // A file's own Node isn't the module's, though it has the same fields
     EXPECT_EQ (run ("import trees type Node = { value: int, children: [Node] } var n: Node = trees.leaf (1)"), "error:1:84 'n' is a Node, so it can't hold a trees.Node\n");
+}
+
+TEST (Module, AnExportedClassIsMadeAndUsedElsewhere) {
+    EXPECT_EQ (run ("import counters var c = counters.Counter (5) c.bump().bump() var n: counters.Counter = c print (n.count, n.id)"), "7\t1\n");
+    EXPECT_EQ (run ("from counters import Counter, made_so_far var a = Counter (0) var b = Counter (0) print (b.bump().count, made_so_far())"), "1\t2\n");
+    EXPECT_EQ (run ("import counters print (counters.Counter)"), "error:1:32 'Counter' is a class: call it to make an object, as in Counter()\n");
 }
 
 TEST (Module, AModuleRunsOnceAndIsShared) {

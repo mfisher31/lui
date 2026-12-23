@@ -696,6 +696,152 @@ TEST (Compiler, RecordsThatNameThemselvesAreReferences) {
     )");
 }
 
+// An object's fields are a record's, at fixed places, and each method is
+// called directly
+TEST (Compiler, Objects) {
+    EXPECT_SAME (R"(
+        class Voice
+            freq: double = 440
+            gain: double = 0.5
+            notes: [int] = {}
+            count: int = 0
+
+            function init (freq: double, name: string)
+                self.freq = freq
+                self.notes[len (self.notes)] = len (name)
+            end
+
+            function play (n: int): Voice
+                self.notes[len (self.notes)] = n
+                self.count += 1
+                return self
+            end
+
+            function total(): int
+                var t = 0
+                var i = 0
+                while i < len (self.notes) do
+                    t += self.notes[i]
+                    i += 1
+                end
+                return t
+            end
+        end
+
+        var v = Voice (220, "abc")
+        v.play (4).play (5)
+        v.gain *= 2
+        print (v.freq, v.gain, v.count, v.total())
+        var w = Voice (110, "")
+        print (w.total(), len (w.notes), v == w, v == v)
+        var maybe: Voice? = nil
+        print (maybe)
+        maybe = w
+        if maybe != nil then
+            print (maybe.freq)
+        end
+    )");
+}
+
+// A starting value runs for each object, in the order the fields are
+// written, before init; a class without init is made with no arguments
+TEST (Compiler, StartingValuesRunForEachObject) {
+    EXPECT_SAME (R"(
+        var made = 0
+        function next (s: string): int
+            made += 1
+            print (s, made)
+            return made
+        end
+        class Plain
+            b: int = next ("b")
+            a: int = next ("a")
+            label: string = "plain " .. "one"
+        end
+        class Counted
+            n: int = next ("n")
+            function init()
+                print ("init", self.n)
+            end
+        end
+        var p = Plain()
+        var q = Plain()
+        print (p.a, p.b, q.a, q.b, p.label)
+        var c = Counted()
+        print (c.n, made)
+    )");
+}
+
+// Objects that hold each other, a closure a method makes that keeps self,
+// a field that holds a function, and a global only a method assigns
+TEST (Compiler, ObjectsHoldObjects) {
+    EXPECT_SAME (R"(
+        var visits = 0
+        class Node
+            value: int = 0
+            children: [Node] = {}
+            parent: Node? = nil
+            on_visit: (int) -> int = function (n: int): int return n end
+
+            function add (child: Node)
+                child.parent = self
+                self.children[len (self.children)] = child
+            end
+
+            function sum(): int
+                visits += 1
+                var t = self.on_visit (self.value)
+                var i = 0
+                while i < len (self.children) do
+                    t += self.children[i].sum()
+                    i += 1
+                end
+                return t
+            end
+
+            function adder(): (int) -> ()
+                return function (n: int) self.value += n end
+            end
+        end
+
+        var root = Node()
+        var i = 0
+        while i < 100 do
+            var c = Node()
+            c.value = i
+            root.add (c)
+            i += 1
+        end
+        root.children[5].on_visit = function (n: int): int return n * 100 end
+        print (root.sum(), visits, root.children[3].parent == root, root.parent == nil)
+        var bump = root.adder()
+        bump (7)
+        bump (8)
+        print (root.value)
+    )");
+}
+
+TEST (Compiler, AClassFromAModule) {
+    EXPECT_SAME (R"(
+        import counters
+        from counters import Counter
+        var a = counters.Counter (5)
+        var b = Counter (1)
+        a.bump().bump()
+        print (a.count, b.bump().count)
+    )",
+                 Modules { { "counters", R"(
+        export class Counter
+            count: int = 0
+            function init (start: int) self.count = start end
+            function bump(): Counter
+                self.count += 1
+                return self
+            end
+        end
+    )" } });
+}
+
 TEST (Compiler, Records) {
     EXPECT_SAME (R"(
         type Voice = { freq: double, gain: double, name: string, on: bool, pan: double? }

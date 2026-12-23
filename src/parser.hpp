@@ -42,8 +42,9 @@ private:
     StringTable& _strings;
     Scanner _scanner;
     Token _current;
-    uint32_t _loops { 0 };  // how many loops the current position is inside, in its function
-    uint32_t _blocks { 0 }; // how many blocks the current position is inside: 1 at the top level of a file
+    uint32_t _loops { 0 };     // how many loops the current position is inside, in its function
+    uint32_t _blocks { 0 };    // how many blocks the current position is inside: 1 at the top level of a file
+    bool _in_method { false }; // inside a class's method, or a function inside one, where `self` is the object
 
     // How deep code can nest: both the syntax tree's height and the parser's
     // own recursion. Deeper is the error "nesting too deep", and so is
@@ -98,6 +99,7 @@ private:
     ExprPtr table_constructor();
 
     StmtPtr extern_block();
+    StmtPtr class_declaration();
     TypeExpr type_expression();
     TypeExpr base_type();
 

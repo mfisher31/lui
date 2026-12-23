@@ -272,6 +272,11 @@ void assigned_globals (const Block& block, std::set<std::string>& names) {
                         assigned_globals (branch.body, names);
                     }
                     assigned_globals (node.otherwise, names);
+                } else if constexpr (std::is_same_v<Node, ClassDecl>) {
+                    for (const auto& field : node.fields)
+                        assigned_globals (field.value, names);
+                    for (const auto& method : node.methods)
+                        assigned_globals (method.function, names);
                 }
             },
             stmt->node);
@@ -327,6 +332,22 @@ public:
                     _constant_globals.emplace (node->name, closure_constant (code));
             }
         }
+        // Each method's code has a name of its own, chosen before anything
+        // is compiled, so any function can call any method directly
+        std::vector<const ClassDecl*> classes;
+        for (const Stmt* stmt : program) {
+            if (const auto* node = std::get_if<ClassDecl> (&stmt->node)) {
+                classes.push_back (node);
+                for (const auto& method : node->methods)
+                    _methods.emplace (&std::get<Function> (method.function->node), Method { std::format ("lui.m.{}.{}", node->name, method.name), method.function->type });
+            }
+        }
+        for (const ClassDecl* node : classes) {
+            for (const auto& method : node->methods)
+                function_value (std::get<Function> (method.function->node), *method.function, method.name, _methods.at (&std::get<Function> (method.function->node)).code);
+            constructor (*node);
+        }
+
         std::map<std::string, std::string> initial;
         for (const Stmt* stmt : program) {
             if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->is_function) {
@@ -427,6 +448,13 @@ private:
     std::map<const VarAssign*, std::string> _top_level;   // each top-level function statement's closure
     std::map<std::string, std::string> _layouts;          // each object layout's constant, by its contents
     std::map<std::string, std::string> _constant_globals; // top-level functions never assigned: each one's closure
+
+    // A method's code, which takes the object after its closure, and its type
+    struct Method {
+        std::string code;
+        TypeRef type;
+    };
+    std::map<const Function*, Method> _methods;
     std::size_t _next_label { 0 };
     std::size_t _next_function { 0 };
 
@@ -499,6 +527,7 @@ private:
             case Type::array:
             case Type::map:
             case Type::record:
+            case Type::object:
                 return "ptr"; // to the table
             case Type::optional:
                 if (! flagged (type))
@@ -520,6 +549,7 @@ private:
             case Type::array:
             case Type::map:
             case Type::record:
+            case Type::object:
                 return true;
             case Type::optional:
                 return ! flagged (type) && is_reference (type->items[0]);
@@ -578,6 +608,7 @@ private:
             case Type::array:
             case Type::map:
             case Type::record:
+            case Type::object:
                 return "null";
             case Type::optional:
                 return flagged (type) ? "zeroinitializer" : "null";
@@ -1049,6 +1080,7 @@ private:
     void operator() (const Break&, const Stmt&) { end_block ("br label %" + _fn.loops.back().after); }
     void operator() (const Continue&, const Stmt&) { end_block ("br label %" + _fn.loops.back().next); }
     void operator() (const TypeDecl&, const Stmt&) {}
+    void operator() (const ClassDecl&, const Stmt&) {}
     void operator() (const Import&, const Stmt&) {} // the module's code comes before the file's
     void operator() (const Extern&, const Stmt&) {} // each function is declared where it's first called
     void operator() (const For&, const Stmt& stmt) { unsupported (stmt.where, "a for loop"); }
@@ -1445,7 +1477,7 @@ private:
         }
         // Two functions are the same function value when they're the same
         // closure, and two tables are the same table when they're one object
-        if (lk == Type::function || lk == Type::array || lk == Type::map || lk == Type::record || lk == Type::opaque)
+        if (lk == Type::function || lk == Type::array || lk == Type::map || lk == Type::record || lk == Type::object || lk == Type::opaque)
             return { emit_value (std::format ("icmp {} ptr {}, {}", op == Token::equal ? "eq" : "ne", lhs.text, rhs.text)), expr.type };
 
         // Two ints, or two bools
@@ -1492,6 +1524,10 @@ private:
     Operand operator() (const Call& node, const Expr& expr) {
         if (node.builtin != nullptr)
             unsupported (expr.where, "'" + node.builtin->name + "', a built-in module's function,");
+        if (node.constructs != nullptr)
+            return construct (node, expr);
+        if (node.method != nullptr)
+            return call_method (node, expr);
         if (node.external != nullptr)
             return call_external (node, expr);
         if (node.c_function != nullptr)
@@ -1510,30 +1546,111 @@ private:
         }
 
         // The function's code is the first thing in its closure, and takes
-        // the closure first
-        // The closure, and each argument, is kept in the frame while a later
-        // argument calls a function
-        const auto later_calls = [&] (std::size_t first) {
-            return std::any_of (node.args.begin() + static_cast<std::ptrdiff_t> (first), node.args.end(), [] (const ExprPtr& arg) { return calls (arg); });
-        };
+        // the closure first. The closure is kept in the frame while an
+        // argument calls a function.
         const TypeRef type = node.callee->type;
         const auto closure = expression (*node.callee);
-        if (later_calls (0))
+        if (later_calls (node, 0))
             root (closure);
-        const auto code  = emit_value ("load ptr, ptr " + closure.text);
-        std::string args = "ptr " + closure.text;
+        const auto code = emit_value ("load ptr, ptr " + closure.text);
+        return emit_call (code, "ptr " + closure.text + call_arguments (node, type->items, 0), type->result, expr.where);
+    }
+
+    // Whether an argument from `first` on calls a function
+    static bool later_calls (const Call& node, std::size_t first) {
+        return std::any_of (node.args.begin() + static_cast<std::ptrdiff_t> (first), node.args.end(), [] (const ExprPtr& arg) { return calls (arg); });
+    }
+
+    // A call's arguments, each converted to the parameter that takes it,
+    // as `, type value` for each: the parameters from `skipped` on take
+    // them. Each is kept in the frame while a later one calls a function.
+    std::string call_arguments (const Call& node, const std::vector<TypeRef>& params, std::size_t skipped) {
+        std::string args;
         for (std::size_t i = 0; i < node.args.size(); ++i) {
-            const auto arg = convert (expression (*node.args[i]), type->items[i]);
-            if (later_calls (i + 1))
+            const TypeRef param = params[skipped + i];
+            const auto arg      = convert (expression (*node.args[i]), param);
+            if (later_calls (node, i + 1))
                 root (arg);
-            args += std::format (", {} {}", ir_type (type->items[i], node.args[i]->where), arg.text);
+            args += std::format (", {} {}", ir_type (param, node.args[i]->where), arg.text);
         }
-        const auto call = std::format ("call {} {}({})", ir_type (type->result, expr.where), code, args);
-        if (type->result->kind == Type::none) {
+        return args;
+    }
+
+    Operand emit_call (const std::string& code, const std::string& args, TypeRef result, const SourceLocation& where) {
+        const auto call = std::format ("call {} {}({})", ir_type (result, where), code, args);
+        if (result->kind == Type::none) {
             emit (call);
-            return { "", type->result };
+            return { "", result };
         }
-        return { emit_value (call), type->result };
+        return { emit_value (call), result };
+    }
+
+    // Objects
+
+    // `Name (...)`: calls the class's constructor, which init's arguments
+    // are given to
+    Operand construct (const Call& node, const Expr& expr) {
+        const TypeRef type = node.callee->type;
+        std::string args;
+        if (node.method != nullptr) {
+            args = call_arguments (node, _methods.at (node.method).type->items, 1);
+            if (! args.empty())
+                args.erase (0, 2); // the ", " before the first
+        }
+        return emit_call ("@" + constructor_name (*node.constructs), args, type, expr.where);
+    }
+
+    // `object.name (...)`: a direct call of the method's code, with the
+    // object after the closure. A method captures nothing, so its closure
+    // is a constant.
+    Operand call_method (const Call& node, const Expr& expr) {
+        const Method& method = _methods.at (node.method);
+        const auto self      = expression (*std::get<Index> (node.callee->node).object);
+        if (later_calls (node, 0))
+            root (self);
+        const auto args = std::format ("ptr {}, ptr {}", closure_constant (method.code), self.text) + call_arguments (node, method.type->items, 1);
+        return emit_call ("@" + method.code, args, method.type->result, expr.where);
+    }
+
+    static std::string constructor_name (const ClassDecl& node) { return "lui.new." + node.name; }
+
+    // A class's constructor: it makes the object, gives each field its
+    // starting value in the order they're written, then calls init with
+    // its own arguments, if the class has one. The object is a record,
+    // with its fields in the same order.
+    void constructor (const ClassDecl& node) {
+        const TypeRef type = node.type;
+        const Method* init = nullptr;
+        for (const auto& method : node.methods)
+            if (method.name == "init")
+                init = &_methods.at (&std::get<Function> (method.function->node));
+
+        auto outer = std::exchange (_fn, FunctionState {});
+        _fn.result = type;
+        _fn.scopes.emplace_back();
+        std::string params, args;
+        if (init != nullptr) {
+            for (std::size_t i = 1; i < init->type->items.size(); ++i) {
+                const Operand param { "%p" + std::to_string (i), init->type->items[i] };
+                params += std::format ("{}{} {}", i > 1 ? ", " : "", ir_type (param.type, {}), param.text);
+                args += std::format (", {} {}", ir_type (param.type, {}), param.text);
+                root (param); // kept while the starting values are worked out
+            }
+        }
+        safe_point();
+        const auto ir     = record_ir (type, {});
+        const auto object = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", size_of (ir), record_layout (type, ir)));
+        root ({ object, type });
+        for (std::size_t i = 0; i < node.fields.size(); ++i) {
+            const auto value = convert (expression (*node.fields[i].value), type->items[i]);
+            const auto field = emit_value (std::format ("getelementptr {}, ptr {}, i32 0, i32 {}", ir, object, i));
+            emit (std::format ("store {} {}, ptr {}", ir_type (type->items[i], {}), value.text, field));
+        }
+        if (init != nullptr)
+            emit (std::format ("call void @{}(ptr {}, ptr {}{})", init->code, closure_constant (init->code), object, args));
+        emit_return ("ret ptr " + object);
+        end_function (std::format ("define internal ptr @{}({}) {{\n", constructor_name (node), params));
+        _fn = std::move (outer);
     }
 
     // How a value of a Lui type, converted as `c` says, is given to C or
@@ -1866,6 +1983,7 @@ private:
             case Type::array:
             case Type::map:
             case Type::record:
+            case Type::object:
                 emit ("call void @lui_print_table(ptr " + arg.text + ")");
                 break;
             case Type::opaque:
@@ -1903,6 +2021,19 @@ private:
         for (std::size_t i = 0; i < record->items.size(); ++i)
             ir += (i > 0 ? ", " : "") + ir_type (record->items[i], where);
         return ir + " }";
+    }
+
+    // A record's or an object's layout, for the collector, from its IR type
+    std::string record_layout (TypeRef record, const std::string& ir) {
+        std::vector<std::string> offsets, c_offsets;
+        for (std::size_t i = 0; i < record->items.size(); ++i) {
+            const auto offset = std::format ("ptrtoint (ptr getelementptr ({}, ptr null, i32 0, i32 {}) to i64)", ir, i);
+            if (is_reference (record->items[i]))
+                offsets.push_back (offset);
+            else if (is_c_pointer (record->items[i]))
+                c_offsets.push_back (offset);
+        }
+        return fixed_layout (offsets, c_offsets);
     }
 
     static std::size_t field_index (TypeRef record, const Expr& key) {
@@ -2027,17 +2158,8 @@ private:
                 return { map, type };
             }
             default: { // a record, whose fields are worked out in the order they're written
-                const auto ir = record_ir (type, expr.where);
-                std::vector<std::string> offsets, c_offsets;
-                for (std::size_t i = 0; i < type->items.size(); ++i) {
-                    const auto offset = std::format ("ptrtoint (ptr getelementptr ({}, ptr null, i32 0, i32 {}) to i64)", ir, i);
-                    if (is_reference (type->items[i]))
-                        offsets.push_back (offset);
-                    else if (is_c_pointer (type->items[i]))
-                        c_offsets.push_back (offset);
-                }
-                const std::string layout_of = fixed_layout (offsets, c_offsets);
-                const auto record           = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", size_of (ir), layout_of));
+                const auto ir     = record_ir (type, expr.where);
+                const auto record = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", size_of (ir), record_layout (type, ir)));
                 if (calls (expr))
                     root ({ record, type });
                 for (const auto& entry : node.entries) {

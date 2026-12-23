@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# An example of classes: a tiny synth. Each note playing is a Voice object,
+# with its own pitch and an envelope that fades it out. The Synth object
+# keeps its voices in an array and mixes them. Run it from the top of the
+# repository with:
+#     build/lui examples/classes/main.lui
+# See docs/reference/classes.md.
+
+class Voice
+    note: int = 60
+    level: double = 1.0
+    fade: double = 0.5   # how much of the level is kept at each step
+
+    # Runs after the fields have their starting values, with the
+    # arguments given to Voice (...)
+    function init (note: int, fade: double)
+        self.note = note
+        self.fade = fade
+    end
+
+    # One step of the envelope: the level falls each time
+    function step(): double
+        var out = self.level
+        self.level *= self.fade
+        return out
+    end
+
+    function done(): bool
+        return self.level < 0.1
+    end
+end
+
+class Synth
+    voices: [Voice] = {}   # a new, empty array for each synth
+    steps: int = 0
+
+    function play (note: int, fade: double): Synth
+        self.voices[len (self.voices)] = Voice (note, fade)
+        return self
+    end
+
+    # Mixes one step of every voice that's still sounding
+    function step(): double
+        self.steps += 1
+        var mix = 0.0
+        var i = 0
+        while i < len (self.voices) do
+            var voice = self.voices[i]
+            if not voice.done() then
+                mix += voice.step()
+            end
+            i += 1
+        end
+        return mix
+    end
+
+    function sounding(): int
+        var count = 0
+        var i = 0
+        while i < len (self.voices) do
+            if not self.voices[i].done() then
+                count += 1
+            end
+            i += 1
+        end
+        return count
+    end
+end
+
+var synth = Synth()
+synth.play (60, 0.5).play (64, 0.75).play (67, 0.25)
+
+while synth.sounding() > 0 do
+    print ("step", synth.steps, "voices", synth.sounding(), "mix", synth.step())
+end
+print ("silent after", synth.steps, "steps")

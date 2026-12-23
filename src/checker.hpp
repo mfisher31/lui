@@ -5,6 +5,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "builtins.hpp"
 #include "syntaxtree.hpp"
@@ -40,6 +41,15 @@ struct Globals {
 
     // Functions written in C, declared with `extern`, by global name
     std::unordered_map<std::string, const ExternFunction*> externs;
+
+    // Classes, by global name: each one's declaration, and the types of its
+    // methods, in the order the declaration lists them, each with self as
+    // its first parameter
+    struct Class {
+        const ClassDecl* node;
+        std::vector<TypeRef> methods;
+    };
+    std::unordered_map<std::string, Class> classes;
 };
 
 /** Checks a whole program. */

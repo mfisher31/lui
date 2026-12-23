@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include "parser.hpp"
+#include "resolver.hpp"
 
 using namespace lui;
 
@@ -284,4 +285,104 @@ TEST (Resolver, VarFunctionDoesntSeeItsOwnName) {
 TEST (Resolver, ProgramFrameSizeCountsBlockLocals) {
     EXPECT_EQ (parse ("var g = 1").frame_size, 0u);
     EXPECT_EQ (parse ("if true then var a = 1 var b = 2 end if true then var c = 3 end").frame_size, 2u);
+}
+
+// ---------------------------------------------------------------------------
+// Classes
+
+namespace {
+    const ClassDecl& class_at (const Block& block, std::size_t i) {
+        return std::get<ClassDecl> (block.at (i)->node);
+    }
+
+    const Function& method (const ClassDecl& node, std::size_t i) {
+        return std::get<Function> (node.methods.at (i).function->node);
+    }
+
+    // A module resolved on its own, and the modules and built-ins a script
+    // that imports it resolves against
+    struct Loaded {
+        std::unordered_map<std::string, resolver::Module> modules;
+        std::unordered_set<std::string> builtins;
+        resolver::Context context { modules, builtins };
+
+        void load (const std::string& name, Program& program) {
+            modules.emplace (name, resolver::resolve_module (program, name, context));
+        }
+    };
+}
+
+TEST (Resolver, SelfIsAMethodsFirstParameter) {
+    auto program    = parse ("class C x: int = 0 function f(): int return self.x end end");
+    const auto& f   = method (class_at (program, 0), 0);
+    const auto& ret = std::get<Return> (f.body.at (0)->node);
+    EXPECT_TRUE (is_local (std::get<Variable> (std::get<Index> (ret.value->node).object->node).binding, 0));
+    EXPECT_EQ (f.frame_size, 1u);
+}
+
+TEST (Resolver, AFunctionInAMethodCapturesSelf) {
+    auto program  = parse ("class C x: int = 0 function f() var g = function(): int return self.x end end end");
+    const auto& g = function_at (method (class_at (program, 0), 0).body, 0);
+    ASSERT_EQ (g.captures.size(), 1u);
+    EXPECT_EQ (g.captures[0].from, Capture::local);
+    EXPECT_EQ (g.captures[0].slot, 0u);
+}
+
+TEST (Resolver, AStartingValueSeesOnlyGlobals) {
+    auto program = parse ("if true then var local = 1 end class C x: int = local y: () -> int = function(): int return x end end");
+    const auto& node = class_at (program, 1);
+    EXPECT_TRUE (is_global (std::get<Variable> (node.fields[0].value->node).binding));
+    EXPECT_TRUE (std::get<Function> (node.fields[1].value->node).captures.empty());
+}
+
+TEST (Resolver, AModulesClassHasTheModulesName) {
+    Loaded loaded;
+    auto trees = Parser::syntax ("export class Node children: [Node] = {} function add (child: Node) end end class Hidden end", strings);
+    loaded.load ("trees", trees);
+    const auto& node = class_at (trees, 0);
+    EXPECT_EQ (node.name, "trees.Node");
+    EXPECT_EQ (node.fields[0].type.items[0].name, "trees.Node");
+    EXPECT_EQ (method (node, 0).arg_types[0]->name, "trees.Node"); // self
+    EXPECT_EQ (method (node, 0).arg_types[1]->name, "trees.Node");
+    EXPECT_EQ (class_at (trees, 1).name, "trees.Hidden");
+
+    // An exported class is a type, and the value called to make one
+    const auto& module = loaded.modules.at ("trees");
+    EXPECT_EQ (module.types.at ("Node"), "trees.Node");
+    EXPECT_EQ (module.values.at ("Node"), "trees.Node");
+    EXPECT_FALSE (module.types.contains ("Hidden"));
+    EXPECT_FALSE (module.values.contains ("Hidden"));
+}
+
+TEST (Resolver, AnImportedClassIsATypeAndAValue) {
+    Loaded loaded;
+    auto trees = Parser::syntax ("export class Node end", strings);
+    loaded.load ("trees", trees);
+
+    resolver::Imports imports;
+    auto from = Parser::syntax ("from trees import Node var n: Node = Node()", strings);
+    resolver::resolve (from, imports, loaded.context);
+    const auto& var = var_at (from, 1);
+    EXPECT_EQ (var.type->name, "trees.Node");
+    EXPECT_EQ (std::get<Variable> (std::get<Call> (var.init->node).callee->node).name, "trees.Node");
+
+    auto through = Parser::syntax ("import trees var n: trees.Node = trees.Node()", strings);
+    resolver::resolve (through, imports, loaded.context);
+    const auto& other = var_at (through, 1);
+    EXPECT_EQ (other.type->name, "trees.Node");
+    EXPECT_EQ (std::get<Variable> (std::get<Call> (other.init->node).callee->node).name, "trees.Node");
+}
+
+TEST (Resolver, AClassCantHaveAnImportsName) {
+    Loaded loaded;
+    auto trees = Parser::syntax ("export class Node end", strings);
+    loaded.load ("trees", trees);
+    resolver::Imports imports;
+    auto program = Parser::syntax ("from trees import Node class Node end", strings);
+    try {
+        resolver::resolve (program, imports, loaded.context);
+        FAIL() << "a class with an import's name resolved";
+    } catch (const std::runtime_error& e) {
+        EXPECT_STREQ (e.what(), "error:1:24 'Node' is already imported");
+    }
 }

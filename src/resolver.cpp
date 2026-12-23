@@ -64,7 +64,11 @@ public:
                     _top.values.insert (node->name);
                 else if (auto* node = std::get_if<TypeDecl> (&stmt->node))
                     _top.types.insert (node->name);
-                else if (auto* node = std::get_if<Extern> (&stmt->node)) {
+                else if (auto* node = std::get_if<ClassDecl> (&stmt->node)) {
+                    // A class's name is its type, and the value called to make one
+                    _top.types.insert (node->name);
+                    _top.values.insert (node->name);
+                } else if (auto* node = std::get_if<Extern> (&stmt->node)) {
                     for (const auto& type : node->types)
                         _top.types.insert (type.name);
                     for (const auto& function : node->functions)
@@ -131,6 +135,24 @@ public:
                 type (*function.result);
             function.name = top_level_declaration (function.name, function.where);
         }
+    }
+
+    // A class is at the top level, so its starting values and methods see
+    // only globals, like a function statement there. Each method is a
+    // function whose first parameter is `self`. The starting values are
+    // worked out each time an object is made, wherever that is, so they
+    // mustn't refer to any local: at the top level there are none.
+    void operator() (ClassDecl& node) {
+        const auto where = _where;
+        if (_top.imports.types.contains (node.name))
+            fail (where, "'" + node.name + "' is already imported");
+        node.name = top_level_declaration (node.name, where);
+        for (auto& field : node.fields) {
+            type (field.type);
+            expression (*field.value);
+        }
+        for (auto& method : node.methods)
+            expression (*method.function);
     }
 
     void operator() (TypeDecl& node) {
@@ -299,14 +321,17 @@ private:
             _top.imports.modules[node.alias] = &module;
             return;
         }
+        // A class is both a type and a value, the one called to make one
         for (const auto& name : node.names) {
             not_taken (name.alias, name.where);
-            if (const auto it = module.values.find (name.name); it != module.values.end())
-                _top.imports.values[name.alias] = { it->second, module.name };
-            else if (const auto type = module.types.find (name.name); type != module.types.end())
-                _top.imports.types[name.alias] = { type->second, module.name };
-            else
+            const auto value = module.values.find (name.name);
+            const auto type  = module.types.find (name.name);
+            if (value == module.values.end() && type == module.types.end())
                 fail (name.where, "module " + module.name + " doesn't export '" + name.name + "'");
+            if (value != module.values.end())
+                _top.imports.values[name.alias] = { value->second, module.name };
+            if (type != module.types.end())
+                _top.imports.types[name.alias] = { type->second, module.name };
         }
     }
 
@@ -580,7 +605,10 @@ Module resolve_module (Program& program, const std::string& name, const Context&
             module.values[node->name.substr (name.size() + 1)] = node->name;
         else if (const auto* node = std::get_if<TypeDecl> (&stmt->node); node && node->exported)
             module.types[node->name.substr (name.size() + 1)] = node->name;
-        else if (const auto* node = std::get_if<Extern> (&stmt->node)) {
+        else if (const auto* node = std::get_if<ClassDecl> (&stmt->node); node && node->exported) {
+            module.types[node->name.substr (name.size() + 1)]  = node->name;
+            module.values[node->name.substr (name.size() + 1)] = node->name;
+        } else if (const auto* node = std::get_if<Extern> (&stmt->node)) {
             for (const auto& type : node->types) {
                 if (type.exported)
                     module.types[type.name.substr (name.size() + 1)] = type.name;
