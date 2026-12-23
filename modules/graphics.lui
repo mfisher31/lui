@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# Graphics: drawing, through lui-graphics-c. A Graphics comes from whatever
+# draws on something, such as the paint function of a widget from the
+# widgets module, and is only good until that function returns.
+
+extern "lui-graphics-c"
+    export type Graphics
+    export type Path
+
+    # Drawing. Colors are 0xAARRGGBB: rgb and rgba make them.
+    export function set_color (g: Graphics, argb: uint32) = "lui_graphics_set_color"
+    export function set_font_size (g: Graphics, height: double) = "lui_graphics_set_font_size"
+    export function set_line_width (g: Graphics, width: double) = "lui_graphics_set_line_width"
+    export function fill_rect (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_fill_rect"
+    export function draw_rect (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_draw_rect"
+    export function fill_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_fill_rounded_rect"
+    export function draw_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_draw_rounded_rect"
+    function graphics_draw_text (g: Graphics, text: string, x: double, y: double, width: double, height: double, justify: uint32) = "lui_graphics_draw_text"
+    export function fill_path (g: Graphics, path: Path) = "lui_graphics_fill_path"
+    export function stroke_path (g: Graphics, path: Path) = "lui_graphics_stroke_path"
+
+    # Paths
+    function path_new(): Path = "lui_path_new"
+    function path_free (path: Path) = "lui_path_free"
+    export function clear (path: Path) = "lui_path_clear"
+    export function size (path: Path): int32 = "lui_path_size"
+    export function move_to (path: Path, x: double, y: double) = "lui_path_move_to"
+    export function line_to (path: Path, x: double, y: double) = "lui_path_line_to"
+    export function quad_to (path: Path, x1: double, y1: double, x2: double, y2: double) = "lui_path_quad_to"
+    export function close (path: Path) = "lui_path_close"
+    export function add_ellipse (path: Path, x: double, y: double, width: double, height: double) = "lui_path_add_ellipse"
+end
+
+# A color from its red, green and blue, each 0 to 255, fully opaque
+export function rgb (r: int, g: int, b: int): int
+    return rgba (r, g, b, 255)
+end
+
+# A color from its red, green, blue and alpha, each 0 to 255: alpha 0 is
+# fully transparent, and 255 fully opaque
+export function rgba (r: int, g: int, b: int, a: int): int
+    return (a & 0xff) << 24 | (r & 0xff) << 16 | (g & 0xff) << 8 | (b & 0xff)
+end
+
+# Where text goes in its box: these combine with |, as in top | left
+export var left   = 1
+export var right  = 2
+export var center = 4
+export var top    = 8
+export var bottom = 16
+export var middle = 32
+
+export function draw_text (g: Graphics, text: string, x: double, y: double, width: double, height: double, justify: int)
+    graphics_draw_text (g, text, x, y, width, height, justify)
+end
+
+# An empty path, freed by the collector
+export function path(): Path
+    return gc (path_new(), path_free)
+end

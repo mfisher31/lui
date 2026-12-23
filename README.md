@@ -25,6 +25,7 @@ This installs:
 - `bin/lui`
 - the library, `liblui`, and its headers in `include/lui/`, for programs that embed Lui
 - the user interface toolkit's libraries, `liblui-graphics`, `liblui-widgets`, and `liblui-widgets-cairo` and `liblui-widgets-opengl` when they're built, with their headers in `include/lui/graphics/` and `include/lui/widgets/`
+- `liblui-graphics-c` and `liblui-widgets-c`, the toolkit as C functions, which the `graphics` and `widgets` modules call
 - `lib/cmake/lui/`, so CMake projects can `find_package(lui)`, and a pkg-config file in `lib/pkgconfig/` for each library
 - the README and the licenses, in `share/doc/lui/`
 

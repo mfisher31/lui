@@ -20,3 +20,7 @@ gtest_discover_tests(lui-widgets-tests)
 add_executable(lui-widgets-c-tests c_api_test.cpp)
 target_link_libraries(lui-widgets-c-tests PRIVATE lui-widgets-c lui-warnings GTest::gtest_main)
 gtest_discover_tests(lui-widgets-c-tests)
+
+add_executable(lui-graphics-c-tests graphics_c_test.cpp)
+target_link_libraries(lui-graphics-c-tests PRIVATE lui-graphics-c lui-warnings GTest::gtest_main)
+gtest_discover_tests(lui-graphics-c-tests)

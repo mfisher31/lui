@@ -87,6 +87,13 @@ A library's name becomes one file name, `"lilv-0"` as `liblilv-0.so`, and the sy
 - **Homebrew on macOS** installs libraries in `/opt/homebrew/lib`, which the loader doesn't search, so the interpreter can't find them by name. A compiled program can, through pkg-config.
 - **pkg-config's names** aren't always the library's file name: the package `zlib` is the file `libz`. So the interpreter and the compiler can need different names for the same library.
 
+Lui's own libraries run into this too. The `graphics` and `widgets` modules name `lui-graphics-c` and `lui-widgets-c`, which are installed in Lui's own `lib` folder:
+
+- **The interpreter** only finds them when that folder is one the loader searches, such as `/usr/lib`. Installed anywhere else, or run from a build folder, a script needs `DYLD_LIBRARY_PATH` on macOS or `LD_LIBRARY_PATH` on Linux.
+- **A compiled program** links them by `@rpath` on macOS, and is given no run path, so it needs the same variable to start.
+
+Lui knows where it installed them, so the interpreter could look in its own `lib` folder for a library it doesn't find elsewhere, the way it finds its modules, and the compiler could give a program a run path to that folder.
+
 The fix is one rule for turning a name into a file that both the interpreter and the compiler follow, such as asking pkg-config for the library's folder and file, trying versioned files on Linux, and allowing a name to be given for each.
 
 ### Linking in Compiled Programs
@@ -274,6 +281,15 @@ Two directions:
   - The interpreter has two fixed C functions, one for a result in an int register and one for a double, that use the user data to find the Lui function, then run it.
   - The user data is a handle that refers to the Lui function weakly, so a function that refers to the C object it's given to can still be collected. A collection clears the handle, and a call after that does nothing.
 
+Not built yet:
+
+- **User data in another place:** C has to give the user data back as the callback's first argument. A library that gives it last, or gives none, such as `qsort`'s compare function or `atexit`, needs a small C function in between, which takes it first. Allowing the user data's place to be written in the declaration would remove those.
+- **Callbacks through a C function's address:** a C function's address, such as a descriptor's field, can't take a callback, and a C function's address can't be handed to a parameter of a function type. Both take the same work as callbacks to declared functions.
+- **Other threads:** a callback must run on the thread that called into C, or one the script's state already runs on. Audio libraries call back from their own threads, so that needs a queue the callback adds to, which the script's thread runs, or a script state per thread.
+- **Handles that outlast their function:** each Lui function given to C keeps a handle of a few bytes until the state is destroyed or the program exits, even after the function is collected, since C may still call it. A program that gives C new functions in a loop keeps adding handles. Giving one back needs to know C won't call it again, such as when the C object it was given to is freed.
+- **C calls in compiled code:** any C call can run Lui code now, through a callback, and a collection can happen in that code. So compiled code keeps every value it's using where the collector sees it, around every C call, not only around calls to Lui functions. That's slower for C functions that never call back, such as `sqrt`. A mark on a declaration saying the function never calls back would let the compiler skip it.
+- **Testing the collector:** a test checks that what's handed to C survives a collection inside a callback, but freed memory still holds its old bytes for a while, so the test passes even when nothing keeps the value alive. The address sanitizer, which would catch it, hangs while starting on recent macOS. A test that overwrites memory when it's freed, or a build of the collector that does, would catch it on every platform.
+
 ## Structs Passed by Value
 
 Passing a whole struct, not a pointer to one, has different rules on each platform. On arm64, a struct of up to four doubles is passed in `d` registers. On x86-64, a struct is split into 8-byte pieces, and each goes in an int or a double register. LLVM leaves this to the compiler of the language, so Lui would have to follow these rules itself, for both the interpreter and compiled programs. It's left until an API Lui needs passes a struct by value.
@@ -399,10 +415,12 @@ Each step works on its own, in both the interpreter and compiled programs:
    1. **C-only types** *(built)*: `int32`, `uint32`, `float` and `pointer`.
    2. **Arrays of C's types** *(built)*: `[float]` and the rest, with `int8`, `uint8`, `int16` and `uint16`.
    3. **Fixed-size arrays** *(built)*: `[float, 256]`, in place and never on the heap.
-   4. **Structs** *(built)*: `extern struct`, in place, and `Feature*` for C's own, and arrays of structs and of pointers to them. Not yet: a struct whose fields point to its own type, such as a list's `next: Node*`.
-6. **Function pointers and callbacks.** *Milestone: run an LV2 plugin over a buffer.* A test plugin shaped like an LV2 one stands in for it, run through its descriptor's function pointers with a list of features, in the interpreter and compiled. Its descriptor is passed to `instantiate` as a `pointer`, since a struct's field can't name its own struct yet.
+   4. **Structs** *(built)*: `extern struct`, in place, and `Feature*` for C's own, and arrays of structs and of pointers to them. Not yet:
+      - a struct whose fields point to its own type, such as a list's `next: Node*`, or one of whose functions takes it, as LV2's `instantiate` takes the descriptor it's in.
+      - storing the address of a struct Lui made in a list of pointers or a pointer field, such as a host written in Lui making LV2 features. A list of pointers can only hold pointers C made now.
+6. **Function pointers and callbacks** *(built)*. *Milestone: run an LV2 plugin over a buffer.* A test plugin shaped like an LV2 one stands in for it, run through its descriptor's function pointers with a list of features, in the interpreter and compiled. Its descriptor is passed to `instantiate` as a `pointer`, since a struct's field can't name its own struct yet.
    1. **Calling C functions' addresses** *(built)*: a struct field or a C function's result of a function type, such as `run: (Handle, uint32) -> ()`, called the same way as a declared C function.
-   2. **Callbacks** *(built)*: a C function's parameter of a function type takes a Lui function, given to C as a function's address and user data, which C gives back first. C refers to it weakly. The interpreter runs it through two fixed C functions, and a compiled program through one compiled for each way of calling.
+   2. **Callbacks** *(built)*: a C function's parameter of a function type takes a Lui function, given to C as a function's address and user data, which C gives back first. C refers to it weakly. The interpreter runs it through two fixed C functions, and a compiled program through one compiled for each way of calling. What's left is in [Function Pointers and Callbacks](#function-pointers-and-callbacks).
 7. **Source files in binding modules,** for C layers over C++ and for `static inline` functions.
 8. **Structs passed by value,** if a library Lui needs requires them.
 9. **Library names:** one rule for finding a library's file from its name, which both the interpreter and the compiler follow, for versioned files on Linux, libraries outside the system's folders, and pkg-config names that differ from file names. See [Library Names](#library-names).

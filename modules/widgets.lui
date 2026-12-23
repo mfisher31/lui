@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: ISC
 
 # Widgets: windows, and the widgets drawn in them, through lui-widgets-c.
+# They draw with the graphics module: a widget's paint function is given a
+# graphics.Graphics.
 #
 # A widget is a record holding the widget C made, and the Lui functions C
 # calls for it. C refers to those functions weakly, so the record keeps
@@ -9,10 +11,10 @@
 # nothing refers to a widget any more, the collector frees it, and it's
 # removed from its parent.
 
+import graphics
+
 extern "lui-widgets-c"
     export type Main
-    export type Graphics
-    export type Path
     type Handle
 
     # A mouse event, in the coordinates of the widget it's given to
@@ -47,7 +49,7 @@ extern "lui-widgets-c"
     function widget_visible (widget: Handle): bool = "lui_widget_visible"
     function widget_show_all (widget: Handle) = "lui_widget_show_all"
     function widget_repaint (widget: Handle) = "lui_widget_repaint"
-    function widget_on_paint (widget: Handle, paint: (Graphics) -> ()) = "lui_widget_on_paint"
+    function widget_on_paint (widget: Handle, paint: (graphics.Graphics) -> ()) = "lui_widget_on_paint"
     function widget_on_resized (widget: Handle, resized: () -> ()) = "lui_widget_on_resized"
     function widget_on_pressed (widget: Handle, pressed: (Event*) -> ()) = "lui_widget_on_pressed"
     function widget_on_released (widget: Handle, released: (Event*) -> ()) = "lui_widget_on_released"
@@ -55,6 +57,7 @@ extern "lui-widgets-c"
     function widget_on_motion (widget: Handle, motion: (Event*) -> ()) = "lui_widget_on_motion"
     function widget_on_enter (widget: Handle, enter: (Event*) -> ()) = "lui_widget_on_enter"
     function widget_on_exit (widget: Handle, exit: (Event*) -> ()) = "lui_widget_on_exit"
+    function widget_on_obstructed (widget: Handle, obstructed: (int32, int32) -> bool) = "lui_widget_on_obstructed"
 
     # Built-in widgets
     function text_button_new (text: string): Handle = "lui_text_button_new"
@@ -67,44 +70,6 @@ extern "lui-widgets-c"
     function ranged_set_value (ranged: Handle, value: double) = "lui_ranged_set_value"
     function ranged_on_value_changed (ranged: Handle, changed: () -> ()) = "lui_ranged_on_value_changed"
     function entry_new(): Handle = "lui_entry_new"
-
-    # Drawing, with the graphics paint is given. Colors are 0xAARRGGBB.
-    export function set_color (g: Graphics, argb: uint32) = "lui_graphics_set_color"
-    export function set_font_size (g: Graphics, height: double) = "lui_graphics_set_font_size"
-    export function set_line_width (g: Graphics, width: double) = "lui_graphics_set_line_width"
-    export function fill_rect (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_fill_rect"
-    export function draw_rect (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_draw_rect"
-    export function fill_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_fill_rounded_rect"
-    export function draw_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_draw_rounded_rect"
-    function graphics_draw_text (g: Graphics, text: string, x: double, y: double, width: double, height: double, justify: uint32) = "lui_graphics_draw_text"
-    export function fill_path (g: Graphics, path: Path) = "lui_graphics_fill_path"
-    export function stroke_path (g: Graphics, path: Path) = "lui_graphics_stroke_path"
-
-    # Paths
-    function path_new(): Path = "lui_path_new"
-    function path_free (path: Path) = "lui_path_free"
-    export function clear (path: Path) = "lui_path_clear"
-    export function move_to (path: Path, x: double, y: double) = "lui_path_move_to"
-    export function line_to (path: Path, x: double, y: double) = "lui_path_line_to"
-    export function quad_to (path: Path, x1: double, y1: double, x2: double, y2: double) = "lui_path_quad_to"
-    export function close (path: Path) = "lui_path_close"
-    export function add_ellipse (path: Path, x: double, y: double, width: double, height: double) = "lui_path_add_ellipse"
-end
-
-# Where text goes in its box: these combine with |, as in top | left
-export var left   = 1
-export var right  = 2
-export var center = 4
-export var top    = 8
-export var bottom = 16
-export var middle = 32
-
-export function draw_text (g: Graphics, text: string, x: double, y: double, width: double, height: double, justify: int)
-    graphics_draw_text (g, text, x, y, width, height, justify)
-end
-
-export function path(): Path
-    return gc (path_new(), path_free)
 end
 
 # The event loop
@@ -142,7 +107,7 @@ end
 
 export type Widget = {
     handle: Handle,
-    paint: ((Graphics) -> ())?,
+    paint: ((graphics.Graphics) -> ())?,
     resized: (() -> ())?,
     pressed: ((Event*) -> ())?,
     released: ((Event*) -> ())?,
@@ -150,6 +115,7 @@ export type Widget = {
     motion: ((Event*) -> ())?,
     enter: ((Event*) -> ())?,
     exit: ((Event*) -> ())?,
+    obstructed: ((int, int) -> bool)?,
     clicked: (() -> ())?,
     changed: (() -> ())?,
     child_handles: [Handle],
@@ -174,7 +140,7 @@ function wrap (handle: Handle): Widget
     return {
         handle = gc (handle, widget_free),
         paint = nil, resized = nil, pressed = nil, released = nil, drag = nil,
-        motion = nil, enter = nil, exit = nil, clicked = nil, changed = nil,
+        motion = nil, enter = nil, exit = nil, obstructed = nil, clicked = nil, changed = nil,
         child_handles = {},
         children = {}
     }
@@ -250,7 +216,7 @@ export function repaint (w: Widget) widget_repaint (w.handle) end
 
 # What a widget made with widget() does. Each replaces the one set before.
 
-export function on_paint (w: Widget, paint: (Graphics) -> ())
+export function on_paint (w: Widget, paint: (graphics.Graphics) -> ())
     w.paint = paint
     widget_on_paint (w.handle, paint)
 end
@@ -288,6 +254,14 @@ end
 export function on_exit (w: Widget, exit: (Event*) -> ())
     w.exit = exit
     widget_on_exit (w.handle, exit)
+end
+
+# Says whether a widget takes the mouse's events at x and y, in its own
+# coordinates. Without it, a widget takes them only where a child it shows
+# covers them, so a widget that handles the mouse itself needs one.
+export function on_obstructed (w: Widget, obstructed: (int, int) -> bool)
+    w.obstructed = obstructed
+    widget_on_obstructed (w.handle, obstructed)
 end
 
 # Buttons

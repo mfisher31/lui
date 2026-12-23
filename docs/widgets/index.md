@@ -58,6 +58,10 @@ c++ -std=c++20 main.cpp $(pkg-config --cflags --libs lui-widgets)
 | `lui::widgets` | `lui-widgets` | windows and widgets, drawn with the platform's own graphics |
 | `lui::widgets-cairo` | `lui-widgets-cairo` | the Cairo backend |
 | `lui::widgets-opengl` | `lui-widgets-opengl` | the OpenGL backend |
+| `lui::graphics-c` | `lui-graphics-c` | drawing, as C functions, which Lui's `graphics` module calls |
+| `lui::widgets-c` | `lui-widgets-c` | windows and widgets, with every backend that's built, as C functions, which Lui's `widgets` module calls |
+
+The two C libraries are always shared libraries, because Lui loads them while a script runs. lui-widgets-c draws with lui-graphics-c, so a program that uses both has one copy of the graphics code.
 
 The toolkit's headers need C++20.
 

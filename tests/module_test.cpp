@@ -330,34 +330,80 @@ TEST (Module, Math) {
 }
 
 #ifdef LUI_WIDGETS_C_LIBRARY
-// The widgets module, with lui-widgets-c loaded from where it's built,
-// used without a window
-TEST (Module, Widgets) {
-    if constexpr (! ffi::supported)
-        GTEST_SKIP();
-    std::ifstream file { std::filesystem::path (LUI_MODULES_DIR) / "widgets.lui" };
+namespace {
+
+// A module from modules/, with the library its extern block names replaced
+// by the one built here
+std::string module_loading (std::string_view module, std::string_view library, std::string_view path) {
+    std::ifstream file { std::filesystem::path (LUI_MODULES_DIR) / (std::string (module) + ".lui") };
     std::stringstream read;
     read << file.rdbuf();
-    std::string source            = read.str();
-    const std::string_view name   = "extern \"lui-widgets-c\"";
-    const auto at                 = source.find (name);
-    ASSERT_NE (at, std::string::npos);
-    source.replace (at, name.size(), "extern \"" LUI_WIDGETS_C_LIBRARY "\"");
+    std::string source     = read.str();
+    const std::string name = "extern \"" + std::string (library) + "\"";
+    const auto at          = source.find (name);
+    EXPECT_NE (at, std::string::npos);
+    if (at != std::string::npos)
+        source.replace (at, name.size(), "extern \"" + std::string (path) + "\"");
+    return source;
+}
 
+// Finds the graphics and widgets modules, loading the libraries built here
+void find_toolkit (State& state) {
+    impl (state).find_module = [] (const std::string& module) -> std::optional<std::string> {
+        if (module == "graphics")
+            return module_loading ("graphics", "lui-graphics-c", LUI_GRAPHICS_C_LIBRARY);
+        if (module == "widgets")
+            return module_loading ("widgets", "lui-widgets-c", LUI_WIDGETS_C_LIBRARY);
+        return std::nullopt;
+    };
+}
+
+} // namespace
+
+// The graphics module on its own: paths and colors need no window
+TEST (Module, Graphics) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
     std::ostringstream out;
     State state;
     state.set_output (out);
-    impl (state).find_module = [&source] (const std::string& module) -> std::optional<std::string> {
-        if (module == "widgets")
-            return source;
-        return std::nullopt;
-    };
+    find_toolkit (state);
     impl (state).run (R"(
+        import graphics
+
+        var p = graphics.path()
+        graphics.move_to (p, 0, 0)
+        graphics.line_to (p, 10, 10)
+        graphics.add_ellipse (p, 0, 0, 20, 10)
+        print (graphics.size (p) > 0)
+        graphics.clear (p)
+        print (graphics.size (p))
+        print (graphics.rgb (255, 128, 0) == 0xffff8000, graphics.rgba (0, 0, 0, 0))
+        print (graphics.top | graphics.left)
+    )");
+    state.collect();
+    EXPECT_EQ (out.str(), "true\n0\ntrue\t0\n9\n");
+}
+
+// The widgets module, used without a window
+TEST (Module, Widgets) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    find_toolkit (state);
+    impl (state).run (R"(
+        import graphics
         import widgets
 
         var resized = 0
         var pad = widgets.widget()
         widgets.on_resized (pad, function() resized += 1 end)
+        widgets.on_paint (pad, function (g: graphics.Graphics)
+            graphics.fill_rect (g, 0, 0, 10, 10)
+        end)
+        widgets.on_obstructed (pad, function (x: int, y: int): bool return x < 100 end)
         function add_button()
             var button = widgets.text_button ("Quit")
             widgets.add (pad, button)
@@ -365,7 +411,7 @@ TEST (Module, Widgets) {
         end
         add_button()
     )");
-    // pad keeps the function it was given, and the button added to it
+    // pad keeps the functions it was given, and the button added to it
     state.collect();
     impl (state).run (R"(
         widgets.set_size (pad, 320, 200)

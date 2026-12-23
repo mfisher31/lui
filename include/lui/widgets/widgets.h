@@ -18,6 +18,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <lui/graphics/graphics.h>
+
 #if defined(_WIN32)
 #    if defined(LUI_WIDGETS_C_BUILDING)
 #        define LUI_WIDGETS_C_API __declspec(dllexport)
@@ -34,8 +36,6 @@ extern "C" {
 
 typedef struct LuiMain LuiMain;
 typedef struct LuiWidget LuiWidget;
-typedef struct LuiGraphics LuiGraphics;
-typedef struct LuiPath LuiPath;
 
 /** A mouse event, in the coordinates of the widget it's given to. */
 typedef struct LuiEvent {
@@ -97,14 +97,17 @@ LUI_WIDGETS_C_API bool lui_widget_visible (const LuiWidget* widget);
 LUI_WIDGETS_C_API void lui_widget_show_all (LuiWidget* widget);
 LUI_WIDGETS_C_API void lui_widget_repaint (LuiWidget* widget);
 
-/** Called to draw a widget made with lui_widget_new. The graphics are only
-    good until it returns. */
+/** Called to draw a widget made with lui_widget_new, with the functions
+    of graphics.h. The graphics are only good until it returns. */
 typedef void (*LuiPaint) (void* data, LuiGraphics* g);
 /** Called with nothing but the user data: when a widget is resized, a
     button clicked, or a slider's value changed. */
 typedef void (*LuiNotify) (void* data);
 /** Called for a mouse event on a widget made with lui_widget_new. */
 typedef void (*LuiMouse) (void* data, const LuiEvent* event);
+/** Called to ask whether a widget made with lui_widget_new takes the
+    mouse's events at x and y, in its own coordinates. */
+typedef bool (*LuiObstructed) (void* data, int32_t x, int32_t y);
 
 LUI_WIDGETS_C_API void lui_widget_on_paint (LuiWidget* widget, LuiPaint paint, void* data);
 LUI_WIDGETS_C_API void lui_widget_on_resized (LuiWidget* widget, LuiNotify resized, void* data);
@@ -114,6 +117,9 @@ LUI_WIDGETS_C_API void lui_widget_on_drag (LuiWidget* widget, LuiMouse drag, voi
 LUI_WIDGETS_C_API void lui_widget_on_motion (LuiWidget* widget, LuiMouse motion, void* data);
 LUI_WIDGETS_C_API void lui_widget_on_enter (LuiWidget* widget, LuiMouse enter, void* data);
 LUI_WIDGETS_C_API void lui_widget_on_exit (LuiWidget* widget, LuiMouse exit, void* data);
+/** Without one, a widget takes the mouse's events only where a child it
+    shows covers them, so a widget that handles the mouse itself sets one. */
+LUI_WIDGETS_C_API void lui_widget_on_obstructed (LuiWidget* widget, LuiObstructed obstructed, void* data);
 
 /* Built-in widgets */
 
@@ -133,32 +139,6 @@ LUI_WIDGETS_C_API void lui_ranged_on_value_changed (LuiWidget* ranged, LuiNotify
 
 /** A box to type a line of text into. */
 LUI_WIDGETS_C_API LuiWidget* lui_entry_new (void);
-
-/* Drawing, with the graphics a paint callback is given. Colors are
-   0xAARRGGBB, and justify takes the flags of lui::graphics::Justify:
-   left 1, right 2, center 4, top 8, bottom 16, middle 32. */
-
-LUI_WIDGETS_C_API void lui_graphics_set_color (LuiGraphics* g, uint32_t argb);
-LUI_WIDGETS_C_API void lui_graphics_set_font_size (LuiGraphics* g, double height);
-LUI_WIDGETS_C_API void lui_graphics_set_line_width (LuiGraphics* g, double width);
-LUI_WIDGETS_C_API void lui_graphics_fill_rect (LuiGraphics* g, double x, double y, double width, double height);
-LUI_WIDGETS_C_API void lui_graphics_draw_rect (LuiGraphics* g, double x, double y, double width, double height);
-LUI_WIDGETS_C_API void lui_graphics_fill_rounded_rect (LuiGraphics* g, double x, double y, double width, double height, double corner);
-LUI_WIDGETS_C_API void lui_graphics_draw_rounded_rect (LuiGraphics* g, double x, double y, double width, double height, double corner);
-LUI_WIDGETS_C_API void lui_graphics_draw_text (LuiGraphics* g, const char* text, double x, double y, double width, double height, uint32_t justify);
-LUI_WIDGETS_C_API void lui_graphics_fill_path (LuiGraphics* g, const LuiPath* path);
-LUI_WIDGETS_C_API void lui_graphics_stroke_path (LuiGraphics* g, const LuiPath* path);
-
-/* Paths */
-
-LUI_WIDGETS_C_API LuiPath* lui_path_new (void);
-LUI_WIDGETS_C_API void lui_path_free (LuiPath* path);
-LUI_WIDGETS_C_API void lui_path_clear (LuiPath* path);
-LUI_WIDGETS_C_API void lui_path_move_to (LuiPath* path, double x, double y);
-LUI_WIDGETS_C_API void lui_path_line_to (LuiPath* path, double x, double y);
-LUI_WIDGETS_C_API void lui_path_quad_to (LuiPath* path, double x1, double y1, double x2, double y2);
-LUI_WIDGETS_C_API void lui_path_close (LuiPath* path);
-LUI_WIDGETS_C_API void lui_path_add_ellipse (LuiPath* path, double x, double y, double width, double height);
 
 #ifdef __cplusplus
 } /* extern "C" */

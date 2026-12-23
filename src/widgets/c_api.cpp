@@ -10,7 +10,6 @@
 #include <unordered_set>
 
 #include <lui/graphics/graphics.hpp>
-#include <lui/graphics/path.hpp>
 #include <lui/widgets/button.hpp>
 #include <lui/widgets/dial.hpp>
 #include <lui/widgets/entry.hpp>
@@ -53,9 +52,6 @@ std::unordered_map<Widget*, LuiMain*> shown_in;
 Widget* widget_of (LuiWidget* widget) { return reinterpret_cast<Widget*> (widget); }
 const Widget* widget_of (const LuiWidget* widget) { return reinterpret_cast<const Widget*> (widget); }
 LuiWidget* handle_of (Widget* widget) { return reinterpret_cast<LuiWidget*> (widget); }
-Graphics& graphics_of (LuiGraphics* g) { return *reinterpret_cast<Graphics*> (g); }
-Path& path_of (LuiPath* path) { return *reinterpret_cast<Path*> (path); }
-const Path& path_of (const LuiPath* path) { return *reinterpret_cast<const Path*> (path); }
 
 std::unique_ptr<Backend> backend_named (std::string_view name) {
 #if defined(__APPLE__)
@@ -97,6 +93,15 @@ public:
     Callback<LuiPaint> on_paint;
     Callback<LuiNotify> on_resized;
     Callback<LuiMouse> on_pressed, on_released, on_drag, on_motion, on_enter, on_exit;
+
+    Callback<LuiObstructed> on_obstructed;
+
+    // Asks the script, if it's said, and the toolkit's default if it hasn't
+    bool obstructed (int x, int y) override {
+        if (on_obstructed)
+            return on_obstructed.function (on_obstructed.data, x, y);
+        return Widget::obstructed (x, y);
+    }
 
 protected:
     void paint (Graphics& g) override {
@@ -210,6 +215,7 @@ void lui_widget_on_drag (LuiWidget* widget, LuiMouse drag, void* data) { set_cal
 void lui_widget_on_motion (LuiWidget* widget, LuiMouse motion, void* data) { set_callback (widget, &ScriptWidget::on_motion, motion, data); }
 void lui_widget_on_enter (LuiWidget* widget, LuiMouse enter, void* data) { set_callback (widget, &ScriptWidget::on_enter, enter, data); }
 void lui_widget_on_exit (LuiWidget* widget, LuiMouse exit, void* data) { set_callback (widget, &ScriptWidget::on_exit, exit, data); }
+void lui_widget_on_obstructed (LuiWidget* widget, LuiObstructed obstructed, void* data) { set_callback (widget, &ScriptWidget::on_obstructed, obstructed, data); }
 
 LuiWidget* lui_text_button_new (const char* text) { return handle_of (new TextButton (text != nullptr ? text : "")); }
 
@@ -255,41 +261,5 @@ void lui_ranged_on_value_changed (LuiWidget* ranged, LuiNotify changed, void* da
 }
 
 LuiWidget* lui_entry_new (void) { return handle_of (new Entry()); }
-
-void lui_graphics_set_color (LuiGraphics* g, uint32_t argb) { graphics_of (g).set_color (Color (argb)); }
-void lui_graphics_set_font_size (LuiGraphics* g, double height) { graphics_of (g).set_font (height); }
-void lui_graphics_set_line_width (LuiGraphics* g, double width) { graphics_of (g).context().set_line_width (width); }
-
-void lui_graphics_fill_rect (LuiGraphics* g, double x, double y, double width, double height) {
-    graphics_of (g).fill_rect (Rectangle<float> { float (x), float (y), float (width), float (height) });
-}
-
-void lui_graphics_draw_rect (LuiGraphics* g, double x, double y, double width, double height) {
-    graphics_of (g).draw_rect (Rectangle<float> { float (x), float (y), float (width), float (height) });
-}
-
-void lui_graphics_fill_rounded_rect (LuiGraphics* g, double x, double y, double width, double height, double corner) {
-    graphics_of (g).fill_rounded_rect (Rectangle<float> { float (x), float (y), float (width), float (height) }, float (corner));
-}
-
-void lui_graphics_draw_rounded_rect (LuiGraphics* g, double x, double y, double width, double height, double corner) {
-    graphics_of (g).draw_rounded_rect (Rectangle<float> { float (x), float (y), float (width), float (height) }, float (corner));
-}
-
-void lui_graphics_draw_text (LuiGraphics* g, const char* text, double x, double y, double width, double height, uint32_t justify) {
-    graphics_of (g).draw_text (text != nullptr ? text : "", Rectangle<float> { float (x), float (y), float (width), float (height) }, Justify (static_cast<uint8_t> (justify)));
-}
-
-void lui_graphics_fill_path (LuiGraphics* g, const LuiPath* path) { graphics_of (g).fill_path (path_of (path)); }
-void lui_graphics_stroke_path (LuiGraphics* g, const LuiPath* path) { graphics_of (g).stroke_path (path_of (path)); }
-
-LuiPath* lui_path_new (void) { return reinterpret_cast<LuiPath*> (new Path()); }
-void lui_path_free (LuiPath* path) { delete reinterpret_cast<Path*> (path); }
-void lui_path_clear (LuiPath* path) { path_of (path).clear(); }
-void lui_path_move_to (LuiPath* path, double x, double y) { path_of (path).move_to (float (x), float (y)); }
-void lui_path_line_to (LuiPath* path, double x, double y) { path_of (path).line_to (float (x), float (y)); }
-void lui_path_quad_to (LuiPath* path, double x1, double y1, double x2, double y2) { path_of (path).quad_to (float (x1), float (y1), float (x2), float (y2)); }
-void lui_path_close (LuiPath* path) { path_of (path).close_path(); }
-void lui_path_add_ellipse (LuiPath* path, double x, double y, double width, double height) { path_of (path).add_ellipse (float (x), float (y), float (width), float (height)); }
 
 } // extern "C"

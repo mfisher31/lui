@@ -2110,19 +2110,31 @@ std::optional<std::string> command_output (const std::string& command) {
     return printed;
 }
 
-// The arguments that link a library, for clang++
-std::string link_flags (const std::string& library) {
+// The arguments that link the libraries, for clang++. The ones pkg-config
+// knows are asked for in one call, which names a library they share, such
+// as one each requires, only once.
+std::string link_flags (std::span<const std::string> libraries) {
     namespace fs = std::filesystem;
-    if (ffi::is_path (library)) {
-        const auto file = fs::absolute (library);
-        return std::format ("{} -Wl,-rpath,{}", quoted (file), quoted (file.parent_path()));
+    std::string links;
+    std::string known;
+    for (const auto& library : libraries) {
+        if (ffi::is_path (library)) {
+            const auto file = fs::absolute (library);
+            links += std::format (" {} -Wl,-rpath,{}", quoted (file), quoted (file.parent_path()));
+        } else if (command_output ("pkg-config --exists " + quoted (fs::path (library)) + " 2>/dev/null")) {
+            known += " " + quoted (fs::path (library));
+        } else {
+            links += " -l" + quoted (fs::path (library));
+        }
     }
-    if (auto flags = command_output ("pkg-config --libs " + quoted (fs::path (library)) + " 2>/dev/null")) {
+    if (known.empty())
+        return links;
+    if (auto flags = command_output ("pkg-config --libs" + known + " 2>/dev/null")) {
         while (! flags->empty() && std::isspace (static_cast<unsigned char> (flags->back())))
             flags->pop_back();
-        return *flags;
+        links += " " + *flags;
     }
-    return "-l" + quoted (fs::path (library));
+    return links;
 }
 
 } // namespace
@@ -2156,15 +2168,13 @@ void build_binary (const std::string& ir, const std::filesystem::path& output, s
     std::ofstream (ir_file) << ir;
     std::ofstream (runtime_file) << runtime_source;
 
-    std::string links;
-    for (const auto& library : libraries)
-        links += " " + link_flags (library);
-    const auto command = std::format ("clang++ -std=c++20 -O2 -Wno-override-module -o {} {} {}{}",
+    const std::string links = link_flags (libraries);
+    const auto command      = std::format ("clang++ -std=c++20 -O2 -Wno-override-module -o {} {} {}{}",
                                       quoted (output),
                                       quoted (ir_file),
                                       quoted (runtime_file),
                                       links);
-    const int status   = std::system (command.c_str());
+    const int status        = std::system (command.c_str());
     fs::remove_all (dir);
     if (status != 0)
         throw std::runtime_error ("clang++ couldn't build " + output.string());

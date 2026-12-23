@@ -1,0 +1,62 @@
+// SPDX-FileCopyrightText: 2026 Michael Fisher
+// SPDX-License-Identifier: ISC
+
+#include <lui/graphics/graphics.h>
+
+#include <lui/graphics/graphics.hpp>
+#include <lui/graphics/path.hpp>
+
+using namespace lui::graphics;
+
+namespace {
+
+Graphics& graphics_of (LuiGraphics* g) { return *reinterpret_cast<Graphics*> (g); }
+Path& path_of (LuiPath* path) { return *reinterpret_cast<Path*> (path); }
+const Path& path_of (const LuiPath* path) { return *reinterpret_cast<const Path*> (path); }
+
+Rectangle<float> rect_of (double x, double y, double width, double height) {
+    return { float (x), float (y), float (width), float (height) };
+}
+
+} // namespace
+
+extern "C" {
+
+void lui_graphics_set_color (LuiGraphics* g, uint32_t argb) { graphics_of (g).set_color (Color (argb)); }
+void lui_graphics_set_font_size (LuiGraphics* g, double height) { graphics_of (g).set_font (height); }
+void lui_graphics_set_line_width (LuiGraphics* g, double width) { graphics_of (g).context().set_line_width (width); }
+
+void lui_graphics_fill_rect (LuiGraphics* g, double x, double y, double width, double height) {
+    graphics_of (g).fill_rect (rect_of (x, y, width, height));
+}
+
+void lui_graphics_draw_rect (LuiGraphics* g, double x, double y, double width, double height) {
+    graphics_of (g).draw_rect (rect_of (x, y, width, height));
+}
+
+void lui_graphics_fill_rounded_rect (LuiGraphics* g, double x, double y, double width, double height, double corner) {
+    graphics_of (g).fill_rounded_rect (rect_of (x, y, width, height), float (corner));
+}
+
+void lui_graphics_draw_rounded_rect (LuiGraphics* g, double x, double y, double width, double height, double corner) {
+    graphics_of (g).draw_rounded_rect (rect_of (x, y, width, height), float (corner));
+}
+
+void lui_graphics_draw_text (LuiGraphics* g, const char* text, double x, double y, double width, double height, uint32_t justify) {
+    graphics_of (g).draw_text (text != nullptr ? text : "", rect_of (x, y, width, height), Justify (static_cast<uint8_t> (justify)));
+}
+
+void lui_graphics_fill_path (LuiGraphics* g, const LuiPath* path) { graphics_of (g).fill_path (path_of (path)); }
+void lui_graphics_stroke_path (LuiGraphics* g, const LuiPath* path) { graphics_of (g).stroke_path (path_of (path)); }
+
+LuiPath* lui_path_new (void) { return reinterpret_cast<LuiPath*> (new Path()); }
+void lui_path_free (LuiPath* path) { delete reinterpret_cast<Path*> (path); }
+void lui_path_clear (LuiPath* path) { path_of (path).clear(); }
+int32_t lui_path_size (const LuiPath* path) { return static_cast<int32_t> (path_of (path).data().size()); }
+void lui_path_move_to (LuiPath* path, double x, double y) { path_of (path).move_to (float (x), float (y)); }
+void lui_path_line_to (LuiPath* path, double x, double y) { path_of (path).line_to (float (x), float (y)); }
+void lui_path_quad_to (LuiPath* path, double x1, double y1, double x2, double y2) { path_of (path).quad_to (float (x1), float (y1), float (x2), float (y2)); }
+void lui_path_close (LuiPath* path) { path_of (path).close_path(); }
+void lui_path_add_ellipse (LuiPath* path, double x, double y, double width, double height) { path_of (path).add_ellipse (float (x), float (y), float (width), float (height)); }
+
+} // extern "C"

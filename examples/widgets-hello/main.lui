@@ -6,6 +6,7 @@
 #
 #     build/lui examples/widgets-hello/main.lui
 
+import graphics
 import widgets
 
 var main = widgets.main()
@@ -14,14 +15,19 @@ var main = widgets.main()
 var clicks = 0
 var pad = widgets.widget()
 
-widgets.on_paint (pad, function (g: widgets.Graphics)
+widgets.on_paint (pad, function (g: graphics.Graphics)
     var w = widgets.width (pad)
     var h = widgets.height (pad)
-    widgets.set_color (g, 0xff202830)
-    widgets.fill_rect (g, 0, 0, w, h)
-    widgets.set_color (g, 0xffffffff)
-    widgets.set_font_size (g, 24)
-    widgets.draw_text (g, "Clicked " .. clicks .. " times", 0, 0, w, h, widgets.center | widgets.middle)
+    graphics.set_color (g, graphics.rgb (32, 40, 48))
+    graphics.fill_rect (g, 0, 0, w, h)
+    graphics.set_color (g, graphics.rgb (255, 255, 255))
+    graphics.set_font_size (g, 24)
+    graphics.draw_text (g, "Clicked " .. clicks .. " times", 0, 0, w, h, graphics.center | graphics.middle)
+end)
+
+# The pad takes clicks anywhere on it, not only over its children
+widgets.on_obstructed (pad, function (x: int, y: int): bool
+    return true
 end)
 
 widgets.on_pressed (pad, function (event: widgets.Event*)
@@ -41,6 +47,7 @@ widgets.on_resized (pad, function()
 end)
 
 widgets.show_all (pad)
+widgets.set_visible (pad, true)
 widgets.set_size (pad, 320, 200)
 widgets.elevate (main, pad)
 widgets.run (main)
