@@ -1,0 +1,306 @@
+# Classes and Interfaces
+
+## What It's For
+
+Lui has records, which hold named values, and functions, which can be stored in them. A script can already build something that acts like an object out of those: a record of functions that share variables they capture. The widgets module works that way. It has two costs:
+
+- **Every object carries its own functions.** Making a hundred widgets makes a hundred copies of each handler's closure.
+- **Nothing ties the functions to the data.** A handler reaches its widget's state only through the variables it happened to capture, so the state is hard to see from outside the function, and a record's type can't name itself, so a widget can't keep its children as a `[Widget]`.
+
+This plan adds **classes**, which declare a kind of object's data and its functions together, and **interfaces**, which name a set of functions that different kinds of objects can provide. It answers the "Methods and `self`" question in [](../reference/open-questions.md).
+
+## Terms
+
+- A **class** is a type that declares **fields**, the values each of its objects holds, and **methods**, the functions that work on those objects.
+- An **object**, or **instance**, is one value of a class. Every object of a class has the same fields, each with its own value, and shares the class's methods.
+- Inside a method, **`self`** is the object the method was called on.
+- A class can **extend** another class, its **base class**. The new class is a **subclass**. It has all of its base's fields and methods, and adds its own.
+- A subclass **overrides** a method when it writes its own version of a method its base has.
+- An **interface** is a list of methods, with their parameter and result types. An object **satisfies** an interface when its class has every method on the list.
+
+## A Class
+
+A class lists its fields, each with a type and a starting value, and its methods:
+
+```
+class Counter
+    count: int = 0
+    step: int = 1
+
+    function bump()
+        self.count = self.count + self.step
+    end
+
+    function value(): int
+        return self.count
+    end
+end
+```
+
+Calling the class's name makes an object. Then a method is called on the object with a `.`, and `self` inside the method is that object:
+
+```
+var c = Counter()
+c.bump()
+c.bump()
+print (c.value())    # 2
+```
+
+A class is a type, so it can be a parameter's or a variable's type: `function reset (c: Counter)`. Unlike a record type, a class is matched by its name, not by its fields. A record with fields `count` and `step` isn't a `Counter`. That's what lets a class name itself, as in a field `children: [Node]` or a method `function add (child: Node)`: the checker knows what `Node` is before it reads the fields.
+
+### Making an Object
+
+When the starting values aren't enough, a class has an `init` method. Calling the class's name passes its arguments to `init`, after every field has its starting value:
+
+```
+class Voice
+    freq: double = 440
+    gain: double = 1
+
+    function init (freq: double)
+        self.freq = freq
+    end
+end
+
+var v = Voice (220)
+```
+
+A class without `init` is made with no arguments.
+
+### How It's Stored
+
+An object is made on the heap, and the garbage collector frees it, the same as a table. Its fields are at positions fixed when the program is checked, so reading `self.count` is one load: no lookup by name. The methods are stored once per class, in its **method table**, and every object points to its class's table.
+
+So calling a method never allocates. Audio code can call methods on objects it was given, as long as it doesn't make new ones while it processes sound.
+
+## Class Hierarchies
+
+### Extending a Class
+
+A class extends at most one other class, named after a `:`:
+
+```
+class Shape
+    x: double = 0
+    y: double = 0
+
+    function area(): double
+        return 0
+    end
+end
+
+class Circle : Shape
+    radius: double = 1
+
+    override function area(): double
+        return 3.14159 * self.radius * self.radius
+    end
+end
+```
+
+A `Circle` has `x`, `y` and `radius`. Its base's fields come first, at the same positions they have in a `Shape`, and its own fields follow. That's why code written for a `Shape` can read a `Circle`'s `x`: it's in the same place.
+
+Only single inheritance: a class with two bases would have two sets of fields that both want to come first, and two versions of any method both bases have. Interfaces, below, cover what a second base would be used for.
+
+### Overriding
+
+A subclass's method table starts as a copy of its base's. Each method the subclass overrides replaces one entry, and each new method adds one. A call such as `s.area()` looks up `area` at a position fixed when the program is checked, in the table of the object's own class. So for a `Circle` stored in a `Shape` variable, `s.area()` runs `Circle`'s version.
+
+An overriding method is marked `override`, and the checker holds it to two rules:
+
+- Its parameter and result types are the same as the base's method.
+- A method marked `override` that has no method of the same name in a base is an error, and so is a method with a base's name that isn't marked `override`.
+
+The second rule catches two mistakes: a typo, such as `aera`, that would quietly add a new method instead of replacing one, and adding a method to a base class that some subclass already has by accident.
+
+### Calling the Base's Version
+
+`super.area()` calls the base class's version of a method directly, without the method table. An override often does its own work and then the base's:
+
+```
+override function paint (g: graphics.Graphics)
+    super.paint (g)
+    graphics.draw_text (g, "on top", 0, 0, 100, 20, graphics.left)
+end
+```
+
+### Making a Subclass's Object
+
+Making a subclass's object sets every field to its starting value, base fields first, then runs `init`. When the base has an `init`, the subclass's `init` calls `super.init (...)` as its first statement, so the base's fields are set up before the subclass's code uses them. If the subclass has no `init`, it takes its base's parameters and passes them on.
+
+### Subclasses as Their Base
+
+A `Circle` can be used anywhere a `Shape` is expected: passed to a parameter, stored in a variable, kept in a `[Shape]`. Going the other way needs a check while the program runs, since a `Shape` might not be a `Circle`. `s as Circle` gives a `Circle?`: the object, if it's a `Circle` or a subclass of one, or `nil` if it isn't:
+
+```
+var c = s as Circle
+if c != nil then
+    print (c.radius)
+end
+```
+
+## Interfaces
+
+### Why Interfaces
+
+Two ways of organizing code depend on something like interfaces:
+
+- **Dependency inversion.** Code that holds a program's rules shouldn't depend on the details around it, such as files, audio devices or windows. So the inner code declares what it needs as an interface, and the outer code provides an object that satisfies it. The inner code can then be built, read and tested without the details.
+- **Seams.** Testing code that wasn't written to be tested means replacing something it calls, such as a real audio device, with a stand-in that records what happened. A **seam** is a place where that replacement can be made without editing the code under test. The common ways to make one are to extract an interface from the class being replaced and have the code take that interface, and to pass the dependency to `init` instead of making it inside.
+
+Lui already has a small seam: a parameter with a function type. A function that takes `read: () -> double` can be handed a real sensor's function or a fake one. Interfaces extend that to a group of methods, and let an object be passed as itself instead of as separate functions that capture it.
+
+### Satisfying by Shape
+
+An interface lists methods:
+
+```
+interface Clock
+    function now(): double
+end
+```
+
+A class satisfies an interface when it has methods with the same names and types. It doesn't have to name the interface. This class satisfies `Clock` without saying so:
+
+```
+class SystemClock
+    function now(): double
+        return time()
+    end
+end
+
+class FakeClock
+    t: double = 0
+
+    function now(): double
+        return self.t
+    end
+end
+```
+
+Code that needs the time takes a `Clock`, and its tests pass a `FakeClock`:
+
+```
+class Metronome
+    clock: Clock
+    last: double = 0
+
+    function init (clock: Clock)
+        self.clock = clock
+    end
+
+    function due (interval: double): bool
+        return self.clock.now() - self.last >= interval
+    end
+end
+```
+
+Matching by shape is what makes interfaces useful for code that's already written. To put a seam in front of a class, a script declares an interface listing the methods it uses, and nothing in the class changes. That works for a class in another module, and for a class over a C++ type that the script can't edit at all. The inner code owns the interface, as dependency inversion asks, and the outer class never imports it.
+
+A class can still name the interfaces it means to satisfy, after its base: `class SystemClock : Clock`, or `class Circle : Shape, Drawable`. Then a missing or mistyped method is reported at the class, instead of where an object is first passed as the interface. Naming interfaces doesn't change what satisfies them.
+
+Interfaces match by shape, like record types, while classes match by name. A class's name says what an object is. An interface says only what it can do, so any object that can do it fits.
+
+### Calling Through an Interface
+
+A value of an interface type holds the object and a small table for that interface, so calling a method through it allocates nothing. The table is made when the program is checked, once for each class and interface used together. Each entry is the position of the method in the class's method table, so a subclass's override is found the same way as for a call through the class.
+
+An interface value is never `nil` unless its type is optional, `Clock?`.
+
+## Classes Over C++ Types
+
+The toolkit's widgets are C++ classes. A script's widget class should extend `Widget` the same way it extends a Lui class, and the `widgets` module can do that without anything special in the compiler.
+
+1. **The module's `Widget` is a Lui class.** It holds the C handle, `handle: Handle`, and its methods call the C functions.
+2. **Its `init` hands C its methods.** It makes the C++ object, a `ScriptWidget`, and sets each handler, such as `paint`, to a function that calls `self.paint (g)`. That call goes through the method table, so it runs whichever version the object's class has.
+3. **Its own methods call the C++ defaults.** `Widget`'s `obstructed` calls a C function that runs `lui::widgets::Widget::obstructed`, so a subclass that doesn't override it gets the toolkit's behavior, and one that does can still call `super.obstructed (x, y)`.
+
+```
+import graphics
+import widgets
+
+class Pad : widgets.Widget
+    clicks: int = 0
+
+    override function paint (g: graphics.Graphics)
+        graphics.set_color (g, graphics.rgb (32, 40, 48))
+        graphics.fill_rect (g, 0, 0, self.width(), self.height())
+    end
+
+    override function obstructed (x: int, y: int): bool
+        return true
+    end
+
+    override function pressed (event: widgets.Event)
+        self.clicks = self.clicks + 1
+        self.repaint()
+    end
+end
+```
+
+The module sets a handler only for the methods a class overrides, so a widget doesn't call into Lui for events its class leaves to the toolkit (see Widgets under Performance).
+
+The C side needs one addition: a function per C++ virtual that runs the toolkit's own version, such as `lui_widget_base_obstructed`, for step 3.
+
+## Performance
+
+Speed comes first in this design: a feature that makes every program slower to make some programs easier to write is left out. Each rule below is decided, and each one is checked with a benchmark when its step is built.
+
+### Objects
+
+An object is laid out the way a record is in compiled code (see How Values Are Stored in [](../reference/static-types.md)): its fields one after another at fixed positions, an `int` or a `double` stored as the number itself, and a `bool` as one byte. Before the fields is one pointer, to the class's method table. So:
+
+- **Reading a field is one load,** at a position the checker worked out. Nothing is looked up by name, and nothing checks the field's type.
+- **Making an object is one allocation,** however many methods its class has.
+- **The method tables aren't the collector's work.** A compiled program keeps them in read-only memory, and the collector traces only an object's fields.
+
+### Direct Calls
+
+A call through a method table is **indirect**: the program loads the method's address, then jumps to it. That costs little by itself, but it hides the method from the C++ compiler, which can't **inline** it, copying the method's body into the caller so the call costs nothing and the two can be optimized together. In an audio loop that runs for every sample, inlining is often most of the speed.
+
+So a call is **direct** whenever the method it runs is known before the program runs. A compiled program is built whole: every module it imports is in the same binary, so the compiler sees every class there is. It calls a method directly when:
+
+- no class extends the object's class, or none of those that do overrides the method;
+- the call is `super.paint (g)`, which always names one method;
+- the object's exact class is known where the call is, such as just after it's made.
+
+That needs no keyword: a class nobody extends gets direct calls without saying so. Only a call that could really run more than one method goes through the table.
+
+The interpreter can't see the whole program, since a host or the console can run another program later that adds a subclass. It always calls through the table, which is cheap next to the rest of what a tree-walking interpreter does.
+
+### Interface Calls
+
+A call through an interface looks up the method's position in the interface's table, then calls through the object's method table, so it takes one more load than a class's call. An interface value is two pointers, the object and the interface's table, and is passed in two registers like any pair of pointers.
+
+The compiler makes these direct too. When only one class in the program is ever used as a given interface, every call through that interface runs that class's methods, so they're called directly and can be inlined. That's the usual case for a seam: the shipped program uses the real class, and only the tests' program has a second, fake one. So a seam costs nothing in the program that ships.
+
+### Converting to a Subclass
+
+`s as Circle` has to find out whether `s` is a `Circle` or a subclass of one. Each class keeps an array of its bases, its base's base and so on up to the top, with its own depth in the hierarchy. The check reads the object's class's array at `Circle`'s depth and compares it with `Circle`. That's one load and two comparisons however deep the hierarchy is.
+
+### Widgets
+
+A call from C++ into Lui costs more than a call within Lui, and the toolkit sends a widget an event for every mouse movement. So the `widgets` module sets a handler on the C++ object only for the methods the object's class overrides. A widget that doesn't override `motion` never crosses into Lui when the mouse moves over it, and the toolkit's own version runs in C++. The checker already knows which methods each class overrides, so asking costs nothing while the program runs; how the module asks is decided in step 5.
+
+### Realtime Code
+
+Calling a method, through a class or an interface, never allocates, and neither does `super` or `as`. Making an object does allocate, the same as making a table. So audio code makes its objects ahead of time and only calls their methods while it processes sound.
+
+## Still Open
+
+- **Records as interface values.** Whether a record whose fields are functions can satisfy an interface. A test could then fake a `Clock` with `{ now = function(): double return 0.5 end }`, without a class. The record's functions have no `self`, so a call through the interface would need a second way to dispatch.
+- **Methods without a body.** A base class that leaves some methods for subclasses to write, which can't be made on its own. Interfaces cover most of the same uses.
+- **Private fields and methods.** Whether a class can hide fields from code outside it, and whether that's per class or per module, as `export` is now.
+- **Fields added later.** A class's fields are fixed by its declaration. Whether an object can be given new fields while the program runs, as a table can.
+- **Objects that don't allocate.** An object that never outlives the function that makes it could be stored in that function's frame, the way a fixed-size array is, so audio code could make one while it processes sound. That needs the compiler to prove the object isn't kept anywhere, or a rule like the fixed-size array's.
+- **Records and `self`.** Whether a function stored in a record ever gets a `self`, or records stay data with plain functions, and methods are only for classes.
+
+## Steps
+
+Each step is built in the interpreter and in compiled programs, with tests, docs and benchmarks, before the next starts. The benchmarks compare against a plain function call: a direct method call costs the same as one, and a call through a table costs no more than calling a closure does now. Each new keyword (`class`, `self`, `override`, `super`, `interface`, `as`) goes into the Pygments lexer in `docs/conf.py` and the VSCode grammar along with the code.
+
+1. **Classes:** fields with starting values, methods, `self`, calling the class's name, `init`, and a class naming itself.
+2. **Extending a class:** fields stacked after the base's, method tables, `override` and its checks, `super`, `init` calling `super.init`, and direct calls in compiled programs.
+3. **`as`:** a checked conversion from a class to its subclass, with each class's array of bases.
+4. **Interfaces:** matching by shape, interface values and their tables, direct calls for an interface only one class is used as, and classes naming the interfaces they mean to satisfy.
+5. **Widgets as classes:** the `widgets` module's `Widget` and built-ins become classes, `lui-widgets-c` gets the functions that run the toolkit's own versions, and the hello example and [](../widgets/scripts.md) are rewritten with them. Children become a `[Widget]`.

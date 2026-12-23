@@ -54,7 +54,7 @@ A record type can't name itself (see [](../reference/open-questions.md)), so a `
 
 ## Classes
 
-A widget is now a record of functions that handle its events: its **handlers**, set with `on_paint`, `on_pressed` and the rest. Once Lui has methods and classes (see [](../reference/open-questions.md)), a class could stand for a kind of widget, with its methods as its handlers. That would be written as a class, and work as the records do now: making one sets each method as the handler of the same name. So nothing under the module changes.
+A widget is now a record of functions that handle its events: its **handlers**, set with `on_paint`, `on_pressed` and the rest. [](classes.md) plans classes for Lui, and how the `widgets` module's `Widget` becomes one: a script's widget is then a subclass, its methods are its handlers, and nothing under the module changes.
 
 ## Platforms
 

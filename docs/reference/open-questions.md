@@ -17,7 +17,7 @@
   - a separate call syntax, `c:add (5)`, which passes `c` as the first argument
   - a hidden `self` in every function written into a table field
   - a `method` keyword: `method (n) ... end` gets a hidden `self`, the value before the `.` in the call, and `function` never does. Calling a method without an object is an error
-  - a class type: its fields and methods are declared up front, so an instance stores its fields at fixed positions, and all instances share the methods. Also whether fields can be added later, and whether classes can inherit
+  - a class type: its fields and methods are declared up front, so an instance stores its fields at fixed positions, and all instances share the methods. Also whether fields can be added later, and whether classes can inherit. [](../plans/classes.md) plans this choice, with single inheritance and interfaces
 - **Increments as expressions:** whether `++i` is allowed, and whether `i++` and `++i` have a value (the old and the new one). A newline doesn't end a statement, so with values, `x = y` followed by `++i` on the next line reads as `x = y++` unless `++` has to be on the same line as its variable
 - **Counting loops:** the form of a loop that counts, and whether its end is included:
   - `for i = 0, n do ... end`, with a rule for whether `n` is included
