@@ -93,6 +93,7 @@ struct Token {
         kw_self,
         kw_super,
         kw_override,
+        kw_interface,
 
         end,
         error

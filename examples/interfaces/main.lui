@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# An example of interfaces: a voice that renders samples into a Sink, which
+# is anything with a write method. The voice doesn't know what it writes to:
+# a Recorder keeps every sample, as a test would, a Meter keeps the loudest,
+# and a Split sends each sample on to two other sinks. Run it from the top
+# of the repository with:
+#     build/lui examples/interfaces/main.lui
+# See docs/reference/interfaces.md.
+
+interface Sink
+    function write (sample: double)
+end
+
+# Keeps every sample. Naming Sink after ':' has the checker make sure the
+# class has its method.
+class Recorder : Sink
+    samples: [double] = {}
+
+    function write (sample: double)
+        self.samples[len (self.samples)] = sample
+    end
+end
+
+# Keeps the loudest sample. It doesn't name Sink, but satisfies it all the
+# same, since it has a write method of the same type.
+class Meter
+    peak: double = 0
+
+    function write (sample: double)
+        var level = sample
+        if level < 0 then level = -level end
+        if level > self.peak then self.peak = level end
+    end
+end
+
+# Sends each sample to two sinks. Its fields have no starting value, since
+# an interface has none, so init sets them first.
+class Split
+    left: Sink
+    right: Sink
+
+    function init (left: Sink, right: Sink)
+        self.left = left
+        self.right = right
+    end
+
+    function write (sample: double)
+        self.left.write (sample)
+        self.right.write (sample)
+    end
+end
+
+# A square wave that fades out, written to whatever sink it's given
+class Voice
+    out: Sink
+    level: double = 1
+
+    function init (out: Sink)
+        self.out = out
+    end
+
+    function render (count: int)
+        var i = 0
+        while i < count do
+            var sign = if i % 2 == 0 then 1.0 else -1.0
+            self.out.write (sign * self.level)
+            self.level *= 0.5
+            i += 1
+        end
+    end
+end
+
+var recorder = Recorder()
+var meter = Meter()
+Voice (Split (recorder, meter)).render (6)
+
+var i = 0
+while i < len (recorder.samples) do
+    print ("sample", i, recorder.samples[i])
+    i += 1
+end
+print ("peak", meter.peak)
+
+# A Sink can be converted back to its class with as
+var sinks: [Sink] = { recorder, meter }
+var j = 0
+while j < len (sinks) do
+    var r = sinks[j] as Recorder
+    print ("sink", j, "is a recorder:", r != nil)
+    j += 1
+end

@@ -405,6 +405,47 @@ TEST (Resolver, ABaseClassIsResolvedAsAType) {
     EXPECT_EQ (class_at (from, 1).base->name, "shapes.Shape");
 }
 
+// An interface's name is a type with its module's name, in its signatures
+// too, and other files use it through import or from ... import
+TEST (Resolver, AnInterfaceHasItsModulesName) {
+    Loaded loaded;
+    auto timing = Parser::syntax ("export type Tick = int export interface Clock function now(): Tick function sub(): Clock end interface Hidden end", strings);
+    loaded.load ("timing", timing);
+    const auto& clock = std::get<InterfaceDecl> (timing[1]->node);
+    EXPECT_EQ (clock.name, "timing.Clock");
+    EXPECT_EQ (clock.methods[0].type.items[0].name, "timing.Tick");
+    EXPECT_EQ (clock.methods[1].type.items[0].name, "timing.Clock");
+
+    resolver::Imports imports;
+    auto through = Parser::syntax ("import timing class Fake : timing.Clock end function f (c: timing.Clock) end", strings);
+    resolver::resolve (through, imports, loaded.context);
+    EXPECT_EQ (class_at (through, 1).base->name, "timing.Clock");
+
+    auto from = Parser::syntax ("from timing import Clock class Fake : Base, Clock end", strings);
+    resolver::resolve (from, imports, loaded.context);
+    ASSERT_EQ (class_at (from, 1).interfaces.size(), 1u);
+    EXPECT_EQ (class_at (from, 1).interfaces[0].name, "timing.Clock");
+}
+
+TEST (Resolver, InterfaceErrors) {
+    Loaded loaded;
+    auto timing = Parser::syntax ("export interface Clock function now(): double end interface Hidden end", strings);
+    loaded.load ("timing", timing);
+    const auto error = [&] (const char* source) {
+        resolver::Imports imports;
+        auto program = Parser::syntax (source, strings);
+        try {
+            resolver::resolve (program, imports, loaded.context);
+        } catch (const std::runtime_error& e) {
+            return std::string (e.what());
+        }
+        return std::string();
+    };
+    EXPECT_EQ (error ("from timing import Clock interface Clock end"), "error:1:26 'Clock' is already imported");
+    EXPECT_EQ (error ("from timing import Hidden"), "error:1:20 module timing doesn't export 'Hidden'");
+    EXPECT_EQ (error ("import timing var c = timing.Clock"), "error:1:29 'Clock' is a type in module timing, not a value");
+}
+
 TEST (Resolver, AsResolvesItsClass) {
     Loaded loaded;
     auto shapes = Parser::syntax ("export class Shape end export class Circle : Shape end function f (s: Shape): bool return s as Circle != nil end", strings);

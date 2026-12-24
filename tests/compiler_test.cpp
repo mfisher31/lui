@@ -997,6 +997,139 @@ TEST (Compiler, AsConvertsToAModulesClass) {
     )" } });
 }
 
+// A field without a starting value is zero until init sets it, which it
+// does before anything reads it
+TEST (Compiler, InitSetsFieldsWithoutStartingValues) {
+    EXPECT_SAME (R"(
+        class Node
+            name: string
+            parent: Node?
+            children: [Node] = {}
+            function init (name: string, parent: Node?)
+                self.name = name
+                self.parent = parent
+                if parent != nil then parent.children[len (parent.children)] = self end
+            end
+        end
+        class Leaf : Node
+            weight: double
+            count: int
+            function init (name: string, parent: Node, weight: int)
+                super.init (name, parent)
+                self.weight = weight
+                self.count = 7
+            end
+        end
+        var root = Node ("root", nil)
+        var i = 0
+        while i < 50 do
+            var leaf = Leaf ("leaf" .. i, root, i)
+            i += 1
+        end
+        var last = root.children[49] as Leaf
+        if last != nil then print (last.name, last.weight, last.count, last.parent == root) end
+        print (root.name, len (root.children))
+    )");
+}
+
+namespace {
+    const std::string clocks = R"(
+        interface Clock
+            function now(): double
+            function at (beats: int): double
+        end
+        interface Timer
+            function at (beats: int): double
+            function now(): double
+        end
+        class Steady
+            function now(): double return 1 end
+            function at (beats: int): double return beats * 0.5 end
+        end
+        class Faster : Steady
+            override function at (beats: int): double return beats * 0.25 end
+        end
+        class Fake : Clock
+            t: double
+            function init (t: double) self.t = t end
+            function at (beats: int): double return self.t + beats end
+            function now(): double return self.t end
+        end
+        class Wall
+            hour: int = 3
+        end
+    )";
+}
+
+// An interface's value is the object, and a call through it runs the
+// method of the object's own class
+TEST (Compiler, Interfaces) {
+    EXPECT_SAME (clocks + R"(
+        class Metronome
+            clock: Clock
+            last: double = 0
+            function init (clock: Clock) self.clock = clock end
+            function due (interval: double): bool return self.clock.now() - self.last >= interval end
+        end
+        var all: [Clock] = { Steady(), Faster(), Fake (0.5), Steady() }
+        var total = 0.0
+        var i = 0
+        while i < len (all) do
+            total += all[i].at (4)
+            print (all[i].now(), all[i] as Fake != nil, all[i] as Faster != nil, all[i] as Wall != nil, all[i] == all[0])
+            i += 1
+        end
+        var named: [string: Clock] = { ["fake"] = Fake (2) }
+        var found = named["fake"]
+        if found != nil then print (found.now()) end
+        var maybe: Clock? = nil
+        print (maybe == nil, maybe as Fake)
+        maybe = Faster()
+        var timer: Timer = all[2]
+        print (total, timer.at (1), Metronome (Fake (2)).due (1), Metronome (Steady()).due (2), maybe != nil)
+        print (all[2] == all[2] as Fake, all[1] == all[2] as Fake, timer == all[2])
+    )");
+}
+
+TEST (Compiler, AModulesInterface) {
+    EXPECT_SAME (R"(
+        import timing
+        class Fake function now(): double return 0.5 end end
+        var c: timing.Clock = Fake()
+        print (timing.twice (c), timing.twice (timing.system()), c.now())
+    )",
+                 Modules { { "timing", R"(
+        export interface Clock
+            function now(): double
+        end
+        export function twice (c: Clock): double return c.now() * 2 end
+        class System
+            function now(): double return 10 end
+        end
+        export function system(): Clock return System() end
+    )" } });
+}
+
+// The methods interfaces list come first in each method table, in the same
+// places in every class's, and a call through an interface is direct when
+// only one method can run
+TEST (Compiler, InterfaceCallsAreDirectWhenOnlyOneMethodCanRun) {
+    State state;
+    give_modules (state, {});
+    const std::string ir = ir_of (state, clocks + "function f (c: Clock): double return c.now() + c.at (1) end");
+    EXPECT_NE (ir.find ("@lui.table.Steady = internal constant [6 x ptr] [ptr @lui.table.Steady, ptr inttoptr (i64 0 to ptr), ptr @lui.m.Steady.at, ptr @lui.m.Steady.now, ptr @lui.m.Steady.now, ptr @lui.m.Steady.at]"), std::string::npos);
+    EXPECT_EQ (ir.find ("@lui.table.Wall"), std::string::npos);
+    // Three classes run their own at, so it's found in the table; now is
+    // Steady's or Fake's
+    EXPECT_NE (ir.find ("call double %"), std::string::npos);
+
+    State one;
+    give_modules (one, {});
+    const std::string direct = ir_of (one, "interface Clock function now(): double end class Steady function now(): double return 1 end end function f (c: Clock): double return c.now() end");
+    EXPECT_NE (direct.find ("call double @lui.m.Steady.now("), std::string::npos);
+    EXPECT_EQ (direct.find ("call double %"), std::string::npos);
+}
+
 TEST (Compiler, Records) {
     EXPECT_SAME (R"(
         type Voice = { freq: double, gain: double, name: string, on: bool, pan: double? }

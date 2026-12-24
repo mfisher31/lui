@@ -37,7 +37,7 @@ class LuiLexer(RegexLexer):
             (r"0[xX][0-9a-fA-F]+", token.Number.Hex),
             (r"\d+\.(?!\.)\d*|\.\d+", token.Number.Float),
             (r"\d+", token.Number.Integer),
-            (r"(var|function|type|export|extern|struct|class|override)\b", token.Keyword.Declaration),
+            (r"(var|function|type|export|extern|struct|class|override|interface)\b", token.Keyword.Declaration),
             (r"(self|super)\b", token.Name.Builtin.Pseudo),
             (r"(import|from|as)\b", token.Keyword.Namespace),
             (r"(if|then|elseif|else|end|while|do|for|break|continue|return)\b", token.Keyword),

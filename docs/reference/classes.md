@@ -43,7 +43,7 @@ Step by step, `Counter()`:
 
 Every object gets its own starting values. They're worked out again for each object, so a field `notes: [int] = {}` starts as a new, empty array in every object, and changing one object's array leaves the others alone.
 
-Every field needs a starting value. That way an object never has a field without a value, not even for a moment.
+A field can leave out its starting value when `init`, described below, sets it instead. Either way, code never sees an object with a field that has no value.
 
 ## Calling Methods
 
@@ -113,6 +113,34 @@ The rules for `init`:
 - A class without `init` is made with no arguments, as in `Counter()`.
 - `init` returns no value. Calling the class's name always gives the new object.
 - `init` only runs when an object is made. Calling `v.init (110)` is an error, so every object is set up exactly once.
+
+## Fields Set by Init
+
+Some fields have no sensible starting value: the value only exists once it's passed to the class. Such a field is written without `=` and a value, and `init` sets it:
+
+```
+class Track
+    name: string
+    gain: double = 1
+
+    function init (name: string)
+        self.name = name
+    end
+end
+
+var t = Track ("drums")
+print (t.name, t.gain)    # drums	1.0
+```
+
+Until `init` sets `name`, the object isn't complete, so the checker holds `init` to a rule: it starts by setting each field without a starting value, with `self.name = value`, before it does anything else with `self`. Only `super.init (...)` can come before those, in a class that extends another. The value can use `init`'s parameters, globals and functions, but not `self`, since `self` is the object that's still incomplete.
+
+These are errors:
+
+- a class with a field without a starting value, but no `init` of its own;
+- an `init` that reads a field, calls a method, passes `self` somewhere or makes a function that keeps `self`, before it has set every field without a starting value;
+- setting such a field only inside an `if`, since then it might not be set.
+
+A field whose type is an interface usually needs this: an interface has no value to start with, as [](interfaces.md) explains.
 
 ## A Class Is a Type
 
@@ -346,6 +374,10 @@ A class can extend a class from a module, as in `class Square : shapes.Shape`. A
 
 See [](modules.md).
 
+## Interfaces
+
+An **interface** lists methods without bodies, and any object whose class has those methods can be used as one. See [](interfaces.md).
+
 ## How Objects Are Stored
 
 An object is kept on the heap and freed by the garbage collector, the same as a table. In a compiled program its fields are stored one after another at fixed positions, as a record's are, so reading `self.count` is one load from memory, without looking the name up.
@@ -354,6 +386,8 @@ An object of a class that extends another, or that another class extends, also s
 
 The method table also lists the class's bases, nearest first, and how deep the class is in its hierarchy. `as` reads those: to check for a `Circle`, it reads the entry at `Circle`'s depth, which is in the same place in every class's table.
 
-A compiled program is built whole, so the compiler sees every class in it. It uses the method table only for a call that could really run more than one version. A method that no subclass overrides, such as `describe` above, is called directly, the same as a function. So is every `super` call. A class that no other class extends, and that extends none, has no method table at all, and its objects hold only their fields.
+A class that can be used as an interface has a method table too, with the interfaces' methods in it. See [](interfaces.md).
+
+A compiled program is built whole, so the compiler sees every class in it. It uses the method table only for a call that could really run more than one version. A method that no subclass overrides, such as `describe` above, is called directly, the same as a function. So is every `super` call. A class that no other class extends, that extends none and that can't be used as an interface has no method table at all, and its objects hold only their fields.
 
 Calling a method never allocates. Making an object allocates, the same as making a table does. So audio code makes its objects ahead of time and only calls their methods while it processes sound.

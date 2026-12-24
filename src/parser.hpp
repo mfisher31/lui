@@ -107,6 +107,7 @@ private:
     ExprPtr expression();
     ExprPtr binary (int min_precedence);
     ExprPtr conditional();
+    StmtPtr interface_declaration();
     ExprPtr unary();
     ExprPtr conversion();
     ExprPtr call();

@@ -1,0 +1,9 @@
+sample	0	1.0
+sample	1	-0.5
+sample	2	0.25
+sample	3	-0.125
+sample	4	0.0625
+sample	5	-0.03125
+peak	1.0
+sink	0	is a recorder:	true
+sink	1	is a recorder:	false

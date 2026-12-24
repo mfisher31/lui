@@ -10,6 +10,7 @@ statements
 types
 static-types
 classes
+interfaces
 modules
 math
 c-functions

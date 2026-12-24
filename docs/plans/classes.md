@@ -212,7 +212,7 @@ Interfaces match by shape, like record types, while classes match by name. A cla
 
 ### Calling Through an Interface
 
-A value of an interface type holds the object and a small table for that interface, so calling a method through it allocates nothing. The table is made when the program is checked, once for each class and interface used together. Each entry is the position of the method in the class's method table, so a subclass's override is found the same way as for a call through the class.
+A value of an interface type is the object itself, so using an object as an interface costs nothing, and calling a method through it allocates nothing. Each method an interface lists, by name and type, has one place for the whole program at the start of every method table, which holds the class's own method, override included, or null. So interfaces with the same methods share places, and either can stand in for the other.
 
 An interface value is never `nil` unless its type is optional, `Clock?`.
 
@@ -279,9 +279,9 @@ The interpreter can't see the whole program, since a host or the console can run
 
 ### Interface Calls
 
-A call through an interface looks up the method's position in the interface's table, then calls through the object's method table, so it takes one more load than a class's call. An interface value is two pointers, the object and the interface's table, and is passed in two registers like any pair of pointers.
+A call through an interface reads the object's method table, then the code at the method's place, the same two loads as a call that can run an override. An interface value is one pointer, the object, so arrays, maps, optionals and the collector treat it as an object. A class that can be used as some interface in the program gets a method table for it, even outside any hierarchy, at the cost of one pointer in each of its objects and one entry in its table for each method interfaces list.
 
-The compiler makes these direct too. When only one class in the program is ever used as a given interface, every call through that interface runs that class's methods, so they're called directly and can be inlined. That's the usual case for a seam: the shipped program uses the real class, and only the tests' program has a second, fake one. So a seam costs nothing in the program that ships.
+The compiler makes these direct too. When every class in the program that can be used as a given interface runs the same code for a method, every call of it through that interface runs that code, so it's called directly and can be inlined. That's the usual case for a seam: the shipped program uses the real class, and only the tests' program has a second, fake one. So a seam costs nothing in the program that ships.
 
 ### Converting to a Subclass
 
@@ -311,5 +311,5 @@ Each step is built in the interpreter and in compiled programs, with tests, docs
 1. **Classes** (built): fields with starting values, methods, `self`, calling the class's name, `init`, and a class naming itself. See [](../reference/classes.md).
 2. **Extending a class** (built): fields stacked after the base's, method tables, `override` and its checks, `super`, `init` calling `super.init`, and direct calls in compiled programs. Only an object of a class in a hierarchy holds a method-table pointer, so a class that extends none and that none extends costs what it did in step 1. Direct calls come from the first two rules in Direct Calls; calling directly where the object's exact class is known is left for later.
 3. **`as`** (built): a checked conversion from a class to its subclass, with each class's array of bases. The bases and the depth are stored in the method table, just before the methods, so an object needs nothing more than the pointer it has. A class's own class, a base or an unrelated class is an error with `as`, and the value converted can be optional.
-4. **Interfaces:** matching by shape, interface values and their tables, direct calls for an interface only one class is used as, and classes naming the interfaces they mean to satisfy.
+4. **Interfaces** (built): matching by shape, interface values, direct calls when only one method can run, classes naming the interfaces they mean to satisfy, and `as` from an interface to a class. An interface's value is the object, with the interfaces' methods in each method table, instead of two pointers. A field can leave out its starting value when `init` sets it first, so a class can hold an interface. An interface doesn't include another's methods yet. See [](../reference/interfaces.md).
 5. **Widgets as classes:** the `widgets` module's `Widget` and built-ins become classes, `lui-widgets-c` gets the functions that run the toolkit's own versions, and the hello example and [](../widgets/scripts.md) are rewritten with them.

@@ -240,6 +240,16 @@ struct Call {
     // checker sees the object as
     mutable int32_t slot { -1 };
     mutable const ClassDecl* object_class { nullptr };
+
+    // For a call through an interface's value: which of the interface's
+    // methods, in its methods sorted by name (set by the type checker), or -1
+    mutable int32_t interface_method { -1 };
+
+    // For a call through an interface's value in the interpreter: the class
+    // of the last object it was called on, and that class's method, which
+    // is called again for the next object of the same class
+    mutable const ClassDecl* seen_class { nullptr };
+    mutable const Function* seen_method { nullptr };
 };
 
 // `value as Class`: the object if it's of the class or a subclass of it,
@@ -388,7 +398,7 @@ struct ClassDecl {
     struct Field {
         std::string name;
         TypeExpr type;
-        ExprPtr value; // its starting value, worked out for each object made
+        ExprPtr value; // its starting value, worked out for each object made, or null when init sets it
         SourceLocation where {};
         Value key {};                     // its name, as the string that keys it in an object
         mutable bool to_double { false }; // an int value is converted to double (set by the type checker)
@@ -400,7 +410,11 @@ struct ClassDecl {
         bool overrides { false }; // marked `override`: it replaces a base class's method
     };
     std::string name;
-    TypeExprPtr base {}; // the class it extends, after a ':', or null
+    // The class it extends and the interfaces it means to satisfy, named
+    // after a ':'. The parser keeps the first name as the base, and the
+    // type checker moves it to the interfaces if it names one.
+    mutable TypeExprPtr base {};
+    mutable std::vector<TypeExpr> interfaces;
     std::vector<Field> fields;
     std::vector<Method> methods;
     bool exported { false };              // `export class`: other files can use it
@@ -412,6 +426,7 @@ struct ClassDecl {
     mutable const ClassDecl* extends { nullptr };
     mutable const Function* init { nullptr };
     mutable std::vector<const Function*> table {};
+    mutable std::vector<std::string> table_names {}; // each method's name, at its place in the table
 
     // Set by the type checker once any class extends this one, in this
     // program or a later one; until then, every object seen as this class
@@ -419,7 +434,21 @@ struct ClassDecl {
     mutable bool extended { false };
 };
 
-using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt, TypeDecl, Import, Extern, ClassDecl>;
+// `interface Name ... end`: the methods an object needs to be used as one.
+// Any class with methods of the same names and types satisfies it.
+struct InterfaceDecl {
+    struct Method {
+        std::string name;
+        TypeExpr type; // a function type, without self
+        SourceLocation where {};
+    };
+    std::string name;
+    std::vector<Method> methods;
+    bool exported { false };              // `export interface`: other files can use it
+    mutable const Type* type { nullptr }; // the interface's type (set by the type checker)
+};
+
+using StmtNode = std::variant<If, For, Return, VarAssign, Assign, IndexAssign, IndexUpdate, While, Break, Continue, ExprStmt, TypeDecl, Import, Extern, ClassDecl, InterfaceDecl>;
 
 struct Stmt {
     StmtNode node;

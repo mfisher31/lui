@@ -64,6 +64,8 @@ public:
                     _top.values.insert (node->name);
                 else if (auto* node = std::get_if<TypeDecl> (&stmt->node))
                     _top.types.insert (node->name);
+                else if (auto* node = std::get_if<InterfaceDecl> (&stmt->node))
+                    _top.types.insert (node->name);
                 else if (auto* node = std::get_if<ClassDecl> (&stmt->node)) {
                     // A class's name is its type, and the value called to make one
                     _top.types.insert (node->name);
@@ -149,12 +151,27 @@ public:
         node.name = top_level_declaration (node.name, where);
         if (node.base != nullptr)
             type (*node.base);
+        for (auto& written : node.interfaces)
+            type (written);
         for (auto& field : node.fields) {
             type (field.type);
-            expression (*field.value);
+            if (field.value != nullptr)
+                expression (*field.value);
         }
         for (auto& method : node.methods)
             expression (*method.function);
+    }
+
+    // An interface's name is a type, as a class's is, but not a value:
+    // nothing makes an interface's object
+    void operator() (InterfaceDecl& node) {
+        const auto where = _where;
+        if (_top.imports.types.contains (node.name))
+            fail (where, "'" + node.name + "' is already imported");
+        for (auto& method : node.methods)
+            type (method.type);
+        if (in_module())
+            node.name = _top.module + "." + node.name;
     }
 
     void operator() (TypeDecl& node) {
@@ -366,6 +383,8 @@ private:
             fail (_where, "a module's names are used as module.name");
         const std::string name { literal->value.as_string()->view() };
         const auto it = module.values.find (name);
+        if (it == module.values.end() && module.types.contains (name))
+            fail (_where, "'" + name + "' is a type in module " + module.name + ", not a value");
         if (it == module.values.end())
             fail (_where, "module " + module.name + " doesn't export '" + name + "'");
         return it->second;
@@ -611,6 +630,8 @@ Module resolve_module (Program& program, const std::string& name, const Context&
         if (const auto* node = std::get_if<VarAssign> (&stmt->node); node && node->exported)
             module.values[node->name.substr (name.size() + 1)] = node->name;
         else if (const auto* node = std::get_if<TypeDecl> (&stmt->node); node && node->exported)
+            module.types[node->name.substr (name.size() + 1)] = node->name;
+        else if (const auto* node = std::get_if<InterfaceDecl> (&stmt->node); node && node->exported)
             module.types[node->name.substr (name.size() + 1)] = node->name;
         else if (const auto* node = std::get_if<ClassDecl> (&stmt->node); node && node->exported) {
             module.types[node->name.substr (name.size() + 1)]  = node->name;

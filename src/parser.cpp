@@ -63,6 +63,7 @@ struct ChildHeight {
     uint32_t operator() (const TypeDecl&) const { return 0; }
     uint32_t operator() (const Import&) const { return 0; }
     uint32_t operator() (const Extern&) const { return 0; }
+    uint32_t operator() (const InterfaceDecl&) const { return 0; }
     uint32_t operator() (const ClassDecl& c) const {
         uint32_t h = 0;
         for (const auto& field : c.fields)
@@ -385,6 +386,9 @@ StmtPtr Parser::statement_node() {
     if (_current.type == Token::kw_class)
         return class_declaration();
 
+    if (_current.type == Token::kw_interface)
+        return interface_declaration();
+
     if (_current.type == Token::kw_if)
         return if_statement();
 
@@ -580,6 +584,10 @@ StmtPtr Parser::class_declaration() {
     if (_current.type == Token::colon) {
         advance();
         node.base = std::make_unique<TypeExpr> (type_expression());
+        while (_current.type == Token::comma) {
+            advance();
+            node.interfaces.push_back (type_expression());
+        }
     }
     _has_base = node.base != nullptr;
     while (_current.type != Token::kw_end) {
@@ -612,12 +620,57 @@ StmtPtr Parser::class_declaration() {
         advance();
         expect (Token::colon, "':' and a type after the field name");
         TypeExpr type = type_expression();
-        expect (Token::assign, "'=' and a starting value after the field's type: every field has one, as in count: int = 0");
+        ExprPtr value;
+        if (_current.type == Token::assign) {
+            advance();
+            value = expression();
+        }
         const Value key { _strings.intern_fixed (name) };
-        node.fields.push_back ({ std::move (name), std::move (type), expression(), location (at), key });
+        node.fields.push_back ({ std::move (name), std::move (type), std::move (value), location (at), key });
     }
     advance();
     return make_stmt<ClassDecl> (std::move (node));
+}
+
+// interface Name (function name (param: type, ...): result)* end. Each
+// method is only its signature: a class that satisfies the interface
+// writes the body.
+StmtPtr Parser::interface_declaration() {
+    if (_blocks > 1)
+        fail ("'interface' only at the top level of a file");
+    advance();
+    InterfaceDecl node;
+    node.name = expect (Token::identifier, "an interface name").lexeme;
+    while (_current.type != Token::kw_end) {
+        const uint32_t at = _current.position;
+        if (_current.type != Token::kw_function)
+            error ("'function' or 'end' in an interface: it lists methods without bodies, as in function now(): double");
+        advance();
+        std::string name { expect (Token::identifier, "a method name").lexeme };
+        expect (Token::lparen, "'(' after the method's name");
+        TypeExpr type;
+        type.kind  = TypeExpr::function;
+        type.where = location (at);
+        if (_current.type != Token::rparen) {
+            while (true) {
+                expect (Token::identifier, "a parameter name");
+                expect (Token::colon, "':' and the parameter's type: an interface gives every parameter's type");
+                type.items.push_back (type_expression());
+                if (_current.type != Token::comma)
+                    break;
+                advance();
+            }
+        }
+        expect (Token::rparen, "')' after the parameters");
+        if (_current.type == Token::colon) {
+            advance();
+            type.items.push_back (type_expression());
+            type.has_result = true;
+        }
+        node.methods.push_back ({ std::move (name), std::move (type), location (at) });
+    }
+    advance();
+    return make_stmt<InterfaceDecl> (std::move (node));
 }
 
 // A module's name: names joined by dots, such as filters.biquad
@@ -636,12 +689,14 @@ StmtPtr Parser::export_statement() {
     if (_blocks > 1)
         fail ("'export' only at the top level of a file");
     advance();
-    if (_current.type != Token::kw_var && _current.type != Token::kw_function && _current.type != Token::kw_type && _current.type != Token::kw_class)
-        error ("'var', 'function', 'type' or 'class' after 'export'");
+    if (_current.type != Token::kw_var && _current.type != Token::kw_function && _current.type != Token::kw_type && _current.type != Token::kw_class && _current.type != Token::kw_interface)
+        error ("'var', 'function', 'type', 'class' or 'interface' after 'export'");
     auto stmt = statement_node();
     if (auto* var = std::get_if<VarAssign> (&stmt->node))
         var->exported = true;
     else if (auto* node = std::get_if<ClassDecl> (&stmt->node))
+        node->exported = true;
+    else if (auto* node = std::get_if<InterfaceDecl> (&stmt->node))
         node->exported = true;
     else
         std::get<TypeDecl> (stmt->node).exported = true;

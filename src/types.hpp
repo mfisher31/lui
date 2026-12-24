@@ -25,28 +25,30 @@ using TypeRef = const Type*;
 
 struct Type {
     enum Kind : uint8_t {
-        none,     // what a call to a function that returns no value gives: not a value at all
-        nil,      // the type of the literal `nil`, which only an optional can hold
-        boolean,  // bool
-        integer,  // int
-        real,     // double
-        string,   // string
-        optional, // T?: items[0] is T
-        array,    // [T]: items[0] is T, and storage how its elements are stored
-        fixed,    // [T, N]: the same, with length N, stored in its variable
-        map,      // [K: V]: items[0] is K and items[1] is V
-        record,   // { a: A, b: B }: fields sorted by name, with their types in items;
-                  // with a name, a record type that names itself, which only it matches
-        function, // (A, B) -> R: the parameters in items, and the result
-        builtin,  // a built-in function the checker knows by name, such as print
-        opaque,   // a pointer from C that Lui code passes around but never looks inside, declared with `type` in an extern block;
-                  // or with items[0] a struct, S*: a pointer to one, whose fields are read and written through it;
-                  // or with a result, a C function's address: its parameters in items and how C takes each in c_fields,
-                  // and how C gives its result in storage
-        c_struct, // a struct declared with `struct` in an extern block, stored in its variable: fields as for record,
-                  // with how C stores each in c_fields and where in offsets
-        object    // an object of the class `name`: its fields in the order they're written, with their types in items,
-                  // the class it extends's fields first
+        none,      // what a call to a function that returns no value gives: not a value at all
+        nil,       // the type of the literal `nil`, which only an optional can hold
+        boolean,   // bool
+        integer,   // int
+        real,      // double
+        string,    // string
+        optional,  // T?: items[0] is T
+        array,     // [T]: items[0] is T, and storage how its elements are stored
+        fixed,     // [T, N]: the same, with length N, stored in its variable
+        map,       // [K: V]: items[0] is K and items[1] is V
+        record,    // { a: A, b: B }: fields sorted by name, with their types in items;
+                   // with a name, a record type that names itself, which only it matches
+        function,  // (A, B) -> R: the parameters in items, and the result
+        builtin,   // a built-in function the checker knows by name, such as print
+        opaque,    // a pointer from C that Lui code passes around but never looks inside, declared with `type` in an extern block;
+                   // or with items[0] a struct, S*: a pointer to one, whose fields are read and written through it;
+                   // or with a result, a C function's address: its parameters in items and how C takes each in c_fields,
+                   // and how C gives its result in storage
+        c_struct,  // a struct declared with `struct` in an extern block, stored in its variable: fields as for record,
+                   // with how C stores each in c_fields and where in offsets
+        object,    // an object of the class `name`: its fields in the order they're written, with their types in items,
+                   // the class it extends's fields first
+        interface_ // the interface `name`, which any object with its methods can be used as; named with a _, since
+                   // `interface` is a macro in some of Windows' headers
     };
 
     Kind kind;
@@ -63,6 +65,12 @@ struct Type {
     std::vector<std::size_t> offsets {};
     bool complete { true };      // false for a named record, a struct or a class whose fields aren't filled in yet
     TypeRef extends { nullptr }; // for object: the class it extends, or null
+
+    // For object: every method but init its objects have, in the order of
+    // its method table; for interface_: its methods, sorted by name. Each
+    // type is the method's as code calling it sees it, without self.
+    std::vector<std::string> methods {};
+    std::vector<TypeRef> method_types {};
 
     bool is_number() const noexcept { return kind == integer || kind == real; }
 
@@ -205,6 +213,42 @@ public:
         type.complete = true;
     }
 
+    /** Sets the methods of a class define_class filled in: each one's name
+        and its type without self, in the order of its method table. */
+    void define_methods (TypeRef object, std::vector<std::pair<std::string, TypeRef>> methods) {
+        Type& type = declared (object, Type::object, "class ");
+        type.methods.clear();
+        type.method_types.clear();
+        for (auto& [name, method] : methods) {
+            type.methods.push_back (std::move (name));
+            type.method_types.push_back (method);
+        }
+    }
+
+    /** The interface named `name`, with no methods yet: their signatures
+        can then name it. define_interface fills them in. Each name is one
+        type, but two interfaces with the same methods can each be used as
+        the other. */
+    TypeRef declare_interface (std::string name) {
+        Type type { Type::interface_, {}, {}, nullptr, std::move (name) };
+        type.complete = false;
+        return make (std::move (type));
+    }
+
+    /** Fills in the methods of an interface declare_interface made, in
+        any order: they're sorted by name. */
+    void define_interface (TypeRef interface, std::vector<std::pair<std::string, TypeRef>> methods) {
+        Type& type = declared (interface, Type::interface_, "interface ");
+        std::ranges::sort (methods, {}, &std::pair<std::string, TypeRef>::first);
+        type.methods.clear();
+        type.method_types.clear();
+        for (auto& [name, method] : methods) {
+            type.methods.push_back (std::move (name));
+            type.method_types.push_back (method);
+        }
+        type.complete = true;
+    }
+
     /** A function type. `result` is none() for a function that returns no value. */
     TypeRef function (std::vector<TypeRef> params, TypeRef result) {
         return make ({ Type::function, std::move (params), {}, result });
@@ -321,6 +365,7 @@ public:
             case Type::opaque:
             case Type::c_struct:
             case Type::object:
+            case Type::interface_:
                 return type->name;
         }
         return {};
@@ -348,14 +393,16 @@ private:
             key = "record " + type.name;
         else if (type.kind == Type::object)
             key = "class " + type.name;
+        else if (type.kind == Type::interface_)
+            key = "interface " + type.name;
         auto [it, added] = _types.try_emplace (std::move (key));
         if (added)
             it->second = std::make_unique<Type> (std::move (type));
         return it->second.get();
     }
 
-    // A named record, a struct or a class a declare function made. Filling in its
-    // fields is the only change a type ever has, and it's done before any
+    // A named record, a struct, a class or an interface a declare function
+    // made. Filling in its fields or methods is the only change a type ever has, and it's done before any
     // kept name refers to the type.
     Type& declared (TypeRef type, Type::Kind kind, const char* prefix) {
         const auto it = _types.find (prefix + type->name);

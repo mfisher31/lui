@@ -70,6 +70,16 @@ namespace {
             end
             export function doubled (s: Shape): double return s.area() * 2 end
         )" },
+        { "timing", R"(
+            export interface Clock
+                function now(): double
+            end
+            export function twice (c: Clock): double return c.now() * 2 end
+            class System
+                function now(): double return 10 end
+            end
+            export function system(): Clock return System() end
+        )" },
         { "counters", R"(
             var made = 0
             export class Counter
@@ -154,6 +164,14 @@ TEST (Module, AClassCanExtendAModulesClass) {
     EXPECT_EQ (run ("import geometry class Square : geometry.Shape side: double = 3 override function area(): double return self.side * self.x end end print (geometry.doubled (Square()), geometry.doubled (geometry.Shape()))"),
                "6.0\t0.0\n");
     EXPECT_EQ (run ("from geometry import Shape, doubled class Square : Shape override function area(): double return super.area() + 5 end end var s: Shape = Square() print (doubled (s))"), "10.0\n");
+}
+
+// A module's interface can be satisfied by a class in the file that
+// imports it, and the module's own code calls that class's methods
+TEST (Module, AModulesInterface) {
+    EXPECT_EQ (run ("import timing class Fake function now(): double return 0.5 end end var c: timing.Clock = Fake() print (timing.twice (c), timing.twice (timing.system()), c.now())"),
+               "1.0\t20.0\t0.5\n");
+    EXPECT_EQ (run ("from timing import Clock, twice class Fake : Clock function now(): double return 3 end end print (twice (Fake()))"), "6.0\n");
 }
 
 TEST (Module, AModuleRunsOnceAndIsShared) {

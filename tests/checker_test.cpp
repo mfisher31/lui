@@ -502,8 +502,8 @@ TEST (Checker, AsConvertsToASubclass) {
 }
 
 TEST (Checker, AsErrors) {
-    EXPECT_EQ (run (shapes + "function f (x: int) var c = x as Circle end"), "error:15:35 'as' converts an object to a subclass of its class, not an int\n");
-    EXPECT_EQ (run (shapes + "function f (x: { x: double }) var c = x as Circle end"), "error:15:45 'as' converts an object to a subclass of its class, not a value of type { x: double }\n");
+    EXPECT_EQ (run (shapes + "function f (x: int) var c = x as Circle end"), "error:15:35 'as' converts an object, or an interface's value, to a class, not an int\n");
+    EXPECT_EQ (run (shapes + "function f (x: { x: double }) var c = x as Circle end"), "error:15:45 'as' converts an object, or an interface's value, to a class, not a value of type { x: double }\n");
     EXPECT_EQ (run (shapes + "function f (s: Shape) var c = s as int end"), "error:15:40 'as' converts to a class, not an int\n");
     EXPECT_EQ (run (shapes + "function f (s: Shape) var c = s as Circle? end"), "error:15:40 'as' converts to a class, not a Circle?\n");
     EXPECT_EQ (run (shapes + "function f (c: Circle) var s = c as Shape end"), "error:15:38 a Circle is always a Shape, so 'as' isn't needed: a Circle can be used wherever a Shape is expected\n");
@@ -511,6 +511,131 @@ TEST (Checker, AsErrors) {
     EXPECT_EQ (run (shapes + "function f (c: Circle) var s = c as Square end"), "error:15:38 a Circle is never a Square, since Square doesn't extend Circle, so 'as' would always give nil\n");
     EXPECT_EQ (run (shapes + "function f (s: Shape) var c: Circle = s as Circle end"), "error:15:45 'c' is a Circle, so it can't hold a Circle?: it might be nil, so check that it isn't first\n");
     EXPECT_EQ (run (shapes + "function f (s: Shape) var c = s as Missing end"), "error:15:40 unknown type 'Missing'\n");
+}
+
+namespace {
+    const std::string clocks = R"(
+        interface Clock
+            function now(): double
+            function at (beats: int): double
+        end
+        class Steady
+            function now(): double return 1 end
+            function at (beats: int): double return beats * 0.5 end
+            function reset() end
+        end
+        class Faster : Steady
+            override function at (beats: int): double return beats * 0.25 end
+        end
+        class Wall
+            function now(): int return 0 end
+            function at (beats: int): double return 0 end
+        end
+    )";
+}
+
+// A class satisfies an interface when it has each of its methods, its own
+// or inherited, with the same name and type, without naming the interface
+TEST (Checker, AClassSatisfiesAnInterfaceByItsMethods) {
+    EXPECT_EQ (run (clocks + "function f (c: Clock): double return c.now() + c.at (2) end function g() var a = f (Steady()) var b = f (Faster()) end"), "");
+    EXPECT_EQ (run (clocks + "var c: Clock? = nil c = Faster() var all: [Clock] = { Steady(), Faster() }"), "");
+    EXPECT_EQ (run (clocks + "var c: Clock = Wall()"), "error:18:24 'c' is a Clock, so it can't hold a Wall: Wall's method now is () -> int, and Clock's is () -> double\n");
+    EXPECT_EQ (run (clocks + "var c: Clock = { now = function(): double return 1 end }"), "error:18:20 'c' is a Clock, so it can't hold a value of type { now: () -> double }: only an object of a class can be used as an interface\n");
+    EXPECT_EQ (run (clocks + "var c: Steady = Faster() var d: Clock = c"), "");
+    EXPECT_EQ (run (clocks + "function f (c: Clock, s: Steady, w: Wall?): bool return c == s and s != c end"), "");
+    EXPECT_EQ (run (clocks + "function f (c: Clock, w: Wall): bool return c == w end"), "error:18:51 '==' compares values of the same type, not a Clock and a Wall\n");
+}
+
+TEST (Checker, CallsThroughAnInterface) {
+    State state;
+    auto& s = impl (state);
+    s.run (clocks);
+    const auto type = [&] (const char* source) { return TypeTable::describe (checker::check (*Parser::parse_expression (source, s.strings()), s.types, s.type_globals)); };
+    EXPECT_EQ (type ("function (c: Clock): double return c.at (4) end"), "(Clock) -> double");
+    EXPECT_EQ (run (clocks + "function f (c: Clock) c.at (1.5) end"), "error:18:33 argument 1 of 'at' must be an int, not a double\n");
+    EXPECT_EQ (run (clocks + "function f (c: Clock) c.reset() end"), "error:18:29 Clock has no method 'reset'\n");
+    EXPECT_EQ (run (clocks + "function f (c: Clock) var g = c.now end"), "error:18:37 'now' is a method of Clock: it can only be called, not used as a value\n");
+    EXPECT_EQ (run (clocks + "function f (c: Clock): double return c.speed end"), "error:18:44 Clock has no method 'speed': an interface has methods, and no fields\n");
+    EXPECT_EQ (run (clocks + "function f (c: Clock) c.speed = 1 end"), "error:18:29 Clock has no method 'speed': an interface has methods, and no fields\n");
+    EXPECT_EQ (run (clocks + "function f (c: Clock?): double return c.now() end"), "error:18:43 a Clock? can't be indexed: it might be nil, so check that it isn't first\n");
+}
+
+// Two interfaces with the same methods can each be used as the other; one
+// with more methods can't be used as one with fewer. An interface can name
+// itself.
+TEST (Checker, InterfacesMatchByTheirMethods) {
+    EXPECT_EQ (run (clocks + "interface Timer function at (beats: int): double function now(): double end function f (c: Clock): Timer return c end"), "");
+    EXPECT_EQ (run (clocks + "interface Now function now(): double end function f (c: Clock): Now return c end"), "error:18:80 'f' returns a Now, not a Clock: an interface can only be used as another with exactly the same methods\n");
+    EXPECT_EQ (run ("interface Node function next(): Node? end class Leaf function next(): Node? return nil end end var n: Node = Leaf()"), "");
+    EXPECT_EQ (run ({ clocks, "function f (c: Clock): double return c.now() end var a: Clock = Faster() var b = f" }), "");
+}
+
+// A class can name the interfaces it means to satisfy after its base
+TEST (Checker, AClassCanNameItsInterfaces) {
+    EXPECT_EQ (run (clocks + "class Tick : Clock function now(): double return 0 end function at (beats: int): double return 0 end end"), "");
+    EXPECT_EQ (run (clocks + "class Tick : Steady, Clock end var c: Clock = Tick()"), "");
+    EXPECT_EQ (run (clocks + "class Tick : Clock function now(): double return 0 end end"), "error:18:18 Tick names Clock, so it has to have its method at, which is (int) -> double\n");
+    EXPECT_EQ (run (clocks + "class Tick : Clock function now(): int return 0 end function at (beats: int): double return 0 end end"), "error:18:18 Tick names Clock, so its method now has to be () -> double, not () -> int\n");
+    EXPECT_EQ (run (clocks + "class Tick : Clock, Steady end"), "error:18:18 Tick names Clock, so it has to have its method at, which is (int) -> double\n");
+    EXPECT_EQ (run (clocks + "class Tick : Steady, int end"), "error:18:26 a class names the class it extends and interfaces after ':', not an int\n");
+    EXPECT_EQ (run (clocks + "class Tick : Clock function now(): double return super.now() end function at (beats: int): double return 0 end end"), "error:18:63 Tick doesn't extend a class, so there's no super to call: the names after its ':' are interfaces\n");
+}
+
+// A field without a starting value is set at the top of its class's own
+// init, after super.init (...), by self.name = value with a value that
+// doesn't use self
+TEST (Checker, InitSetsFieldsWithoutStartingValues) {
+    EXPECT_EQ (run (clocks + R"(
+        class Metronome
+            clock: Clock
+            name: string
+            last: double = 0
+            function init (clock: Clock, name: string)
+                self.clock = clock
+                self.name = name .. "!"
+                self.last = self.clock.now()
+            end
+        end
+        class Base
+            x: int
+            function init (x: int) self.x = x end
+        end
+        class Sub : Base
+            y: int
+            function init() super.init (1) self.y = 2 end
+        end
+        class Same : Base
+            z: int = 0
+        end
+        function g() var a = Same (3) var b = Sub() var m = Metronome (Steady(), "m") end
+    )"),
+               "");
+}
+
+TEST (Checker, FieldsWithoutStartingValuesErrors) {
+    EXPECT_EQ (run ("class C x: int end"), "error:1:9 the field 'x' has no starting value, so C needs an init that sets it first, as in self.x = x\n");
+    EXPECT_EQ (run ("class B function init() end end class C : B x: int end"), "error:1:45 the field 'x' has no starting value, so C needs an init that sets it first, as in self.x = x\n");
+    EXPECT_EQ (run ("class C x: int y: int function init() self.x = 1 end end"), "error:1:23 C's init has to set the field 'y' before it uses self any other way, since it has no starting value: start init with self.y = ...\n");
+    EXPECT_EQ (run ("class C x: int function init() print (self) self.x = 1 end end"), "error:1:32 C's init has to set the field 'x' before it uses self any other way, since it has no starting value: start init with self.x = ...\n");
+    EXPECT_EQ (run ("class C x: int y: int = 0 function init() self.x = self.y end end"), "error:1:43 C's init has to set the field 'x' before it uses self any other way, since it has no starting value: start init with self.x = ...\n");
+    EXPECT_EQ (run ("class C x: int function init (b: bool) if b then self.x = 1 end end end"), "error:1:40 C's init has to set the field 'x' before it uses self any other way, since it has no starting value: start init with self.x = ...\n");
+    EXPECT_EQ (run ("class C x: () -> () function init() self.x = function() print (self) end end end"), "error:1:37 C's init has to set the field 'x' before it uses self any other way, since it has no starting value: start init with self.x = ...\n");
+    EXPECT_EQ (run ("class C x: int function init() self.x += 1 end end"), "error:1:32 C's init has to set the field 'x' before it uses self any other way, since it has no starting value: start init with self.x = ...\n");
+    EXPECT_EQ (run ("class B x: int function init() self.x = 1 end end class C : B y: int function init() self.y = 1 super.init() end end"), "error:1:70 C's init has to call super.init (...) first, so B's fields are set up before it uses them\n");
+}
+
+TEST (Checker, InterfaceErrors) {
+    EXPECT_EQ (run ("interface I function init() end"), "error:1:13 an interface doesn't list init: an object is made by calling its class, and only then used as the interface\n");
+    EXPECT_EQ (run ("interface I function f() function f() end"), "error:1:26 the method 'f' is listed twice\n");
+    EXPECT_EQ (run ("class C end interface C end"), "error:1:1 'C' is an interface already, so it can't be declared again as a class\n");
+    EXPECT_EQ (run ("interface C end class C end"), "error:1:17 'C' is an interface already, so it can't be declared again as a class\n");
+    EXPECT_EQ (run ("interface I function f (x: Missing) end"), "error:1:28 unknown type 'Missing'\n");
+    EXPECT_EQ (run ({ "interface C end", "interface C end" }), "error:1:1 the interface 'C' is declared already, and an interface can only be declared once\n");
+    EXPECT_EQ (run ({ "class C end", "interface C end" }), "error:1:1 'C' is a class already, so it can't be declared again as an interface\n");
+    EXPECT_EQ (run (clocks + "function f (a: Clock, b: Clock): bool return a == b end"), "");
+    EXPECT_EQ (run (clocks + "function f (a: Clock): Steady? return a as Steady end"), "");
+    EXPECT_EQ (run (clocks + "function f (a: Clock?): Wall? return a as Wall end"), "");
+    EXPECT_EQ (run (clocks + "interface Now function now(): double end function f (a: Clock) var n = a as Now end"), "error:18:81 'as' converts to a class, not a Now\n");
 }
 
 // A class can extend one an earlier program declared

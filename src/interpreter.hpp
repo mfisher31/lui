@@ -131,6 +131,7 @@ public:
 
     Outcome operator() (const TypeDecl&) { return {}; }
     Outcome operator() (const ClassDecl&) { return {}; }
+    Outcome operator() (const InterfaceDecl&) { return {}; }
     Outcome operator() (const Import&) { return {}; } // the module has run already
     Outcome operator() (const Extern&) { return {}; } // its functions were found when it was loaded
 
@@ -458,6 +459,8 @@ public:
             return call_gc (c);
         if (c.fixed_length != 0)
             return c.fixed_length;
+        if (c.interface_method >= 0)
+            return call_interface (c);
         if (c.constructs != nullptr)
             return construct (c);
         if (c.method != nullptr)
@@ -511,6 +514,8 @@ private:
         object->set (_state.class_key, Value (Pointer { const_cast<ClassDecl*> (&node) }));
         for (auto it = classes.rbegin(); it != classes.rend(); ++it) {
             for (const auto& field : (*it)->fields) {
+                if (field.value == nullptr)
+                    continue; // init sets it before anything reads it
                 const Value value = evaluate (*field.value);
                 object->set (field.key, field.to_double ? as_double (value) : value);
             }
@@ -540,6 +545,31 @@ private:
             method           = type->table[static_cast<std::size_t> (c.slot)];
         }
         *closure = Value (&method->shared);
+        push (object);
+        for (const auto& arg : c.args)
+            push (evaluate (*arg));
+        return call_script (method->shared, closure + 1, c.args.size() + 1);
+    }
+
+    // `value.name (...)` on an interface's value, which is the object: the
+    // method its class has with that name. The call keeps the last class
+    // it saw and that class's method, so calls on objects of one class find
+    // the method by name only once.
+    Value call_interface (const Call& c) {
+        const auto& index = std::get<Index> (c.callee->node);
+        Scope scope { *this };
+        Value* const closure = _top;
+        push (Value());
+        const Value object = evaluate (*index.object);
+        const auto* type   = static_cast<const ClassDecl*> (object.as_table()->get (_state.class_key).as_pointer());
+        if (type != c.seen_class) {
+            const std::string& name = index.object->type->methods[static_cast<std::size_t> (c.interface_method)];
+            const auto at           = std::ranges::find (type->table_names, name) - type->table_names.begin();
+            c.seen_method           = type->table[static_cast<std::size_t> (at)];
+            c.seen_class            = type;
+        }
+        const Function* method = c.seen_method;
+        *closure               = Value (&method->shared);
         push (object);
         for (const auto& arg : c.args)
             push (evaluate (*arg));

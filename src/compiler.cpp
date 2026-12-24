@@ -342,6 +342,14 @@ public:
         // is compiled, so any function can call any method directly
         std::vector<const ClassDecl*> classes;
         for (const Stmt* stmt : program) {
+            if (const auto* node = std::get_if<InterfaceDecl> (&stmt->node)) {
+                for (std::size_t i = 0; i < node->type->methods.size(); ++i) {
+                    const std::pair<std::string, TypeRef> selector { node->type->methods[i], node->type->method_types[i] };
+                    if (std::ranges::find (_selectors, selector) == _selectors.end())
+                        _selectors.push_back (selector);
+                }
+                _interfaces.push_back (node->type);
+            }
             if (const auto* node = std::get_if<ClassDecl> (&stmt->node)) {
                 classes.push_back (node);
                 for (const auto& method : node->methods)
@@ -351,12 +359,16 @@ public:
         // An object of a class that extends another, or that another
         // extends, starts with its class's method table, which a call that
         // can run an override finds the method in
+        // So does an object of a class that can be used as an interface,
+        // whose table has the interfaces' methods
         _classes = classes;
         for (const ClassDecl* node : classes) {
             for (const ClassDecl* at = node->extends; at != nullptr; at = at->extends) {
                 _tabled.insert (node->type);
                 _tabled.insert (at->type);
             }
+            if (std::ranges::any_of (_interfaces, [&] (TypeRef interface) { return satisfies (node->type, interface); }))
+                _tabled.insert (node->type);
         }
         for (const ClassDecl* node : classes) {
             for (const auto& method : node->methods)
@@ -475,6 +487,10 @@ private:
     std::map<const Function*, Method> _methods;
     std::vector<const ClassDecl*> _classes; // every class the program declares
     std::set<TypeRef> _tabled;              // the classes whose objects start with their method table
+    std::vector<TypeRef> _interfaces;       // every interface in the program
+    // Every method an interface lists, by name and type, each with its
+    // place in every method table: interfaces with the same methods share them
+    std::vector<std::pair<std::string, TypeRef>> _selectors;
     std::size_t _next_label { 0 };
     std::size_t _next_function { 0 };
 
@@ -548,6 +564,7 @@ private:
             case Type::map:
             case Type::record:
             case Type::object:
+            case Type::interface_:
                 return "ptr"; // to the table
             case Type::optional:
                 if (! flagged (type))
@@ -570,6 +587,7 @@ private:
             case Type::map:
             case Type::record:
             case Type::object:
+            case Type::interface_:
                 return true;
             case Type::optional:
                 return ! flagged (type) && is_reference (type->items[0]);
@@ -629,6 +647,7 @@ private:
             case Type::map:
             case Type::record:
             case Type::object:
+            case Type::interface_:
                 return "null";
             case Type::optional:
                 return flagged (type) ? "zeroinitializer" : "null";
@@ -1101,6 +1120,7 @@ private:
     void operator() (const Continue&, const Stmt&) { end_block ("br label %" + _fn.loops.back().next); }
     void operator() (const TypeDecl&, const Stmt&) {}
     void operator() (const ClassDecl&, const Stmt&) {}
+    void operator() (const InterfaceDecl&, const Stmt&) {}
     void operator() (const Import&, const Stmt&) {} // the module's code comes before the file's
     void operator() (const Extern&, const Stmt&) {} // each function is declared where it's first called
     void operator() (const For&, const Stmt& stmt) { unsupported (stmt.where, "a for loop"); }
@@ -1212,6 +1232,8 @@ private:
             return convert (unwrap (value), to);
         if (value.type->kind == Type::integer && to->kind == Type::real)
             return { emit_value ("sitofp i64 " + value.text + " to double"), to };
+        if (to->kind == Type::interface_)
+            return { value.text, to }; // an interface's value is the object
         return value;
     }
 
@@ -1497,7 +1519,7 @@ private:
         }
         // Two functions are the same function value when they're the same
         // closure, and two tables are the same table when they're one object
-        if (lk == Type::function || lk == Type::array || lk == Type::map || lk == Type::record || lk == Type::object || lk == Type::opaque)
+        if (lk == Type::function || lk == Type::array || lk == Type::map || lk == Type::record || lk == Type::object || lk == Type::interface_ || lk == Type::opaque)
             return { emit_value (std::format ("icmp {} ptr {}, {}", op == Token::equal ? "eq" : "ne", lhs.text, rhs.text)), expr.type };
 
         // Two ints, or two bools
@@ -1548,6 +1570,8 @@ private:
             return construct (node, expr);
         if (node.method != nullptr)
             return call_method (node, expr);
+        if (node.interface_method >= 0)
+            return call_interface (node, expr);
         if (node.external != nullptr)
             return call_external (node, expr);
         if (node.c_function != nullptr)
@@ -1632,7 +1656,7 @@ private:
             root (self);
         if (node.slot >= 0 && overridden (*class_of (self.type), node.slot)) {
             const auto table = emit_value ("load ptr, ptr " + self.text);
-            const auto entry = emit_value (std::format ("getelementptr ptr, ptr {}, i64 {}", table, node.slot));
+            const auto entry = emit_value (std::format ("getelementptr ptr, ptr {}, i64 {}", table, _selectors.size() + static_cast<std::size_t> (node.slot)));
             const auto code  = emit_value ("load ptr, ptr " + entry);
             const auto args  = "ptr null, ptr " + self.text + call_arguments (node, method.type->items, 1);
             return emit_call (code, args, method.type->result, expr.where);
@@ -1660,20 +1684,71 @@ private:
     }
 
     // A class's method table, a constant array of pointers. An object points
-    // at its methods, each at its place in the table. Before them is the
-    // class's depth, 0 for a class that extends none, and before that its
-    // bases, nearest first: the class itself, the class it extends, and so
-    // on to the top. So the base at depth k is always k + 2 entries before
-    // the methods, whatever the object's class, which is what `as` reads.
+    // at the methods interfaces list, one place for each name and type in
+    // the program: the class's method, or null where it has none. After
+    // them are its own methods, each at its place in the table. Before them
+    // is the class's depth, 0 for a class that extends none, and before
+    // that its bases, nearest first: the class itself, the class it
+    // extends, and so on to the top. So the base at depth k is always k + 2
+    // entries before where the object points, whatever its class, which is
+    // what `as` reads.
     void method_table (const ClassDecl& node) {
         const auto bases = lineage (node);
         std::string entries;
         for (const ClassDecl* base : bases)
             entries += std::format ("ptr @{}, ", table_name (*base));
         entries += std::format ("ptr inttoptr (i64 {} to ptr)", bases.size() - 1);
+        for (const auto& [name, type] : _selectors) {
+            const auto it  = std::ranges::find (node.type->methods, name);
+            const bool has = it != node.type->methods.end() && node.type->method_types[static_cast<std::size_t> (it - node.type->methods.begin())] == type;
+            entries += has ? ", ptr @" + _methods.at (node.table[static_cast<std::size_t> (it - node.type->methods.begin())]).code : std::string (", ptr null");
+        }
         for (const Function* method : node.table)
             entries += ", ptr @" + _methods.at (method).code;
-        _module += std::format ("@{} = internal constant [{} x ptr] [{}]\n\n", table_name (node), bases.size() + 1 + node.table.size(), entries);
+        _module += std::format ("@{} = internal constant [{} x ptr] [{}]\n\n", table_name (node), bases.size() + 1 + _selectors.size() + node.table.size(), entries);
+    }
+
+    // Whether a class has every method of an interface, with the same names
+    // and types
+    static bool satisfies (TypeRef object, TypeRef interface) {
+        for (std::size_t i = 0; i < interface->methods.size(); ++i) {
+            const auto it = std::ranges::find (object->methods, interface->methods[i]);
+            if (it == object->methods.end() || object->method_types[static_cast<std::size_t> (it - object->methods.begin())] != interface->method_types[i])
+                return false;
+        }
+        return true;
+    }
+
+    // `value.name (...)` on an interface's value, which is the object: a
+    // call of the code at the method's place in the object's method table.
+    // When every class that can be used as the interface runs the same
+    // code for it, the call is of that code, directly.
+    Operand call_interface (const Call& node, const Expr& expr) {
+        const auto& index       = std::get<Index> (node.callee->node);
+        const TypeRef interface = base (index.object->type);
+        const auto method       = static_cast<std::size_t> (node.interface_method);
+        const TypeRef type      = interface->method_types[method];
+        const auto self         = expression (*index.object);
+        if (later_calls (node, 0))
+            root (self);
+        std::set<const Function*> runs;
+        for (const ClassDecl* other : _classes) {
+            if (satisfies (other->type, interface)) {
+                const auto it = std::ranges::find (other->type->methods, interface->methods[method]);
+                runs.insert (other->table[static_cast<std::size_t> (it - other->type->methods.begin())]);
+            }
+        }
+        const auto args = call_arguments (node, type->items, 0);
+        if (runs.size() == 1) {
+            const auto& code = _methods.at (*runs.begin()).code;
+            return emit_call ("@" + code, std::format ("ptr {}, ptr {}", closure_constant (code), self.text) + args, type->result, expr.where);
+        }
+        const std::pair<std::string, TypeRef> selector { interface->methods[method], type };
+        const auto place = std::ranges::find (_selectors, selector) - _selectors.begin();
+        const auto table = emit_value ("load ptr, ptr " + self.text);
+        const auto entry = emit_value (std::format ("getelementptr ptr, ptr {}, i64 {}", table, place));
+        const auto code  = emit_value ("load ptr, ptr " + entry);
+        return emit_call (code, "ptr null, ptr " + self.text + args, type->result, expr.where);
     }
 
     // A class and each class above it, nearest first
@@ -1697,7 +1772,12 @@ private:
     // the class's depth, otherwise null; null for null. The depth is checked
     // first, since a class higher up has fewer bases to read.
     Operand operator() (const Conversion& node, const Expr& expr) {
-        const auto value    = expression (*node.value);
+        const auto value = expression (*node.value);
+        // An interface's value converted to a class no object of which can
+        // be used as one, since neither it nor any class that extends it has
+        // the interface's methods
+        if (! _tabled.contains (node.to->type))
+            return { "null", expr.type };
         const auto depth    = lineage (*node.to).size() - 1;
         const auto check    = new_label ("as.check");
         const auto base     = new_label ("as.base");
@@ -1762,6 +1842,10 @@ private:
         std::size_t i      = 0;
         for (auto at = classes.rbegin(); at != classes.rend(); ++at) {
             for (const auto& written : (*at)->fields) {
+                if (written.value == nullptr) {
+                    ++i; // zero until init sets it, before anything reads it
+                    continue;
+                }
                 const auto value = convert (expression (*written.value), type->items[i]);
                 const auto field = emit_value (std::format ("getelementptr {}, ptr {}, i32 0, i32 {}", ir, object, first_field (type) + i));
                 emit (std::format ("store {} {}, ptr {}", ir_type (type->items[i], {}), value.text, field));
@@ -2106,6 +2190,7 @@ private:
             case Type::map:
             case Type::record:
             case Type::object:
+            case Type::interface_:
                 emit ("call void @lui_print_table(ptr " + arg.text + ")");
                 break;
             case Type::opaque:

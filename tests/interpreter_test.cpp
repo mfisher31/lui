@@ -2268,6 +2268,87 @@ TEST (Interpreter, AsWorksAcrossPrograms) {
     EXPECT_EQ (out.str(), "true\tfalse\ttrue\tfalse\n");
 }
 
+// A field without a starting value is set by init, and a subclass's
+// after its base's
+TEST (Interpreter, InitSetsFieldsWithoutStartingValues) {
+    EXPECT_EQ (run (R"(
+        class Node
+            name: string
+            parent: Node?
+            children: [Node] = {}
+            function init (name: string, parent: Node?)
+                self.name = name
+                self.parent = parent
+                if parent != nil then parent.children[len (parent.children)] = self end
+            end
+        end
+        class Leaf : Node
+            weight: double
+            function init (name: string, parent: Node, weight: int)
+                super.init (name, parent)
+                self.weight = weight
+            end
+        end
+        var root = Node ("root", nil)
+        var leaf = Leaf ("leaf", root, 2)
+        print (root.name, len (root.children), leaf.parent == root, leaf.weight, root.children[0].name)
+    )"),
+               "root\t1\ttrue\t2.0\tleaf\n");
+}
+
+// A call through an interface runs the method of the object's own class,
+// whichever class that is, and an override in a subclass
+TEST (Interpreter, InterfacesCallTheObjectsMethods) {
+    EXPECT_EQ (run (R"(
+        interface Clock
+            function now(): double
+            function at (beats: int): double
+        end
+        class Steady
+            function now(): double return 1 end
+            function at (beats: int): double return beats * 0.5 end
+        end
+        class Faster : Steady
+            override function at (beats: int): double return beats * 0.25 end
+        end
+        class Fake : Clock
+            t: double
+            function init (t: double) self.t = t end
+            function at (beats: int): double return self.t + beats end
+            function now(): double return self.t end
+        end
+        class Metronome
+            clock: Clock
+            last: double = 0
+            function init (clock: Clock) self.clock = clock end
+            function due (interval: double): bool return self.clock.now() - self.last >= interval end
+        end
+        var clocks: [Clock] = { Steady(), Faster(), Fake (0.5), Steady(), Steady() }
+        var total = 0.0
+        var i = 0
+        while i < len (clocks) do
+            total += clocks[i].at (4)
+            print (clocks[i].now(), clocks[i] as Fake != nil, clocks[i] == clocks[0])
+            i += 1
+        end
+        var maybe: Clock? = nil
+        maybe = Fake (2)
+        print (total, Metronome (Fake (2)).due (1), Metronome (Fake (0.5)).due (1), maybe as Fake != nil)
+    )"),
+               "1.0\tfalse\ttrue\n1.0\tfalse\tfalse\n0.5\ttrue\tfalse\n1.0\tfalse\tfalse\n1.0\tfalse\tfalse\n11.5\ttrue\tfalse\ttrue\n");
+}
+
+// An earlier program's code calls through an interface on a class a later
+// program declares
+TEST (Interpreter, InterfacesWorkAcrossPrograms) {
+    State state;
+    std::ostringstream out;
+    state.set_output (out);
+    impl (state).run ("interface Voice function play (note: int): string end function all (vs: [Voice]): string var s = \"\" var i = 0 while i < len (vs) do s ..= vs[i].play (i) i += 1 end return s end");
+    impl (state).run ("class Beep function play (note: int): string return \"b\" .. note end end class Hum function play (note: int): string return \"h\" .. note end end print (all ({ Beep(), Hum(), Beep() }))");
+    EXPECT_EQ (out.str(), "b0h1b2\n");
+}
+
 TEST (Interpreter, ALaterProgramsSubclassOverrides) {
     State state;
     std::ostringstream out;

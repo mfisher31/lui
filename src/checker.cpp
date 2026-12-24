@@ -60,6 +60,7 @@ std::string a (TypeRef type) {
         case Type::function:
             return "a function " + TypeTable::describe (type);
         case Type::object:
+        case Type::interface_:
             return (std::string_view ("AEIOUaeiou").find (shown (type->name)[0]) == std::string_view::npos ? "a " : "an ") + TypeTable::describe (type);
         case Type::record:
             if (! type->name.empty())
@@ -131,6 +132,20 @@ TypeRef base (TypeRef type) {
     return type->kind == Type::optional ? type->items[0] : type;
 }
 
+// Whether an object of a class, or a value of an interface, has every
+// method of an interface, each with the same name and exactly the same
+// type. Two interfaces with the same methods can each be used as the other.
+bool satisfies (TypeRef from, TypeRef interface) {
+    if (from->kind == Type::interface_ && from->methods != interface->methods)
+        return false;
+    for (std::size_t i = 0; i < interface->methods.size(); ++i) {
+        const auto it = std::ranges::find (from->methods, interface->methods[i]);
+        if (it == from->methods.end() || from->method_types[static_cast<std::size_t> (it - from->methods.begin())] != interface->method_types[i])
+            return false;
+    }
+    return true;
+}
+
 // Whether a value of type `from` can be stored where a `to` is expected
 bool assignable (TypeRef from, TypeRef to) {
     if (from == to)
@@ -143,6 +158,8 @@ bool assignable (TypeRef from, TypeRef to) {
         }
         return false;
     }
+    if (to->kind == Type::interface_ && (from->kind == Type::object || from->kind == Type::interface_))
+        return satisfies (from, to);
     if (to->kind == Type::optional) {
         if (from->kind == Type::nil)
             return true;
@@ -154,6 +171,72 @@ bool assignable (TypeRef from, TypeRef to) {
 // Whether storing a `from` where a `to` is expected turns an int into a double
 bool to_double (TypeRef from, TypeRef to) {
     return base (from)->kind == Type::integer && base (to)->kind == Type::real;
+}
+
+// Whether code uses `self`: reads it, calls a method on it, or makes a
+// function that keeps it
+bool uses_self (const Block& block);
+bool uses_self (const ExprPtr& expr);
+
+bool uses_self (const Expr& expr) {
+    return std::visit (
+        [] (const auto& node) -> bool {
+            using Node = std::decay_t<decltype (node)>;
+            if constexpr (std::is_same_v<Node, Variable>)
+                return node.name == "self";
+            else if constexpr (std::is_same_v<Node, Unary>)
+                return uses_self (node.operand);
+            else if constexpr (std::is_same_v<Node, Binary> || std::is_same_v<Node, Logical>)
+                return uses_self (node.lhs) || uses_self (node.rhs);
+            else if constexpr (std::is_same_v<Node, Conditional>)
+                return uses_self (node.condition) || uses_self (node.then) || uses_self (node.otherwise);
+            else if constexpr (std::is_same_v<Node, Function>)
+                return uses_self (node.body);
+            else if constexpr (std::is_same_v<Node, TableConstructor>)
+                return std::ranges::any_of (node.entries, [] (const TableConstructor::Entry& entry) { return uses_self (entry.key) || uses_self (entry.value); });
+            else if constexpr (std::is_same_v<Node, Call>)
+                return uses_self (node.callee) || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return uses_self (arg); });
+            else if constexpr (std::is_same_v<Node, Index>)
+                return uses_self (node.object) || uses_self (node.key);
+            else if constexpr (std::is_same_v<Node, Conversion>)
+                return uses_self (node.value);
+            else {
+                static_assert (std::is_same_v<Node, Literal>);
+                return false;
+            }
+        },
+        expr.node);
+}
+
+bool uses_self (const ExprPtr& expr) { return expr != nullptr && uses_self (*expr); }
+
+bool uses_self (const Block& block) {
+    return std::ranges::any_of (block, [] (const StmtPtr& stmt) {
+        return std::visit (
+            [] (const auto& node) -> bool {
+                using Node = std::decay_t<decltype (node)>;
+                if constexpr (std::is_same_v<Node, VarAssign>)
+                    return uses_self (node.init);
+                else if constexpr (std::is_same_v<Node, Assign>)
+                    return uses_self (node.expr);
+                else if constexpr (std::is_same_v<Node, ExprStmt>)
+                    return uses_self (node.expr);
+                else if constexpr (std::is_same_v<Node, IndexAssign> || std::is_same_v<Node, IndexUpdate>)
+                    return uses_self (node.object) || uses_self (node.key) || uses_self (node.value);
+                else if constexpr (std::is_same_v<Node, Return>)
+                    return uses_self (node.value);
+                else if constexpr (std::is_same_v<Node, While>)
+                    return uses_self (node.condition) || uses_self (node.body);
+                else if constexpr (std::is_same_v<Node, If>)
+                    return uses_self (node.otherwise) || std::ranges::any_of (node.branches, [] (const If::Branch& branch) { return uses_self (branch.condition) || uses_self (branch.body); });
+                else {
+                    // Declarations are only at the top level, and the rest have no expressions
+                    static_assert (std::is_same_v<Node, For> || std::is_same_v<Node, Break> || std::is_same_v<Node, Continue> || std::is_same_v<Node, TypeDecl> || std::is_same_v<Node, Import> || std::is_same_v<Node, Extern> || std::is_same_v<Node, ClassDecl> || std::is_same_v<Node, InterfaceDecl>);
+                    return false;
+                }
+            },
+            stmt->node);
+    });
 }
 
 // Whether a block has a `break` that leaves the loop the block belongs to,
@@ -716,6 +799,25 @@ private:
     // names. A record or a struct can name itself, directly or through
     // others, where it's guarded: such a record matches only itself.
     void declare_types (const Program& program) {
+        // Interfaces are declared by name first. Their methods' types only
+        // name other types inside function types, which never need those
+        // types' fields, so no other declaration waits for an interface's.
+        for (const auto& stmt : program) {
+            if (const auto* node = std::get_if<InterfaceDecl> (&stmt->node))
+                declare_interface (*node, stmt->where);
+        }
+        // The first name after a class's ':' is the class it extends, unless
+        // it's an interface
+        for (const auto& stmt : program) {
+            const auto* node = std::get_if<ClassDecl> (&stmt->node);
+            if (node == nullptr || node->base == nullptr)
+                continue;
+            if (const TypeRef named = find_name (node->base->name); named != nullptr && named->kind == Type::interface_) {
+                node->interfaces.insert (node->interfaces.begin(), std::move (*node->base));
+                node->base = nullptr;
+            }
+        }
+
         std::vector<TypeDeclaration> declared;
         std::vector<TypeDeclaration> again; // a name declared a second time, checked once the first is declared
         std::unordered_map<std::string, std::size_t> index;
@@ -758,6 +860,11 @@ private:
             declare_group (declared, uses, group);
         for (const auto& declaration : again)
             declare_type (declaration);
+
+        for (const auto& stmt : program) {
+            if (const auto* node = std::get_if<InterfaceDecl> (&stmt->node))
+                define_interface (*node);
+        }
 
         // Methods are declared once every type is, so they can take and
         // give any of them, and each class's after the class it extends
@@ -831,11 +938,67 @@ private:
         for (const ClassDecl* above = node.extends; above != nullptr; above = above->extends)
             above->extended = true;
         node.table.clear();
-        for (const auto& slot : declared.table)
+        node.table_names.clear();
+        for (const auto& slot : declared.table) {
             node.table.push_back (&std::get<Function> (slot.owner->methods[slot.method].function->node));
+            node.table_names.push_back (slot.owner->methods[slot.method].name);
+        }
+        std::vector<std::pair<std::string, TypeRef>> methods;
+        for (const auto& slot : declared.table)
+            methods.emplace_back (slot.owner->methods[slot.method].name, _types.function ({ slot.type->items.begin() + 1, slot.type->items.end() }, slot.type->result));
+        _types.define_methods (object, std::move (methods));
+        for (const auto& written : node.interfaces)
+            names_interface (node, object, written);
         added.classes[node.name] = std::move (declared);
         const auto init          = find_init (added.classes.at (node.name));
         node.init                = init ? &std::get<Function> (init->owner->methods[init->method].function->node) : nullptr;
+    }
+
+    // An interface a class names after ':', which it has to satisfy: each
+    // of the interface's methods is one of the class's, with the same type
+    void names_interface (const ClassDecl& node, TypeRef object, const TypeExpr& written) {
+        const TypeRef interface = resolve (written);
+        if (interface->kind == Type::object)
+            fail (written.where, "only the first name after ':' can be a class, the one " + shown (node.name) + " extends; " + shown (interface->name) + " comes first, or isn't named");
+        if (interface->kind != Type::interface_)
+            fail (written.where, "a class names the class it extends and interfaces after ':', not " + a (interface));
+        for (std::size_t i = 0; i < interface->methods.size(); ++i) {
+            const std::string& name = interface->methods[i];
+            const TypeRef wanted    = interface->method_types[i];
+            const auto it           = std::ranges::find (object->methods, name);
+            if (it == object->methods.end())
+                fail (written.where, shown (node.name) + " names " + shown (interface->name) + ", so it has to have its method " + name + ", which is " + TypeTable::describe (wanted));
+            const TypeRef has = object->method_types[static_cast<std::size_t> (it - object->methods.begin())];
+            if (has != wanted)
+                fail (written.where, shown (node.name) + " names " + shown (interface->name) + ", so its method " + name + " has to be " + TypeTable::describe (wanted) + ", not " + TypeTable::describe (has));
+        }
+    }
+
+    void declare_interface (const InterfaceDecl& node, const SourceLocation& where) {
+        const TypeDeclaration declaration { node.name, where };
+        built_in_name (declaration);
+        if (const TypeRef existing = find_name (node.name); existing != nullptr && existing->kind == Type::interface_)
+            fail (where, "the interface '" + shown (node.name) + "' is declared already, and an interface can only be declared once");
+        if (const TypeRef existing = find_name (node.name); existing != nullptr && existing->kind == Type::object)
+            fail (where, "'" + shown (node.name) + "' is a class already, so it can't be declared again as an interface");
+        if (const TypeRef existing = find_name (node.name))
+            fail (where, "the type '" + shown (node.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as an interface");
+        if (const TypeRef variable = find_global (node.name))
+            fail (where, "'" + shown (node.name) + "' is already " + a (variable) + ", so it can't be declared again as an interface");
+        added.names[node.name] = _types.declare_interface (node.name);
+    }
+
+    void define_interface (const InterfaceDecl& node) {
+        std::vector<std::pair<std::string, TypeRef>> methods;
+        for (const auto& method : node.methods) {
+            if (method.name == "init")
+                fail (method.where, "an interface doesn't list init: an object is made by calling its class, and only then used as the interface");
+            if (std::ranges::any_of (methods, [&] (const auto& listed) { return listed.first == method.name; }))
+                fail (method.where, "the method '" + method.name + "' is listed twice");
+            methods.emplace_back (method.name, resolve (method.type));
+        }
+        node.type = find_name (node.name);
+        _types.define_interface (node.type, std::move (methods));
     }
 
     // Whether two methods take and give the same types, after self
@@ -1135,6 +1298,8 @@ private:
         const TypeRef existing = find_name (declaration.name);
         if (existing != nullptr && existing->kind == Type::object && existing->name == declaration.name)
             fail (declaration.where, "the class '" + shown (declaration.name) + "' is declared already, and a class can only be declared once");
+        if (existing != nullptr && existing->kind == Type::interface_)
+            fail (declaration.where, "'" + shown (declaration.name) + "' is an interface already, so it can't be declared again as a class");
         if (existing != nullptr)
             fail (declaration.where, "the type '" + shown (declaration.name) + "' is already " + TypeTable::describe (existing) + ", so it can't be declared again as a class");
         if (const TypeRef variable = find_global (declaration.name))
@@ -1347,7 +1512,14 @@ private:
     // A class's starting values. They're worked out each time an object is
     // made, which is later and wherever that is, so they're checked as a
     // function's body is: nothing known about globals here holds in them.
+    void operator() (const InterfaceDecl&, const Stmt&) {}
+
     void operator() (const ClassDecl& node, const Stmt&) {
+        const bool has_init = std::ranges::any_of (node.methods, [] (const ClassDecl::Method& method) { return method.name == "init"; });
+        for (const auto& field : node.fields) {
+            if (field.value == nullptr && ! has_init)
+                fail (field.where, "the field '" + field.name + "' has no starting value, so " + shown (node.name) + " needs an init that sets it first, as in self." + field.name + " = " + field.name);
+        }
         const TypeRef type = find_name (node.name);
         node.type          = type;
         _functions.push_back ({ _types.none(), "the starting value" });
@@ -1356,7 +1528,9 @@ private:
         for (std::size_t i = 0; i < node.fields.size(); ++i) {
             const auto& field    = node.fields[i];
             const TypeRef wanted = type->items[first + i];
-            const TypeRef given  = value (*field.value, wanted);
+            if (field.value == nullptr)
+                continue;
+            const TypeRef given = value (*field.value, wanted);
             if (! assignable (given, wanted))
                 fail (field.value->where, "the field '" + field.name + "' is " + a (wanted) + ", so it can't hold " + a (given) + hint (given, wanted));
             field.to_double = to_double (given, wanted);
@@ -1367,8 +1541,42 @@ private:
         for (const auto& method : node.methods) {
             _naming           = method.name;
             _first_super_init = method.name == "init" ? super_init_first (node, method) : nullptr;
+            if (method.name == "init")
+                sets_fields_first (node, method);
             check (*method.function);
             _first_super_init = nullptr;
+        }
+    }
+
+    // A field without a starting value is set at the top of its class's own
+    // init, after super.init (...) if there is one, by `self.name = value`
+    // with a value that doesn't use self. Until each is set, the object
+    // isn't complete, so the first statement of any other kind ends them,
+    // and from there on the object is complete, as it is everywhere else.
+    void sets_fields_first (const ClassDecl& node, const ClassDecl::Method& init) const {
+        std::vector<std::string_view> unset;
+        for (const auto& field : node.fields) {
+            if (field.value == nullptr)
+                unset.push_back (field.name);
+        }
+        if (unset.empty())
+            return;
+        const Block& body = std::get<Function> (init.function->node).body;
+        std::size_t i     = _first_super_init != nullptr ? 1 : 0;
+        for (; i < body.size() && ! unset.empty(); ++i) {
+            const auto* set = std::get_if<IndexAssign> (&body[i]->node);
+            if (set == nullptr)
+                break;
+            const auto* object = std::get_if<lui::Variable> (&set->object->node);
+            const auto* key    = std::get_if<Literal> (&set->key->node);
+            if (object == nullptr || object->name != "self" || key == nullptr || ! key->value.is_string() || uses_self (*set->value))
+                break;
+            std::erase (unset, key->value.as_string()->view());
+        }
+        if (! unset.empty()) {
+            const std::string name (unset.front());
+            fail (i < body.size() ? body[i]->where : init.where,
+                  shown (node.name) + "'s init has to set the field '" + name + "' before it uses self any other way, since it has no starting value: start init with self." + name + " = ...");
         }
     }
 
@@ -1684,6 +1892,12 @@ private:
                 if (const auto slot = find_slot (declared, name))
                     return call_method (declared.table[*slot], static_cast<int32_t> (*slot), node, expr, declared.node);
             }
+            if (object->kind == Type::interface_ && key != nullptr && key->value.is_string()) {
+                const auto it = std::ranges::find (object->methods, key->value.as_string()->view());
+                if (it == object->methods.end())
+                    fail (index->key->where, TypeTable::describe (object) + " has no method '" + std::string (key->value.as_string()->view()) + "'");
+                return call_interface (object, static_cast<std::size_t> (it - object->methods.begin()), node, expr);
+            }
         }
         const TypeRef callee = value (*node.callee);
         const auto name      = named != nullptr ? "'" + shown (named->name) + "'" : std::string ("this function");
@@ -1748,7 +1962,20 @@ private:
     // `super.name (...)`: the version of the method that the class extends
     // has, never an override. super.init (...) is only the first statement
     // of init, so the base's fields are set up before anything uses them.
+    // `value.name (...)` on an interface's value: the method the object's
+    // class has with that name, found while the program runs
+    TypeRef call_interface (TypeRef interface, std::size_t method, const Call& node, const Expr& expr) {
+        const TypeRef type = interface->method_types[method];
+        node.callee->type  = type;
+        arguments (type->items, "'" + interface->methods[method] + "'", node, expr);
+        node.interface_method = static_cast<int32_t> (method);
+        ++_calls;
+        return type->result;
+    }
+
     TypeRef call_super (const Globals::Class& declared, std::string_view name, const Call& node, const Expr& expr) {
+        if (declared.node->base == nullptr)
+            fail (expr.where, shown (declared.node->name) + " doesn't extend a class, so there's no super to call: the names after its ':' are interfaces");
         const Globals::Class& base = *find_class (declared.node->base->name);
         if (name == "init") {
             if (&node != _first_super_init)
@@ -1766,20 +1993,24 @@ private:
 
     TypeRef operator() (const TableConstructor& node, const Expr& expr) { return table_constructor (node, expr, nullptr); }
 
-    // Reading an array's element gives the element type, and reading a map
-    // gives an optional, since the key may be missing
     // `value as Class`: a Class?, which is nil when the object isn't a Class
     // or a subclass of one. Only a conversion that could go either way is
     // allowed: to a subclass of the object's class, never to the class
-    // itself, a base or an unrelated class
+    // itself, a base or an unrelated class. An interface's value can be
+    // converted to any class, since any class, or a subclass of it, can
+    // have the interface's methods.
     TypeRef operator() (const Conversion& node, const Expr& expr) {
         const TypeRef given = value (*node.value);
         const TypeRef from  = given->kind == Type::optional ? given->items[0] : given;
-        if (from->kind != Type::object)
-            fail (expr.where, "'as' converts an object to a subclass of its class, not " + a (given));
+        if (from->kind != Type::object && from->kind != Type::interface_)
+            fail (expr.where, "'as' converts an object, or an interface's value, to a class, not " + a (given));
         const TypeRef to = resolve (*node.type);
         if (to->kind != Type::object)
             fail (node.type->where, "'as' converts to a class, not " + a (to));
+        if (from->kind == Type::interface_) {
+            node.to = find_class (to->name)->node;
+            return _types.optional (to);
+        }
         if (from == to)
             fail (expr.where, a (from) + " is always " + a (to) + ", so 'as' isn't needed");
         if (assignable (from, to))
@@ -1790,6 +2021,8 @@ private:
         return _types.optional (to);
     }
 
+    // Reading an array's element gives the element type, and reading a map
+    // gives an optional, since the key may be missing
     TypeRef operator() (const Index& node, const Expr&) {
         return element (*node.object, *node.key, node.array, node.field, false);
     }
@@ -1848,6 +2081,15 @@ private:
                 if (const Globals::Class& declared = *find_class (table->name); find_slot (declared, wanted) || (wanted == "init" && find_init (declared)))
                     fail (key.where, "'" + wanted + "' is a method of " + TypeTable::describe (table) + ": it can only be called, not used as a value");
                 fail (key.where, TypeTable::describe (table) + " has no field or method '" + wanted + "'");
+            }
+            case Type::interface_: {
+                const auto* name = std::get_if<Literal> (&key.node);
+                if (name == nullptr || ! name->value.is_string())
+                    fail (key.where, "an interface's methods are called by name, as in clock.now()");
+                const std::string wanted (name->value.as_string()->view());
+                if (std::ranges::find (table->methods, wanted) != table->methods.end())
+                    fail (key.where, "'" + wanted + "' is a method of " + TypeTable::describe (table) + ": it can only be called, not used as a value");
+                fail (key.where, TypeTable::describe (table) + " has no method '" + wanted + "': an interface has methods, and no fields");
             }
             case Type::record: {
                 const auto* name = std::get_if<Literal> (&key.node);
@@ -2282,18 +2524,44 @@ private:
         // Objects of two classes, when one extends the other: a Shape can be the Circle it's compared with
         if (x->kind == Type::object && y->kind == Type::object)
             return assignable (x, y) || assignable (y, x);
+        // An interface's value and an object that can be used as it, or two
+        // interfaces with the same methods: they're the same when they hold
+        // the same object
+        if (x->kind == Type::interface_ || y->kind == Type::interface_)
+            return assignable (x, y) || assignable (y, x);
         return (x->is_number() && y->is_number()) || x == y;
     }
 
     // A hint for storing a value where another type is expected: an
     // optional where its value is, or a record where a record type that
     // names itself is, which a record only is when it's made as one
+    // Why an object can't be used as an interface: the first of the
+    // interface's methods its class doesn't have, or has with another type
+    static std::string missing_method (TypeRef object, TypeRef interface) {
+        for (std::size_t i = 0; i < interface->methods.size(); ++i) {
+            const std::string& name = interface->methods[i];
+            const auto it           = std::ranges::find (object->methods, name);
+            if (it == object->methods.end())
+                return ": " + TypeTable::describe (object) + " has no method " + name + ", which " + TypeTable::describe (interface) + " has";
+            const TypeRef has = object->method_types[static_cast<std::size_t> (it - object->methods.begin())];
+            if (has != interface->method_types[i])
+                return ": " + TypeTable::describe (object) + "'s method " + name + " is " + TypeTable::describe (has) + ", and " + TypeTable::describe (interface) + "'s is " + TypeTable::describe (interface->method_types[i]);
+        }
+        return {};
+    }
+
     static std::string hint (TypeRef from, TypeRef to) {
         if (from->kind == Type::optional && assignable (from->items[0], to))
             return ": it might be nil, so check that it isn't first";
         const TypeRef record = base (to);
         if (from->kind == Type::record && record->kind == Type::object)
             return ": " + a (record) + " is made by calling " + TypeTable::describe (record) + " (...), not written as a record";
+        if (record->kind == Type::interface_ && from->kind == Type::object)
+            return missing_method (from, record);
+        if (record->kind == Type::interface_ && from->kind == Type::record)
+            return ": only an object of a class can be used as an interface";
+        if (record->kind == Type::interface_ && from->kind == Type::interface_)
+            return ": an interface can only be used as another with exactly the same methods";
         if (from->kind == Type::record && from->name.empty() && record->kind == Type::record && ! record->name.empty()) {
             const std::string name = TypeTable::describe (record);
             return ": a record is " + a (record) + " only if it's made where " + a (record) + " is expected, as in var x: " + name + " = { ... }";

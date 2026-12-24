@@ -354,7 +354,7 @@ TEST (Parser, ImportsAndExportsAreOnlyAtTheTopLevel) {
     EXPECT_EQ (syntax_error ("function f() import a end"), "error:1:14 'import' only at the top level of a file");
     EXPECT_EQ (syntax_error ("if true then from a import b end"), "error:1:14 'from' only at the top level of a file");
     EXPECT_EQ (syntax_error ("while true do export var x = 1 end"), "error:1:15 'export' only at the top level of a file");
-    EXPECT_EQ (syntax_error ("export x = 1"), "error:1:8 expected 'var', 'function', 'type' or 'class' after 'export', found 'x'");
+    EXPECT_EQ (syntax_error ("export x = 1"), "error:1:8 expected 'var', 'function', 'type', 'class' or 'interface' after 'export', found 'x'");
     EXPECT_EQ (syntax_error ("from a b"), "error:1:8 expected 'import' after the module name, found 'b'");
 }
 
@@ -406,12 +406,58 @@ TEST (Parser, SelfIsAnExpressionInAMethod) {
 TEST (Parser, ClassErrors) {
     EXPECT_EQ (syntax_error ("print (self)"), "error:1:8 'self' is only in a class's methods, where it's the object the method was called on");
     EXPECT_EQ (syntax_error ("class C x: int = self end"), "error:1:18 'self' is only in a class's methods, where it's the object the method was called on");
-    EXPECT_EQ (syntax_error ("class C x: int end"), "error:1:16 expected '=' and a starting value after the field's type: every field has one, as in count: int = 0, found 'end'");
     EXPECT_EQ (syntax_error ("class C x = 1 end"), "error:1:11 expected ':' and a type after the field name, found '='");
     EXPECT_EQ (syntax_error ("class C var x = 1 end"), "error:1:9 expected a field, 'function' or 'end' in a class, found 'var'");
     EXPECT_EQ (syntax_error ("class C function() end end"), "error:1:17 expected a method name, found '('");
     EXPECT_EQ (syntax_error ("function f() class C end end"), "error:1:14 'class' only at the top level of a file");
     EXPECT_EQ (syntax_error ("var self = 1"), "error:1:5 expected a variable name, found 'self'");
+}
+
+TEST (Parser, InterfacesListMethods) {
+    const auto program = Parser::syntax (R"(
+        interface Player
+            function play (note: int, gain: double): bool
+            function stop()
+            function voices(): [int]
+        end
+        export interface Clock function now(): double end
+    )", strings);
+    const auto& node = std::get<InterfaceDecl> (program[0]->node);
+    EXPECT_EQ (node.name, "Player");
+    EXPECT_FALSE (node.exported);
+    ASSERT_EQ (node.methods.size(), 3u);
+    EXPECT_EQ (node.methods[0].name, "play");
+    EXPECT_EQ (node.methods[0].type.kind, TypeExpr::function);
+    ASSERT_EQ (node.methods[0].type.items.size(), 3u);
+    EXPECT_EQ (node.methods[0].type.items[1].name, "double");
+    EXPECT_TRUE (node.methods[0].type.has_result);
+    EXPECT_TRUE (node.methods[1].type.items.empty());
+    EXPECT_FALSE (node.methods[1].type.has_result);
+    EXPECT_EQ (node.methods[2].type.items[0].kind, TypeExpr::array);
+    EXPECT_TRUE (std::get<InterfaceDecl> (program[1]->node).exported);
+}
+
+TEST (Parser, InterfaceErrors) {
+    EXPECT_EQ (syntax_error ("interface Clock function now(): double return 1 end end"), "error:1:40 expected 'function' or 'end' in an interface: it lists methods without bodies, as in function now(): double, found 'return'");
+    EXPECT_EQ (syntax_error ("interface Clock now: double end"), "error:1:17 expected 'function' or 'end' in an interface: it lists methods without bodies, as in function now(): double, found 'now'");
+    EXPECT_EQ (syntax_error ("interface Clock function set (t) end"), "error:1:32 expected ':' and the parameter's type: an interface gives every parameter's type, found ')'");
+    EXPECT_EQ (syntax_error ("function f() interface Clock end end"), "error:1:14 'interface' only at the top level of a file");
+    EXPECT_EQ (syntax_error ("var interface = 1"), "error:1:5 expected a variable name, found 'interface'");
+}
+
+// A class names the class it extends and the interfaces it means to
+// satisfy after ':'. Which of the first is which is up to the type checker.
+// A field without a starting value is set by init.
+TEST (Parser, AClassCanNameInterfaces) {
+    const auto program = Parser::syntax ("class Metronome : Base, Clock, timing.Ticker clock: Clock last: double = 0 end", strings);
+    const auto& node   = std::get<ClassDecl> (program[0]->node);
+    EXPECT_EQ (node.base->name, "Base");
+    ASSERT_EQ (node.interfaces.size(), 2u);
+    EXPECT_EQ (node.interfaces[0].name, "Clock");
+    EXPECT_EQ (node.interfaces[1].name, "timing.Ticker");
+    ASSERT_EQ (node.fields.size(), 2u);
+    EXPECT_EQ (node.fields[0].value, nullptr);
+    EXPECT_NE (node.fields[1].value, nullptr);
 }
 
 TEST (Parser, AClassCanExtendAnother) {
