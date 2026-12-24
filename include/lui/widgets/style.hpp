@@ -13,11 +13,7 @@
 namespace lui::widgets {
 using namespace lui::graphics;
 
-class Button;
-class Dial;
 class Entry;
-class Slider;
-class TextButton;
 class Widget;
 
 /** ColorID's for theming
@@ -30,17 +26,6 @@ struct ColorID final {
     enum : int {
         BACKGROUND = 1,
         FOREGROUND,
-
-        BUTTON_BASE,     ///< Base background color of standard buttons
-        BUTTON_ON,       ///< Base on color when button is "toggled"
-        BUTTON_TEXT_OFF, ///< Base off color when button is not "toggled"
-        BUTTON_TEXT_ON,  ///< Button text color when ON
-
-        SLIDER_BASE,  ///< Base color for Slider background
-        SLIDER_THUMB, ///< Color to draw the slider handle with
-        SLIDER_TRACK, ///< Color to use for the groove the thumb slides in
-
-        DIAL_BASE,
 
         VIEW_BACKGROUND
     };
@@ -69,29 +54,6 @@ public:
     [[nodiscard]] Color find_color (int ID) const noexcept;
 
     // clang-format off
-
-    /** Override to draw the background shape of a typical button 
-        @param g Graphics to draw with
-        @param widget The TextButton being rendered
-        @param highlight True if down or over
-        @param down True if down
-    */
-    virtual void draw_button_shape (Graphics& g, Button& widget, bool highlight, bool down) =0;
-    
-    /** Override to draw the text of a TextButton.
-        @param g Graphics to draw with
-        @param b The TextButton being rendered
-        @param highlight True if down or over
-        @param down True if down
-    */
-    virtual void draw_button_text (Graphics& g, TextButton& b, bool highlight, bool down) =0;
-
-    virtual void draw_slider (Graphics& g, Slider& slider, Bounds bounds, float pos) =0;
-    virtual void draw_slider_background (Graphics& g, Slider& slider, Bounds bounds, float pos) =0;
-    virtual void draw_slider_thumb (Graphics& g, Slider& slider, Bounds bounds, float pos) =0;
-
-    virtual void draw_dial (Graphics& g, Dial& dial, Bounds bounds) =0;
-
     virtual void draw_entry_background (Graphics& g, Entry& entry, Bounds bounds) =0;
     virtual void draw_entry_outline (Graphics& g, Entry& entry, Bounds bounds) =0;
     // clang-format on

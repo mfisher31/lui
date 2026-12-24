@@ -125,11 +125,6 @@ if(LUI_BUILD_WIDGETS)
     endif()
     add_subdirectory(src/graphics)
     add_subdirectory(src/widgets)
-
-    option(LUI_BUILD_WIDGETS_DEMO "Build the widgets demo" ${PROJECT_IS_TOP_LEVEL})
-    if(LUI_BUILD_WIDGETS_DEMO)
-        add_subdirectory(demo)
-    endif()
 endif()
 
 if(LUI_BUILD_TESTS)

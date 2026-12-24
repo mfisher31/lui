@@ -5,9 +5,10 @@
     lui-widgets-c: lui-widgets as C functions, for code that can call C but
     not C++, such as Lui's own `widgets` module.
 
-    Every widget is a LuiWidget, whatever kind it is. A function for one
-    kind of widget, such as lui_button_set_text, does nothing to a widget
-    of another kind.
+    Every widget is a LuiWidget, whatever kind it is. One made by
+    lui_widget_new calls the callbacks set on it; a built-in one, such as
+    lui_entry_new makes, draws and handles input itself, and setting a
+    callback on it does nothing.
 
     A callback is set with the function it calls and user data, which the
     function is given first, before its own arguments. Setting a callback
@@ -126,20 +127,6 @@ LUI_WIDGETS_C_API void lui_widget_on_obstructed (LuiWidget* widget, LuiObstructe
 LUI_WIDGETS_C_API bool lui_widget_base_obstructed (LuiWidget* widget, int32_t x, int32_t y);
 
 /* Built-in widgets */
-
-/** A button that shows `text`. */
-LUI_WIDGETS_C_API LuiWidget* lui_text_button_new (const char* text);
-LUI_WIDGETS_C_API void lui_button_set_text (LuiWidget* button, const char* text);
-LUI_WIDGETS_C_API void lui_button_on_clicked (LuiWidget* button, LuiNotify clicked, void* data);
-
-/** A slider and a dial: each holds a value in a range, 0 to 1 at first. */
-LUI_WIDGETS_C_API LuiWidget* lui_slider_new (void);
-LUI_WIDGETS_C_API LuiWidget* lui_dial_new (void);
-LUI_WIDGETS_C_API void lui_ranged_set_range (LuiWidget* ranged, double min, double max);
-LUI_WIDGETS_C_API double lui_ranged_value (const LuiWidget* ranged);
-/** Sets the value, without calling the value-changed callback. */
-LUI_WIDGETS_C_API void lui_ranged_set_value (LuiWidget* ranged, double value);
-LUI_WIDGETS_C_API void lui_ranged_on_value_changed (LuiWidget* ranged, LuiNotify changed, void* data);
 
 /** A box to type a line of text into. */
 LUI_WIDGETS_C_API LuiWidget* lui_entry_new (void);

@@ -11,20 +11,20 @@ The tree decides two things:
 - **Where a widget is.** A child's position, set with `set_bounds`, is measured from its parent's top-left corner. Moving a parent moves its children with it.
 - **What's on top.** A parent is drawn first and its children over it, in the order they were added.
 
-A parent doesn't own its children. Usually they're members of the parent, so they live exactly as long as it does:
+A parent doesn't own its children. Usually they're members of the parent, so they live exactly as long as it does. Here a `Sketch` holds a line of text to type a name into, and a `Pad` to draw on, which [Mouse Events](#mouse-events) below writes:
 
 ```cpp
-class Mixer : public Widget {
+class Sketch : public Widget {
 public:
-    Mixer() {
-        add (volume);
-        add (mute);
+    Sketch() {
+        add (name);
+        add (pad);
         show_all();
     }
 
 private:
-    Slider volume;
-    TextButton mute { "Mute" };
+    Entry name;
+    Pad pad;
 };
 ```
 
@@ -41,8 +41,8 @@ A new widget is hidden. `set_visible (true)` shows one widget, and `show_all()` 
 ```cpp
 void resized() override {
     auto area = frame().reduced (8);
-    mute.set_bounds (area.slice_bottom (30));
-    volume.set_bounds (area);
+    name.set_bounds (area.slice_top (30));
+    pad.set_bounds (area);
 }
 ```
 
@@ -101,24 +101,8 @@ The keyboard goes to one widget at a time, the one that has **focus**. A widget 
 
 ## Built-In Widgets
 
-**`Button`** is a widget that can be clicked. Its `on_clicked` is a function it calls when it is. **`TextButton`** is a button that shows a line of text, set with `set_text`:
-
-```cpp
-TextButton play { "Play" };
-play.on_clicked = [this]() { start(); };
-```
-
-**`Slider`** and **`Dial`** let people choose a number by dragging. A slider is a straight track, and a dial turns. Both have a range, set with `set_range`, and a value in it:
-
-```cpp
-Slider gain;
-gain.set_range (0.0, 1.0);
-gain.set_value (0.5, Notify::NONE);
-gain.on_value_changed = [this]() { set_gain (gain.value()); };
-```
-
-`on_value_changed` is called each time the value changes. `set_value`'s second argument says whether setting it from code calls `on_value_changed` too: `Notify::NONE` doesn't, and `Notify::SYNC` does, before `set_value` returns. `set_type` chooses how a slider looks: `Slider::VERTICAL` and `Slider::HORIZONTAL` draw a handle on a track, and `Slider::VERTICAL_BAR`, the type a new slider has, and `Slider::HORIZONTAL_BAR` fill a bar up to the value.
-
 **`Entry`** is one line of text that can be typed into. Clicking it gives it focus.
 
 **`Embed`** is a widget that holds a native view, one made by the operating system's own toolkit or by another library, so it can sit among other widgets.
+
+Buttons, sliders, dials and the styles that draw them are written in Lui, in the `widgets` module, on top of the same `Widget` (see [](scripts.md)). A C++ program draws its own, as the quit button in [A First Window](first-window.md) does.

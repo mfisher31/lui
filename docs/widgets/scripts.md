@@ -135,7 +135,7 @@ end
 2. `self.add (self.quit)` makes the button a child of the pad.
 3. A widget doesn't place its children by itself. `resized` runs each time the pad's size changes, and puts the button 10 pixels from the bottom right corner, whatever the size. `set_bounds` takes the left, top, width and height, in the parent's coordinates.
 
-The other built-in widgets are `widgets.Slider`, `widgets.Dial` and `widgets.Entry`, a box to type text in. A slider and a dial hold a value, read with `value()` and changed with `set_value`, in a range set with `set_range`. They call their `value_changed` method when someone moves them, which a class extending them overrides.
+[Built-In Widgets](#built-in-widgets) below lists the others.
 
 ## Showing the Window
 
@@ -163,6 +163,120 @@ The collector frees a widget once nothing in Lui refers to it, and the widget di
 - A widget that isn't shown or added anywhere has to be kept in a variable, a field or an array, like any other object.
 
 The toolkit itself only refers to a widget's handlers **weakly**: it calls them while Lui keeps the widget, but doesn't keep the widget from being collected. That's what lets a widget be freed when nothing uses it, even though the toolkit holds handlers that call its methods.
+
+## Built-In Widgets
+
+The `widgets` module comes with these widgets. Each is a class extending `Widget`, written in Lui, so it can be read in `modules/widgets.lui` and extended like any class. The demo in `examples/demo/main.lui` has a page for each, and runs the same way as the program on this page.
+
+**`widgets.Button`** is something to click. It calls its `clicked` method when it's pressed and then released over the button. Releasing the mouse somewhere else doesn't count, so a press can be taken back by moving off before letting go. A button can also be **toggled** on and off, for things like a mute switch: `button.toggle (true)` turns it on, and its `toggled` field says whether it's on. Toggling only changes how it's drawn, so `clicked` decides what a click does to it.
+
+**`widgets.TextButton`** is a button that shows a line of text, given when it's made, as in `widgets.TextButton ("Play")`, and changed with `set_text`.
+
+**`widgets.Slider`** and **`widgets.Dial`** hold a number, which someone changes by dragging. A slider is moved along its length, and a dial is turned by dragging right to raise it or left to lower it. Both extend `widgets.Ranged`, which holds the number:
+
+- `set_range (min, max)` sets the lowest and highest the value can be. It's 0 to 1 at first. A range whose minimum isn't below its maximum is ignored.
+- `value()` gives the value, and `set_value` sets it. A value outside the range is kept inside it: past the maximum, it's the maximum.
+- `value_changed()` is called when someone moves it, and a class extending it overrides it to answer.
+
+Setting the value from code doesn't call `value_changed`. A program often sets a slider to show a value it already has, such as a gain it loaded from a file, and answering that as if someone had moved the slider would set the gain again for nothing. Here a slider prints its value as it's dragged:
+
+```
+class Gain : widgets.Slider
+    override function value_changed()
+        print ("gain " .. self.value())
+    end
+end
+
+var gain = Gain()
+gain.set_range (0, 2)
+gain.set_value (1)      # prints nothing
+gain.set_vertical (false)
+gain.set_bar (false)
+```
+
+A slider is vertical, with its maximum at the top, and is drawn as a bar that fills up to its value. `set_vertical (false)` makes it horizontal, with its maximum on the right, and `set_bar (false)` draws a thumb on a track instead of a bar.
+
+**`widgets.Entry`** is a box to type one line of text into.
+
+A class that extends a built-in widget can override any of its methods. A built-in widget draws itself in `paint`, and does what it does in the mouse's methods, such as `pressed`. A class that overrides one of those and still wants what the widget does calls `super`'s first:
+
+```
+class Shy : widgets.TextButton
+    override function enter (event: widgets.Event*)
+        super.enter (event)
+        self.set_text ("Hi")
+    end
+end
+```
+
+## Styles
+
+The built-in widgets don't choose their own colors. Each draws with a **style**, an object of the class `widgets.Style`, which holds the colors and does the drawing. That keeps the look of a program in one place: changing a style changes every widget that uses it.
+
+A style's colors are fields, which can be changed like any field. Colors are numbers in the form `0xAARRGGBB`, as `graphics.rgb` and `graphics.rgba` make them:
+
+| Field | What it colors |
+| --- | --- |
+| `foreground` | what's on or active, such as a toggled button's outline |
+| `view_background` | behind everything in a window |
+| `button_base`, `button_on` | a button, and a toggled one |
+| `button_text_off`, `button_text_on` | a text button's text, and a toggled one's |
+| `slider_base`, `slider_track`, `slider_thumb` | behind a bar, the track a thumb moves on, and the bar or thumb |
+| `dial_base`, `dial_outline`, `dial_pointer` | a dial's circle, its edge, and the line that points at its value |
+
+### Which Style a Widget Uses
+
+Every widget finds its style the same way:
+
+1. Its own, if it's been given one with `set_style`.
+2. Otherwise, its parent's style, found the same way, so a style given to a widget is used by every widget inside it.
+3. At the top of the tree, the **global** style, set with `widgets.set_style`.
+
+So a program sets its overall look once, and changes it for one part of a window, or one widget, where it needs to:
+
+```
+var warm = widgets.Style()
+warm.foreground = graphics.rgb (255, 96, 64)
+warm.slider_thumb = graphics.darker (warm.foreground, 0.5)
+widgets.set_style (warm)
+
+var dark = widgets.Style()
+dark.button_base = graphics.rgb (24, 24, 24)
+var panel = widgets.Widget()
+panel.set_style (dark)       # panel, and every widget in it
+panel.add (gain)
+```
+
+1. `widgets.Style()` makes a style with the default colors, and the next two lines change two of them. `graphics.darker` moves a color toward black, and `graphics.brighter` toward white: the larger the amount, the further.
+2. `widgets.set_style (warm)` makes `warm` the global style. Widgets already on screen use it the next time they're drawn, so a program that changes it while a window is open calls `repaint()` on the window's widget.
+3. `panel.set_style (dark)` gives `panel` its own style, which `gain`, inside it, uses too. `gain.set_style (nil)` would go back to its parent's style if it had one of its own, and `widget.find_style()` says which style a widget uses.
+
+### Drawing Differently
+
+A style draws each part of a widget in a method of its own, so a class that extends `widgets.Style` changes how a part looks by overriding its method:
+
+| Method | Draws |
+| --- | --- |
+| `draw_button_shape (g, button, highlight, down)` | a button's background. `highlight` is true while the mouse is over it or pressing it, and `down` while it's pressing it |
+| `draw_button_text (g, button, highlight, down)` | a text button's text, over its shape |
+| `draw_slider (g, slider, position)` | a slider. `position` is how many pixels along it the value is: from the left, or from the top for a vertical slider |
+| `draw_slider_track (g, slider, position)`, `draw_slider_thumb (g, slider, position)` | a slider that isn't a bar: `draw_slider` calls them |
+| `draw_dial (g, dial)` | a dial |
+
+Here buttons are drawn as plain rectangles, and everything else as the default style draws it:
+
+```
+class Flat : widgets.Style
+    override function draw_button_shape (g: graphics.Graphics, button: widgets.Button, highlight: bool, down: bool)
+        graphics.set_color (g, if button.toggled then self.button_on else self.button_base)
+        graphics.fill_rect (g, 0, 0, button.width(), button.height())
+    end
+end
+
+widgets.set_style (Flat())
+```
+
+Each method draws in the widget's own coordinates, with (0, 0) at its top left corner, as `paint` does.
 
 ## Drawing Shapes
 

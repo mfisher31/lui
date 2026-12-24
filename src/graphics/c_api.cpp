@@ -26,6 +26,15 @@ void lui_graphics_set_color (LuiGraphics* g, uint32_t argb) { graphics_of (g).se
 void lui_graphics_set_font_size (LuiGraphics* g, double height) { graphics_of (g).set_font (height); }
 void lui_graphics_set_line_width (LuiGraphics* g, double width) { graphics_of (g).context().set_line_width (width); }
 
+void lui_graphics_save (LuiGraphics* g) { graphics_of (g).save(); }
+void lui_graphics_restore (LuiGraphics* g) { graphics_of (g).restore(); }
+void lui_graphics_translate (LuiGraphics* g, double dx, double dy) { graphics_of (g).context().translate (dx, dy); }
+void lui_graphics_rotate (LuiGraphics* g, double radians) { graphics_of (g).context().transform (Transform::rotation (radians)); }
+
+void lui_graphics_clip (LuiGraphics* g, double x, double y, double width, double height) {
+    graphics_of (g).clip (rect_of (x, y, width, height).as<int>());
+}
+
 void lui_graphics_fill_rect (LuiGraphics* g, double x, double y, double width, double height) {
     graphics_of (g).fill_rect (rect_of (x, y, width, height));
 }

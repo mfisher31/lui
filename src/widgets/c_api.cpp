@@ -10,12 +10,8 @@
 #include <unordered_set>
 
 #include <lui/graphics/graphics.hpp>
-#include <lui/widgets/button.hpp>
-#include <lui/widgets/dial.hpp>
 #include <lui/widgets/entry.hpp>
 #include <lui/widgets/main.hpp>
-#include <lui/widgets/ranged.hpp>
-#include <lui/widgets/slider.hpp>
 #include <lui/widgets/widget.hpp>
 
 #if defined(__APPLE__)
@@ -217,49 +213,6 @@ void lui_widget_on_enter (LuiWidget* widget, LuiMouse enter, void* data) { set_c
 void lui_widget_on_exit (LuiWidget* widget, LuiMouse exit, void* data) { set_callback (widget, &ScriptWidget::on_exit, exit, data); }
 void lui_widget_on_obstructed (LuiWidget* widget, LuiObstructed obstructed, void* data) { set_callback (widget, &ScriptWidget::on_obstructed, obstructed, data); }
 bool lui_widget_base_obstructed (LuiWidget* widget, int32_t x, int32_t y) { return widget_of (widget)->Widget::obstructed (x, y); }
-
-LuiWidget* lui_text_button_new (const char* text) { return handle_of (new TextButton (text != nullptr ? text : "")); }
-
-void lui_button_set_text (LuiWidget* button, const char* text) {
-    if (auto* b = dynamic_cast<TextButton*> (widget_of (button)))
-        b->set_text (text != nullptr ? text : "");
-}
-
-void lui_button_on_clicked (LuiWidget* button, LuiNotify clicked, void* data) {
-    if (auto* b = dynamic_cast<Button*> (widget_of (button))) {
-        if (clicked == nullptr)
-            b->on_clicked = nullptr;
-        else
-            b->on_clicked = [clicked, data]() { clicked (data); };
-    }
-}
-
-LuiWidget* lui_slider_new (void) { return handle_of (new Slider()); }
-LuiWidget* lui_dial_new (void) { return handle_of (new Dial()); }
-
-void lui_ranged_set_range (LuiWidget* ranged, double min, double max) {
-    if (auto* r = dynamic_cast<Ranged*> (widget_of (ranged)))
-        r->set_range (min, max);
-}
-
-double lui_ranged_value (const LuiWidget* ranged) {
-    const auto* r = dynamic_cast<const Ranged*> (widget_of (ranged));
-    return r != nullptr ? r->value() : 0.0;
-}
-
-void lui_ranged_set_value (LuiWidget* ranged, double value) {
-    if (auto* r = dynamic_cast<Ranged*> (widget_of (ranged)))
-        r->set_value (value, Notify::NONE);
-}
-
-void lui_ranged_on_value_changed (LuiWidget* ranged, LuiNotify changed, void* data) {
-    if (auto* r = dynamic_cast<Ranged*> (widget_of (ranged))) {
-        if (changed == nullptr)
-            r->on_value_changed = nullptr;
-        else
-            r->on_value_changed = [changed, data]() { changed (data); };
-    }
-}
 
 LuiWidget* lui_entry_new (void) { return handle_of (new Entry()); }
 

@@ -18,7 +18,7 @@ SPDX-License-Identifier = "ISC"
 # The widgets toolkit's own files that can't hold a comment
 [[annotations]]
 path = [
-    "demo/Info.plist.in",
+    "archive/demo/Info.plist.in",
     "resources/icon.png",
     "resources/icon.svg",
     "src/graphics/stb/.clang-format",
@@ -74,7 +74,7 @@ SPDX-FileCopyrightText = "2011 Christian Robertson"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = "demo/res/lv2_logo.png"
+path = "archive/demo/res/lv2_logo.png"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2010-2024 David Robillard <d@drobilla.net>"
 SPDX-License-Identifier = "ISC"

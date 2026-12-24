@@ -1,0 +1,381 @@
+# SPDX-FileCopyrightText: 2026 Michael Fisher
+# SPDX-License-Identifier: ISC
+
+# The widgets demo: a window with a page for each kind of built-in widget,
+# chosen from a list down its left side. It opens a window, so it's run by
+# hand:
+#
+#     build/lui examples/demo/main.lui
+
+import graphics
+import math
+import widgets
+
+var main = widgets.main()
+
+var text_color = 0xffeeeeee
+
+# A text button that runs a function when it's clicked, so one class serves
+# every button in the demo
+class ActionButton : widgets.TextButton
+    action: (() -> ())? = nil
+
+    override function clicked()
+        var action = self.action
+        if action != nil then
+            action()
+        end
+    end
+end
+
+function button (text: string, action: () -> ()): ActionButton
+    var made = ActionButton (text)
+    made.action = action
+    return made
+end
+
+# A slider and a dial that tell their page when someone moves them
+class DemoSlider : widgets.Slider
+    moved: ((widgets.Ranged) -> ())? = nil
+
+    override function value_changed()
+        var moved = self.moved
+        if moved != nil then
+            moved (self)
+        end
+    end
+end
+
+class DemoDial : widgets.Dial
+    moved: ((widgets.Ranged) -> ())? = nil
+
+    override function value_changed()
+        var moved = self.moved
+        if moved != nil then
+            moved (self)
+        end
+    end
+end
+
+# A number with at most two decimals
+function shown (value: double): string
+    return "" .. math.round (value * 100) / 100
+end
+
+# Every page fills itself with the same grey
+class Page : widgets.Widget
+    override function paint (g: graphics.Graphics)
+        graphics.set_color (g, 0xff333333)
+        graphics.fill_rect (g, 0, 0, self.width(), self.height())
+    end
+end
+
+# The value of the slider or dial that was moved last, and its range, along
+# the bottom of a page
+class ValuePage : Page
+    value_text: string = "VALUE: N/A"
+    range_text: string = "MIN: N/A   MAX: N/A"
+
+    function show_value (moved: widgets.Ranged)
+        self.value_text = "VALUE: " .. shown (moved.value())
+        self.range_text = "MIN: " .. shown (moved.min) .. "   MAX: " .. shown (moved.max)
+        self.repaint()
+    end
+
+    override function paint (g: graphics.Graphics)
+        super.paint (g)
+        graphics.set_font_size (g, 11)
+        graphics.set_color (g, text_color)
+        var y = self.height() - 34
+        graphics.draw_text (g, self.range_text, 12, y, self.width() - 24, 30, graphics.left | graphics.bottom)
+        graphics.draw_text (g, self.value_text, 12, y, self.width() - 24, 30, graphics.right | graphics.bottom)
+    end
+end
+
+# Eleven sliders, and a button that switches them between their four kinds
+class SlidersPage : ValuePage
+    sliders: [DemoSlider] = {}
+    kind: int = 0           # an index into kinds
+    kinds: [string] = { "Vertical Bar", "Vertical", "Horizontal Bar", "Horizontal" }
+    next: ActionButton = ActionButton ("Vertical Bar")
+
+    function init()
+        var count = 11
+        var i = 0
+        while i < count do
+            var slider = DemoSlider()
+            slider.set_range (0, 100)
+            slider.set_value (100 * i / (count - 1))
+            slider.moved = function (moved: widgets.Ranged) self.show_value (moved) end
+            self.sliders[i] = slider
+            self.add (slider)
+            i += 1
+        end
+        self.show_value (self.sliders[0])
+        self.next.action = function() self.next_kind() end
+        self.add (self.next)
+    end
+
+    function vertical(): bool
+        return self.kind < 2
+    end
+
+    function next_kind()
+        self.kind = (self.kind + 1) % 4
+        self.next.set_text (self.kinds[self.kind])
+        var i = 0
+        while i < len (self.sliders) do
+            self.sliders[i].set_vertical (self.vertical())
+            self.sliders[i].set_bar (self.kind % 2 == 0)
+            i += 1
+        end
+        self.resized()
+    end
+
+    # Each slider gets a strip across or down the page, between the button at
+    # the top and the text at the bottom. Sliders that don't fit are hidden.
+    override function resized()
+        self.next.set_bounds (math.trunc_int (self.width() / 2) - 60, 10, 120, 30)
+        var left = 5
+        var top = 45
+        var right = self.width() - 5
+        var bottom = self.height() - 21
+        var room = if self.vertical() then right - left else bottom - top
+        var step = math.min_int (37, math.max_int (28, math.trunc_int (room / len (self.sliders))))
+        var gap = 10
+        var at = if self.vertical() then left else top
+        var i = 0
+        while i < len (self.sliders) do
+            var slider = self.sliders[i]
+            if self.vertical() then
+                slider.set_bounds (at, top, step, bottom - top)
+                slider.set_visible (at + step <= right)
+            else
+                slider.set_bounds (left, at, right - left, step)
+                slider.set_visible (at + step <= bottom)
+            end
+            at += step + gap
+            i += 1
+        end
+    end
+end
+
+# Ten dials in rows, and a button that sets them all back to where they
+# started
+class DialsPage : ValuePage
+    dials: [DemoDial] = {}
+    reset: ActionButton = ActionButton ("Reset")
+
+    function init()
+        var i = 0
+        while i < 10 do
+            var dial = DemoDial()
+            dial.set_range (0, 100)
+            dial.moved = function (moved: widgets.Ranged) self.show_value (moved) end
+            self.dials[i] = dial
+            self.add (dial)
+            i += 1
+        end
+        self.show_value (self.dials[0])
+        self.reset.action = function() self.reset_values() end
+        self.add (self.reset)
+        self.reset_values()
+    end
+
+    function reset_values()
+        var i = 0
+        while i < len (self.dials) do
+            var dial = self.dials[i]
+            dial.set_value (dial.min + (dial.max - dial.min) * 0.64)
+            i += 1
+        end
+    end
+
+    # Dials fill rows from the left, starting a new row when one is full
+    override function resized()
+        self.reset.set_bounds (math.trunc_int (self.width() / 2) - 60, 10, 120, 30)
+        var size = 104
+        var left = 5
+        var right = self.width() - 5
+        var x = left
+        var y = 45
+        var i = 0
+        while i < len (self.dials) do
+            if x + size > right then
+                x = left
+                y += size
+            end
+            self.dials[i].set_bounds (x + 1, y + 1, size - 2, size - 2)
+            x += size
+            i += 1
+        end
+    end
+end
+
+# Three buttons, and a message saying which was clicked last
+class ButtonsPage : Page
+    message: string = "Click a button..."
+    quit: ActionButton = ActionButton ("Quit")
+    apply: ActionButton = ActionButton ("Apply")
+    ok: ActionButton = ActionButton ("Ok")
+
+    function init()
+        self.quit.action = function() widgets.quit (main) end
+        self.apply.action = function() self.say ("Apply clicked!") end
+        self.ok.action = function() self.say ("OK clicked!") end
+        self.add (self.quit)
+        self.add (self.apply)
+        self.add (self.ok)
+    end
+
+    function say (message: string)
+        self.message = message
+        self.repaint()
+    end
+
+    override function paint (g: graphics.Graphics)
+        super.paint (g)
+        graphics.set_color (g, text_color)
+        graphics.set_font_size (g, 24)
+        graphics.draw_text (g, self.message, 0, 0, self.width(), self.height() - 40, graphics.center | graphics.middle)
+    end
+
+    # Along the bottom: Quit on the left, and Apply and Ok on the right
+    override function resized()
+        var y = self.height() - 36
+        var right = self.width() - 4
+        self.quit.set_bounds (4, y, 120, 32)
+        self.ok.set_bounds (right - 120, y, 120, 32)
+        self.apply.set_bounds (right - 244, y, 120, 32)
+    end
+end
+
+# A filled circle with an outline, a square and a triangle
+class ShapesPage : Page
+    override function paint (g: graphics.Graphics)
+        super.paint (g)
+        var middle = self.height() / 2
+        var size = 100
+        var spacing = 150
+        var x = 100
+
+        var circle = graphics.path()
+        graphics.add_ellipse (circle, x, middle - size / 2, size, size)
+        graphics.set_color (g, 0xffffffff)
+        graphics.fill_path (g, circle)
+        graphics.set_color (g, 0xffff0000)
+        graphics.set_line_width (g, 3)
+        graphics.stroke_path (g, circle)
+
+        graphics.set_color (g, 0xff00ff00)
+        graphics.fill_rect (g, x + spacing, middle - size / 2, size, size)
+
+        # An equilateral triangle, as tall as its sides times 0.866
+        var center = x + spacing * 2 + size / 2
+        var half = size * 0.866 / 2
+        var triangle = graphics.path()
+        graphics.move_to (triangle, center, middle - half)
+        graphics.line_to (triangle, center + size / 2, middle + half)
+        graphics.line_to (triangle, center - size / 2, middle + half)
+        graphics.close (triangle)
+        graphics.set_color (g, 0xff00ffff)
+        graphics.fill_path (g, triangle)
+    end
+end
+
+# A line of text to type into: click it first
+class EntryPage : Page
+    entry: widgets.Entry = widgets.Entry()
+
+    function init()
+        self.add (self.entry)
+    end
+
+    override function resized()
+        self.entry.set_bounds (10, 10, self.width() - 20, 30)
+    end
+end
+
+var page_names: [string] = { "Sliders", "Dials", "Buttons", "Shapes", "Entry" }
+
+function make_page (index: int): widgets.Widget
+    if index == 0 then
+        return SlidersPage()
+    elseif index == 1 then
+        return DialsPage()
+    elseif index == 2 then
+        return ButtonsPage()
+    elseif index == 3 then
+        return ShapesPage()
+    end
+    return EntryPage()
+end
+
+# The whole window: a button for each page down the left, and the page
+# chosen last beside them. The chosen page's button is toggled on.
+class Demo : widgets.Widget
+    choices: [ActionButton] = {}
+    page: widgets.Widget? = nil
+    current: int = -1
+
+    function init()
+        var i = 0
+        while i < len (page_names) do
+            var index = i
+            var choice = button (page_names[i], function() self.show_page (index) end)
+            self.choices[i] = choice
+            self.add (choice)
+            i += 1
+        end
+        self.show_page (0)
+    end
+
+    function show_page (index: int)
+        if index == self.current then
+            return
+        end
+        var old = self.page
+        if old != nil then
+            self.remove (old)
+        end
+        var page = make_page (index)
+        self.add (page)
+        page.show_all()
+        page.set_visible (true)
+        self.page = page
+        self.current = index
+        var i = 0
+        while i < len (self.choices) do
+            self.choices[i].toggle (i == index)
+            i += 1
+        end
+        self.resized()
+        self.repaint()
+    end
+
+    override function paint (g: graphics.Graphics)
+        graphics.set_color (g, 0xff252525)
+        graphics.fill_rect (g, 0, 0, self.width(), self.height())
+    end
+
+    # The list is 200 pixels wide, each button 40 tall, and the page takes
+    # the rest, inside a 4 pixel margin
+    override function resized()
+        var i = 0
+        while i < len (self.choices) do
+            self.choices[i].set_bounds (6, 5 + i * 40, 196, 38)
+            i += 1
+        end
+        var page = self.page
+        if page != nil then
+            page.set_bounds (208, 8, self.width() - 216, self.height() - 16)
+        end
+    end
+end
+
+var demo = Demo()
+demo.show_all()
+demo.set_visible (true)
+demo.set_size (750, 400)
+widgets.elevate (main, demo)
+widgets.run (main)

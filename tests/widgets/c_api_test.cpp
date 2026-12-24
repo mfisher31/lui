@@ -75,19 +75,6 @@ TEST (WidgetsC, AWidgetCanBeFreedBeforeOrAfterItsParent) {
     lui_widget_free (child);
 }
 
-TEST (WidgetsC, RangedWidgetsHoldAValue) {
-    int changed     = 0;
-    LuiWidget* dial = lui_dial_new();
-    lui_ranged_on_value_changed (dial, count, &changed);
-    lui_ranged_set_range (dial, 0, 10);
-    lui_ranged_set_value (dial, 4);
-    EXPECT_DOUBLE_EQ (lui_ranged_value (dial), 4);
-    EXPECT_EQ (changed, 0);
-    // A function for another kind of widget does nothing
-    lui_button_set_text (dial, "no");
-    lui_widget_free (dial);
-}
-
 TEST (WidgetsC, AnUnknownBackendGivesNull) {
     EXPECT_EQ (lui_main_new ("no such backend"), nullptr);
 }

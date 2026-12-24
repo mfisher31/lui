@@ -218,13 +218,13 @@ An interface value is never `nil` unless its type is optional, `Clock?`.
 
 ## Classes Over C++ Types
 
-The toolkit's widgets are C++ classes. A script's widget class should extend `Widget` the same way it extends a Lui class, and the `widgets` module can do that without anything special in the compiler.
+The toolkit's core is C++: `lui::widgets::Widget`, the tree, events and drawing. A script's widget class should extend `Widget` the same way it extends a Lui class, and the `widgets` module can do that without anything special in the compiler.
 
 1. **The module's `Widget` is a Lui class.** It holds the C handle, `handle: Handle?`, and its methods call the C functions. It has no `init`, so a script's class never has to call `super.init`.
-2. **The C++ object is made the first time it's needed.** `native()` makes it by calling `make_native()`, which each built-in widget's class overrides to make its own kind: `TextButton` makes a text button, `Dial` a dial. `Widget`'s own makes a `ScriptWidget`.
+2. **The C++ object is made the first time it's needed.** `native()` makes it by calling `make_native()`, which `Entry` overrides to make the C++ entry, the one built-in widget still written in C++. `Widget`'s own makes a `ScriptWidget`.
 3. **It hands C its methods.** `attach_native` sets each handler, such as `paint`, to a function that calls `self.paint (g)`. That call goes through the method table, so it runs whichever version the object's class has. The object keeps those functions, and C refers to them weakly.
 4. **Its own methods call the C++ defaults.** `Widget`'s `obstructed` calls `lui_widget_base_obstructed`, which runs `lui::widgets::Widget::obstructed`, so a subclass that doesn't override it gets the toolkit's behavior, and one that does can still call `super.obstructed (x, y)`. The other handlers' C++ defaults do nothing, so `Widget`'s versions are empty.
-5. **Built-in widgets report through methods.** A `TextButton` calls its `clicked` method, and a `Slider` or `Dial` its `value_changed`, which a subclass overrides.
+5. **Built-in widgets are Lui classes.** `Button`, `TextButton`, `Ranged`, `Slider` and `Dial` extend `Widget` in the module, handle the mouse in its methods, and draw with a `Style`, found on the widget, its parents or the global one. They report through methods: a button calls `clicked`, and a slider or dial `value_changed`, which a subclass overrides.
 
 ```
 import graphics
@@ -314,4 +314,4 @@ Each step is built in the interpreter and in compiled programs, with tests, docs
 2. **Extending a class** (built): fields stacked after the base's, method tables, `override` and its checks, `super`, `init` calling `super.init`, and direct calls in compiled programs. Only an object of a class in a hierarchy holds a method-table pointer, so a class that extends none and that none extends costs what it did in step 1. Direct calls come from the first two rules in Direct Calls; calling directly where the object's exact class is known is left for later.
 3. **`as`** (built): a checked conversion from a class to its subclass, with each class's array of bases. The bases and the depth are stored in the method table, just before the methods, so an object needs nothing more than the pointer it has. A class's own class, a base or an unrelated class is an error with `as`, and the value converted can be optional.
 4. **Interfaces** (built): matching by shape, interface values, direct calls when only one method can run, classes naming the interfaces they mean to satisfy, and `as` from an interface to a class. An interface's value is the object, with the interfaces' methods in each method table, instead of two pointers. A field can leave out its starting value when `init` sets it first, so a class can hold an interface. An interface doesn't include another's methods yet. See [](../reference/interfaces.md).
-5. **Widgets as classes** (built): the `widgets` module's `Widget` and built-ins are classes, their C++ objects are made when first needed, every handler is set, built-in widgets report through methods such as `clicked`, and `lui-widgets-c` has `lui_widget_base_obstructed`. See [](../widgets/scripts.md).
+5. **Widgets as classes** (built): the `widgets` module's `Widget` and built-ins are classes, their C++ objects are made when first needed, every handler is set, built-in widgets report through methods such as `clicked`, and `lui-widgets-c` has `lui_widget_base_obstructed`. Buttons, sliders, dials and their styles were then moved from C++ to Lui. See [](../widgets/scripts.md).

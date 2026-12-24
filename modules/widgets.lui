@@ -14,8 +14,13 @@
 # widget keeps the widgets added to it alive. When nothing refers to a
 # widget any more, the collector frees it, and it's removed from its
 # parent.
+#
+# How the built-in widgets look comes from a Style. A widget uses its own
+# style if it's been given one, or else its parent's, and so on up; a
+# widget with none above it uses the style set with set_style.
 
 import graphics
+import math
 
 extern "lui-widgets-c"
     export type Main
@@ -64,16 +69,7 @@ extern "lui-widgets-c"
     function widget_on_obstructed (widget: Handle, obstructed: (int32, int32) -> bool) = "lui_widget_on_obstructed"
     function widget_base_obstructed (widget: Handle, x: int32, y: int32): bool = "lui_widget_base_obstructed"
 
-    # Built-in widgets
-    function text_button_new (text: string): Handle = "lui_text_button_new"
-    function button_set_text (button: Handle, text: string) = "lui_button_set_text"
-    function button_on_clicked (button: Handle, clicked: () -> ()) = "lui_button_on_clicked"
-    function slider_new(): Handle = "lui_slider_new"
-    function dial_new(): Handle = "lui_dial_new"
-    function ranged_set_range (ranged: Handle, min: double, max: double) = "lui_ranged_set_range"
-    function ranged_value (ranged: Handle): double = "lui_ranged_value"
-    function ranged_set_value (ranged: Handle, value: double) = "lui_ranged_set_value"
-    function ranged_on_value_changed (ranged: Handle, changed: () -> ()) = "lui_ranged_on_value_changed"
+    # Widgets C draws itself
     function entry_new(): Handle = "lui_entry_new"
 end
 
@@ -124,14 +120,160 @@ type Hooks = {
     obstructed: (int, int) -> bool
 }
 
+# How the built-in widgets look. A class that extends it can draw them
+# differently by overriding its methods. Colors are 0xAARRGGBB, as
+# graphics.rgb and graphics.rgba make them.
+export class Style
+    foreground: int = 0xffffa400       # orange, for what's on or active
+    view_background: int = 0xff000000  # behind everything in a window
+    button_base: int = 0xff464646
+    button_on: int = 0x80e79500        # the foreground, half see-through and darker
+    button_text_off: int = 0xffeeeeee
+    button_text_on: int = 0xff090909
+    slider_base: int = 0xff141414
+    slider_track: int = 0xff090909
+    slider_thumb: int = 0xffa76b00     # the foreground, darker
+    dial_base: int = 0xff7f7f7f
+    dial_outline: int = 0xff252525
+    dial_pointer: int = 0xff000000
+
+    # A button's background. highlight is true while the mouse is over it or
+    # pressing it, and down while it's pressing it.
+    function draw_button_shape (g: graphics.Graphics, button: Button, highlight: bool, down: bool)
+        var base = if button.toggled then self.button_on else self.button_base
+        if not button.toggled and highlight then
+            base = graphics.brighter (base, if down then -0.035 else -0.015)
+        end
+        var width = button.width() - 2
+        var height = button.height() - 2
+        graphics.set_color (g, base)
+        graphics.fill_rounded_rect (g, 1, 1, width, height, 4)
+        graphics.set_color (g, if button.toggled then graphics.with_alpha (self.foreground, 0.7) else graphics.darker (base, 0.07))
+        graphics.set_line_width (g, 1.2)
+        graphics.draw_rounded_rect (g, 1, 1, width, height, 4)
+    end
+
+    # A text button's text, drawn over its shape
+    function draw_button_text (g: graphics.Graphics, button: TextButton, highlight: bool, down: bool)
+        var color = self.button_text_off
+        if button.toggled then
+            color = self.button_text_on
+        elseif highlight then
+            color = graphics.brighter (color, 0.05)
+        end
+        graphics.set_color (g, color)
+        graphics.set_font_size (g, math.min (13, button.height() * 0.55))
+        graphics.draw_text (g, button.text, 0, 0, button.width(), button.height(), graphics.center | graphics.middle)
+    end
+
+    # A slider, with its value position pixels along it: from the left, or
+    # for a vertical slider from the top
+    function draw_slider (g: graphics.Graphics, slider: Slider, position: double)
+        if slider.bar then
+            var width = slider.width()
+            var height = slider.height()
+            graphics.set_color (g, self.slider_base)
+            graphics.fill_rect (g, 0, 0, width, height)
+            graphics.set_color (g, self.slider_thumb)
+            if slider.vertical then
+                graphics.fill_rect (g, 0, position, width, height - position)
+            else
+                graphics.fill_rect (g, 0, 0, position, height)
+            end
+            return
+        end
+        graphics.save (g)
+        self.draw_slider_track (g, slider, position)
+        graphics.restore (g)
+        self.draw_slider_thumb (g, slider, position)
+    end
+
+    # The track a slider's thumb moves along
+    function draw_slider_track (g: graphics.Graphics, slider: Slider, position: double)
+        var track = 4
+        graphics.set_color (g, self.slider_track)
+        if slider.vertical then
+            graphics.fill_rect (g, (slider.width() - track) / 2, 0, track, slider.height())
+        else
+            graphics.fill_rect (g, 0, (slider.height() - track) / 2, slider.width(), track)
+        end
+    end
+
+    # The thumb of a slider that isn't a bar, kept inside its ends
+    function draw_slider_thumb (g: graphics.Graphics, slider: Slider, position: double)
+        var size = 16
+        var length = if slider.vertical then slider.height() else slider.width()
+        var at = 4.0
+        if length > 0 then
+            at = position / length * (length - size - 4) + 4
+        end
+        graphics.set_color (g, self.slider_thumb)
+        if slider.vertical then
+            graphics.fill_rounded_rect (g, slider.width() / 2 - size / 2, at, size, size, 6)
+        else
+            graphics.fill_rounded_rect (g, at, slider.height() / 2 - size / 2, size, size, 6)
+        end
+    end
+
+    # A dial: a circle with a line pointing at its value, which turns from
+    # the bottom left at the minimum to the bottom right at the maximum. A
+    # dial too small for the circle is left empty.
+    function draw_dial (g: graphics.Graphics, dial: Dial)
+        var radius = math.min (dial.width() / 2, dial.height() / 2) - 2
+        if radius <= 12 then
+            return
+        end
+        var cx = dial.width() / 2
+        var cy = dial.height() / 2
+        var inset = radius * 2 * 0.18
+        var circle = graphics.path()
+        graphics.add_ellipse (circle, cx - radius + inset, cy - radius + inset, (radius - inset) * 2, (radius - inset) * 2)
+        graphics.set_line_width (g, 2.5)
+        graphics.set_color (g, self.dial_base)
+        graphics.fill_path (g, circle)
+        graphics.set_color (g, self.dial_outline)
+        graphics.stroke_path (g, circle)
+
+        var start = -0.75 * math.pi
+        var trim = if radius > 32 then 3 else 2
+        var offset = if radius > 32 then -4 else -1
+        var pointer = graphics.path()
+        graphics.move_to (pointer, 0, offset)
+        graphics.line_to (pointer, 0, -radius + inset + trim)
+        graphics.save (g)
+        graphics.translate (g, cx, cy)
+        graphics.rotate (g, start + dial.ratio() * -2 * start)
+        graphics.set_line_width (g, 4)
+        graphics.set_color (g, self.dial_pointer)
+        graphics.stroke_path (g, pointer)
+        graphics.restore (g)
+    end
+end
+
+# The style a widget uses when no widget above it has its own
+var current_style = Style()
+
+# Sets the style for every widget that hasn't been given its own, and has no
+# widget above it with one. Widgets already on screen are drawn with it the
+# next time they're repainted.
+export function set_style (style: Style)
+    current_style = style
+end
+
+# The style set with set_style
+export function style(): Style
+    return current_style
+end
+
 # A widget. On its own, it draws nothing and takes no events: a class that
 # extends it overrides paint, pressed and the rest to say what it does. It
 # starts hidden, with no size.
 export class Widget
     handle: Handle? = nil
+    parent: Widget? = nil
     children: [Widget] = {}
+    style: Style? = nil          # its own style, if it's been given one
     hooks: Hooks? = nil          # what the widget C made calls, kept alive here
-    notify: (() -> ())? = nil    # what a built-in widget calls, kept alive here
 
     # Makes the widget C makes for this object: one that calls its methods.
     # Each built-in widget's class makes its own kind.
@@ -176,14 +318,27 @@ export class Widget
         return made
     end
 
-    # Adds a child, which its parent keeps until it's removed
+    # Adds a child, which its parent keeps until it's removed. A child that's
+    # in another widget is moved out of it.
     function add (child: Widget)
+        var old = child.parent
+        if old == self then
+            return
+        end
+        if old != nil then
+            old.remove (child)
+        end
         widget_add (self.native(), child.native())
         self.children[len (self.children)] = child
+        child.parent = self
     end
 
     function remove (child: Widget)
+        if child.parent != self then
+            return
+        end
         widget_remove (self.native(), child.native())
+        child.parent = nil
         var children: [Widget] = {}
         var i = 0
         while i < len (self.children) do
@@ -193,6 +348,30 @@ export class Widget
             i += 1
         end
         self.children = children
+    end
+
+    # Gives the widget its own style, which the widgets in it use too, unless
+    # they have their own. nil goes back to its parent's.
+    function set_style (style: Style?)
+        self.style = style
+        self.repaint()
+    end
+
+    # The style the widget draws with: its own, or else the nearest one above
+    # it, or else the one set with set_style
+    function find_style(): Style
+        var widget: Widget = self
+        while true do
+            var style = widget.style
+            if style != nil then
+                return style
+            end
+            var parent = widget.parent
+            if parent == nil then
+                return current_style
+            end
+            widget = parent
+        end
     end
 
     function set_bounds (x: int, y: int, width: int, height: int)
@@ -254,67 +433,214 @@ export function elevate (main: Main, widget: Widget): bool
     return true
 end
 
-# Built-in widgets. Each draws itself, so overriding paint or the mouse's
-# methods in a class that extends one changes nothing.
+# Built-in widgets. Each draws itself with its style, and handles the
+# mouse, so a class that extends one and overrides paint or a mouse method
+# calls super's to keep what it does.
 
-# A button showing text. A class that extends it overrides clicked.
-export class TextButton : Widget
+# A button: something to click, which can also be toggled on and off. A
+# class that extends it overrides clicked.
+export class Button : Widget
+    toggled: bool = false
+    down: bool = false     # while the mouse is pressing it
+    over: bool = false     # while the mouse is over it
+
+    # Called when the button is clicked: pressed, and released over it
+    function clicked() end
+
+    function toggle (on: bool)
+        if on != self.toggled then
+            self.toggled = on
+            self.repaint()
+        end
+    end
+
+    override function paint (g: graphics.Graphics)
+        self.find_style().draw_button_shape (g, self, self.over or self.down, self.down)
+    end
+
+    override function obstructed (x: int, y: int): bool
+        return true
+    end
+
+    override function enter (event: Event*)
+        if not self.over then
+            self.over = true
+            self.repaint()
+        end
+    end
+
+    override function exit (event: Event*)
+        if self.over then
+            self.over = false
+            self.repaint()
+        end
+    end
+
+    override function pressed (event: Event*)
+        if not self.down then
+            self.down = true
+            self.repaint()
+        end
+    end
+
+    override function released (event: Event*)
+        if not self.down then
+            return
+        end
+        self.down = false
+        self.repaint()
+        if event.x >= 0 and event.y >= 0 and event.x < self.width() and event.y < self.height() then
+            self.clicked()
+        end
+    end
+end
+
+# A button showing text
+export class TextButton : Button
     text: string
 
     function init (text: string)
         self.text = text
     end
 
-    override function make_native(): Handle
-        return text_button_new (self.text)
-    end
-
-    override function attach_native (handle: Handle)
-        var clicked = function() self.clicked() end
-        button_on_clicked (handle, clicked)
-        self.notify = clicked
-    end
-
-    # Called when the button is clicked
-    function clicked() end
-
     function set_text (text: string)
-        self.text = text
-        button_set_text (self.native(), text)
+        if text != self.text then
+            self.text = text
+            self.repaint()
+        end
+    end
+
+    override function paint (g: graphics.Graphics)
+        super.paint (g)
+        self.find_style().draw_button_text (g, self, self.over or self.down, self.down)
     end
 end
 
 # A widget that holds a value in a range, 0 to 1 at first: a Slider or a
 # Dial. A class that extends one overrides value_changed.
 export class Ranged : Widget
-    override function attach_native (handle: Handle)
-        var changed = function() self.value_changed() end
-        ranged_on_value_changed (handle, changed)
-        self.notify = changed
-    end
+    min: double = 0
+    max: double = 1
+    current: double = 0
 
     # Called when someone moves it, not when set_value is called
     function value_changed() end
 
-    function set_range (min: double, max: double)
-        ranged_set_range (self.native(), min, max)
-    end
-
     function value(): double
-        return ranged_value (self.native())
+        return self.current
     end
 
+    # Where the value is in its range: 0 at the minimum and 1 at the maximum
+    function ratio(): double
+        return (self.current - self.min) / (self.max - self.min)
+    end
+
+    # Sets the range, if min is below max, and keeps the value inside it
+    function set_range (min: double, max: double)
+        if min >= max then
+            return
+        end
+        self.min = min
+        self.max = max
+        self.set_value (self.current)
+        self.repaint()
+    end
+
+    # Sets the value, kept inside the range
     function set_value (value: double)
-        ranged_set_value (self.native(), value)
+        var kept = math.clamp (value, self.min, self.max)
+        if kept != self.current then
+            self.current = kept
+            self.repaint()
+        end
+    end
+
+    # Sets the value as someone moving it does: value_changed is called if
+    # the value changes
+    function move (value: double)
+        var before = self.current
+        self.set_value (value)
+        if self.current != before then
+            self.value_changed()
+        end
     end
 end
 
+# A slider, moved by pressing and dragging along it. It's vertical and drawn
+# as a bar at first; set_vertical and set_bar change that.
 export class Slider : Ranged
-    override function make_native(): Handle return slider_new() end
+    vertical: bool = true
+    bar: bool = true
+
+    function set_vertical (vertical: bool)
+        self.vertical = vertical
+        self.repaint()
+    end
+
+    # A bar fills up to the value; otherwise a thumb on a track shows it
+    function set_bar (bar: bool)
+        self.bar = bar
+        self.repaint()
+    end
+
+    # Where the value is, in pixels along the slider: from the left, or for a
+    # vertical slider from the top, where the maximum is
+    function position(): double
+        if self.vertical then
+            return self.height() * (1 - self.ratio())
+        end
+        return self.width() * self.ratio()
+    end
+
+    override function paint (g: graphics.Graphics)
+        self.find_style().draw_slider (g, self, self.position())
+    end
+
+    override function obstructed (x: int, y: int): bool
+        return true
+    end
+
+    override function pressed (event: Event*)
+        self.drag (event)
+    end
+
+    override function drag (event: Event*)
+        var span = self.max - self.min
+        if self.vertical then
+            if self.height() > 0 then
+                self.move (self.max - math.clamp (event.y, 0, self.height()) / self.height() * span)
+            end
+        elseif self.width() > 0 then
+            self.move (self.min + math.clamp (event.x, 0, self.width()) / self.width() * span)
+        end
+    end
 end
 
+# A dial, turned by pressing it and dragging right to raise its value, or
+# left to lower it
 export class Dial : Ranged
-    override function make_native(): Handle return dial_new() end
+    down_x: double = 0
+    down_value: double = 0
+
+    override function paint (g: graphics.Graphics)
+        self.find_style().draw_dial (g, self)
+    end
+
+    override function obstructed (x: int, y: int): bool
+        return true
+    end
+
+    override function pressed (event: Event*)
+        self.down_x = event.x
+        self.down_value = self.current
+    end
+
+    override function drag (event: Event*)
+        if self.width() > 0 then
+            var turned = (event.x - self.down_x) / self.width()
+            self.move (self.down_value + turned * math.max (1, (self.max - self.min) / 2))
+        end
+    end
 end
 
 # A box to type a line of text in

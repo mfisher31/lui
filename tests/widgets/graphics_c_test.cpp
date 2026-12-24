@@ -5,8 +5,10 @@
 
 #include <lui/graphics/graphics.h>
 
-// The C functions for paths. Drawing needs graphics from a window, so the
-// widgets demo and examples cover it.
+#include "recording.hpp"
+
+// The C functions for paths, and for what reaches the drawing context. What's
+// drawn needs a window, so the widgets examples cover it.
 
 TEST (GraphicsC, PathsHoldWhatsAdded) {
     LuiPath* path = lui_path_new();
@@ -30,4 +32,18 @@ TEST (GraphicsC, PathsHoldWhatsAdded) {
 
 TEST (GraphicsC, FreeingNullDoesNothing) {
     lui_path_free (nullptr);
+}
+
+
+TEST (GraphicsC, SaveRestoreAndTransformsReachTheContext) {
+    lui::test::Recording context;
+    lui::graphics::Graphics graphics (context);
+    auto g = reinterpret_cast<LuiGraphics*> (&graphics);
+
+    lui_graphics_save (g);
+    lui_graphics_translate (g, 10, 20);
+    lui_graphics_rotate (g, 3.14159265358979 / 2);
+    lui_graphics_clip (g, 1, 2, 30, 40);
+    lui_graphics_restore (g);
+    EXPECT_EQ (context.calls, "save\ntranslate 10 20\nrotate 1.57\nclip 1 2 30 40\nrestore\n");
 }

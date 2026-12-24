@@ -32,7 +32,7 @@ python3 scripts/format.py    # clang-format src/; run before committing
 - `include/lui/widgets/`, `src/widgets/`: `lui-widgets`, in `lui::widgets`: windows, events and widgets, and the Cairo and OpenGL backends, and `lui-widgets-c`, the C functions `modules/widgets.lui` calls, built from the same sources and linking lui-graphics-c. `LUI_BUILD_WIDGETS` builds them
 - `src/widgets/pugl/`, `src/widgets/nanovg/`, `src/graphics/stb/stb_*.h`: libraries copied in from elsewhere: leave them as they are
 - `tests/`: GoogleTest, one file per component; `tests/widgets/` tests the toolkit
-- `demo/`: the widgets demo, one program for each backend
+- `archive/demo/`: the C++ widgets demo, not built. `examples/demo/` is its Lui version, without the images page yet
 - `examples/`: one folder per example, each a `main.lui` and the `expected.txt` it prints; ctest runs and compiles each
 - `docs/`: Sphinx with MyST Markdown
 - `editors/vscode/`: syntax highlighting

@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2022 Michael Fisher
 // SPDX-License-Identifier: ISC
 
-#include <lui/widgets/button.hpp>
 #include <lui/widgets/main.hpp>
 #include <lui/widgets/style.hpp>
 

@@ -34,13 +34,9 @@ endforeach()
 # The toolkit's own sources and the platform's, added to `target`
 function(lui_widgets_core target)
     target_sources(${target} PRIVATE
-        button.cpp
-        dial.cpp
         embed.cpp
         entry.cpp
         main.cpp
-        ranged.cpp
-        slider.cpp
         style.cpp
         view.cpp
         widget.cpp

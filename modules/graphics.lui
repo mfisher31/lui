@@ -5,6 +5,8 @@
 # draws on something, such as the paint function of a widget from the
 # widgets module, and is only good until that function returns.
 
+import math
+
 extern "lui-graphics-c"
     export type Graphics
     export type Path
@@ -13,6 +15,14 @@ extern "lui-graphics-c"
     export function set_color (g: Graphics, argb: uint32) = "lui_graphics_set_color"
     export function set_font_size (g: Graphics, height: double) = "lui_graphics_set_font_size"
     export function set_line_width (g: Graphics, width: double) = "lui_graphics_set_line_width"
+
+    # Saving and restoring the color, line width, font, origin, rotation and
+    # clip, and changing the origin, rotation and clip
+    export function save (g: Graphics) = "lui_graphics_save"
+    export function restore (g: Graphics) = "lui_graphics_restore"
+    export function translate (g: Graphics, dx: double, dy: double) = "lui_graphics_translate"
+    export function rotate (g: Graphics, radians: double) = "lui_graphics_rotate"
+    export function clip (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_clip"
     export function fill_rect (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_fill_rect"
     export function draw_rect (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_draw_rect"
     export function fill_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_fill_rounded_rect"
@@ -42,6 +52,38 @@ end
 # fully transparent, and 255 fully opaque
 export function rgba (r: int, g: int, b: int, a: int): int
     return (a & 0xff) << 24 | (r & 0xff) << 16 | (g & 0xff) << 8 | (b & 0xff)
+end
+
+# The parts of a color, each 0 to 255
+export function red (color: int): int return (color >> 16) & 0xff end
+export function green (color: int): int return (color >> 8) & 0xff end
+export function blue (color: int): int return color & 0xff end
+export function alpha (color: int): int return (color >> 24) & 0xff end
+
+# The color with its alpha replaced: opacity is from 0, fully transparent,
+# to 1, fully opaque
+export function with_alpha (color: int, opacity: double): int
+    return rgba (red (color), green (color), blue (color), math.round_int (math.clamp (opacity, 0, 1) * 255))
+end
+
+# The color moved toward white: the larger the amount, the closer. 0 leaves
+# it as it is, and 1 takes it halfway. Its alpha stays.
+export function brighter (color: int, amount: double): int
+    var keep = 1 / (1 + amount)
+    return rgba (math.trunc_int (255 - keep * (255 - red (color))),
+                 math.trunc_int (255 - keep * (255 - green (color))),
+                 math.trunc_int (255 - keep * (255 - blue (color))),
+                 alpha (color))
+end
+
+# The color moved toward black, the same way as brighter moves it toward
+# white
+export function darker (color: int, amount: double): int
+    var keep = 1 / (1 + amount)
+    return rgba (math.trunc_int (keep * red (color)),
+                 math.trunc_int (keep * green (color)),
+                 math.trunc_int (keep * blue (color)),
+                 alpha (color))
 end
 
 # Where text goes in its box: these combine with |, as in top | left

@@ -8,9 +8,7 @@
 #define PUGL_DISABLE_DEPRECATED
 #include <pugl/pugl.h>
 
-#include <lui/widgets/button.hpp>
 #include <lui/widgets/main.hpp>
-#include <lui/widgets/slider.hpp>
 #include <lui/widgets/view.hpp>
 
 #include "detail/view.hpp"

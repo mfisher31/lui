@@ -409,6 +409,21 @@ TEST (Module, Math) {
 }
 
 #ifdef LUI_WIDGETS_C_LIBRARY
+#    include <lui/graphics/graphics.h>
+
+#    include "widgets/recording.hpp"
+
+namespace {
+
+lui::test::Recording recording;
+lui::graphics::Graphics recorded (recording);
+
+} // namespace
+
+// Graphics for a script to draw on, which write down what's drawn in
+// recording.calls
+extern "C" LuiGraphics* lui_test_graphics() { return reinterpret_cast<LuiGraphics*> (&recorded); }
+
 namespace {
 
 // A module from modules/, with the library its extern block names replaced
@@ -426,9 +441,16 @@ std::string module_loading (std::string_view module, std::string_view library, s
     return source;
 }
 
-// Finds the graphics and widgets modules, loading the libraries built here
+// Finds the graphics and widgets modules, loading the libraries built here,
+// and the math module graphics uses
 void find_toolkit (State& state) {
     impl (state).find_module = [] (const std::string& module) -> std::optional<std::string> {
+        if (module == "math") {
+            std::ifstream file { std::filesystem::path (LUI_MODULES_DIR) / "math.lui" };
+            std::stringstream read;
+            read << file.rdbuf();
+            return read.str();
+        }
         if (module == "graphics")
             return module_loading ("graphics", "lui-graphics-c", LUI_GRAPHICS_C_LIBRARY);
         if (module == "widgets")
@@ -464,7 +486,287 @@ TEST (Module, Graphics) {
     EXPECT_EQ (out.str(), "true\n0\ntrue\t0\n9\n");
 }
 
+TEST (Module, GraphicsColors) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    find_toolkit (state);
+    impl (state).run (R"(
+        import graphics
+
+        var c = 0x80112233
+        print (graphics.alpha (c), graphics.red (c), graphics.green (c), graphics.blue (c))
+
+        # darker and brighter keep the alpha, and round as lui::graphics::Color does
+        print (graphics.darker (0xffffa400, 0.52) == 0xffa76b00)
+        print (graphics.brighter (0xff464646, 0.05) == 0xff4e4e4e)
+        print (graphics.brighter (0x40000000, 0) == 0x40000000)
+        print (graphics.darker (graphics.with_alpha (0xffffa400, 0.5), 0.1) == 0x80e79500)
+
+        # An opacity outside 0 to 1 is kept inside it
+        print (graphics.alpha (graphics.with_alpha (c, 2)), graphics.alpha (graphics.with_alpha (c, -1)))
+    )");
+    EXPECT_EQ (out.str(), "128\t17\t34\t51\ntrue\ntrue\ntrue\ntrue\n255\t0\n");
+}
+
 // The widgets module, used without a window
+TEST (Module, WidgetStyles) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    find_toolkit (state);
+    impl (state).run (R"(
+        import widgets
+
+        class Dark : widgets.Style end
+
+        var panel = widgets.Widget()
+        var inner = widgets.Widget()
+        var leaf = widgets.Widget()
+        panel.add (inner)
+        inner.add (leaf)
+
+        # With no style of its own anywhere above it, a widget uses the global one
+        print (leaf.find_style() == widgets.style())
+
+        # A widget's style is used by the widgets in it
+        var dark = Dark()
+        panel.set_style (dark)
+        print (leaf.find_style() == dark, inner.find_style() == dark)
+
+        # The nearest style above a widget wins, and nil goes back to the parent's
+        var light = widgets.Style()
+        inner.set_style (light)
+        print (leaf.find_style() == light, panel.find_style() == dark)
+        inner.set_style (nil)
+        print (leaf.find_style() == dark)
+
+        # Adding a widget to another parent moves it out of the first
+        var other = widgets.Widget()
+        other.add (leaf)
+        print (len (inner.children), len (other.children), leaf.parent == other)
+        print (leaf.find_style() == widgets.style())
+
+        # The global style changes for every widget without one above it
+        widgets.set_style (light)
+        print (leaf.find_style() == light, panel.find_style() == dark)
+
+        # Removing a widget from a parent it isn't in does nothing
+        inner.remove (leaf)
+        print (len (other.children))
+        other.remove (leaf)
+        print (len (other.children), leaf.parent == nil)
+    )");
+    EXPECT_EQ (out.str(), "true\ntrue\ttrue\ntrue\ttrue\ntrue\n0\t1\ttrue\ntrue\ntrue\ttrue\n1\n0\ttrue\n");
+}
+
+// A mouse event for the built-in widgets' methods, which a script makes with
+// calloc, and widgets that write down what they do with it
+const char* const widget_events = R"(
+    import graphics
+    import widgets
+
+    extern
+        function calloc (count: int, size: int): widgets.Event* = "calloc"
+        function free_event (event: widgets.Event*) = "free"
+        function lui_test_graphics(): graphics.Graphics
+    end
+
+    var event = gc (calloc (1, 64), free_event)
+    function at (x: double, y: double): widgets.Event*
+        event.x = x
+        event.y = y
+        return event
+    end
+
+    class Counter : widgets.TextButton
+        clicks: int = 0
+        override function clicked() self.clicks += 1 end
+    end
+
+    class Watched : widgets.Slider
+        changes: int = 0
+        override function value_changed() self.changes += 1 end
+    end
+)";
+
+TEST (Module, BuiltInWidgets) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    find_toolkit (state);
+    impl (state).run (widget_events);
+    impl (state).run (R"(
+        # A click is a press, and a release over the button
+        var button = Counter ("OK")
+        button.set_size (80, 30)
+        button.enter (at (10, 10))
+        button.pressed (at (10, 10))
+        print (button.over, button.down, button.clicks)
+        button.released (at (10, 10))
+        print (button.down, button.clicks)
+        button.pressed (at (10, 10))
+        button.released (at (200, 10))
+        button.exit (at (200, 10))
+        print (button.over, button.clicks)
+        button.toggle (true)
+        print (button.toggled, button.obstructed (0, 0))
+
+        # A vertical slider has its maximum at the top
+        var slider = Watched()
+        slider.set_size (20, 100)
+        slider.set_range (0, 10)
+        slider.pressed (at (5, 25))
+        print (slider.value(), slider.position(), slider.changes)
+
+        # Dragging past either end stops at it, and set_value is kept in the range
+        # without calling value_changed
+        slider.drag (at (5, -40))
+        print (slider.value(), slider.changes)
+        slider.drag (at (5, -50))
+        print (slider.changes)
+        slider.set_value (-3)
+        print (slider.value(), slider.ratio(), slider.changes)
+
+        slider.set_vertical (false)
+        slider.set_size (200, 20)
+        slider.drag (at (50, 0))
+        print (slider.value(), slider.position())
+
+        # A range whose minimum isn't below its maximum is ignored, and a new
+        # range keeps the value inside it
+        slider.set_range (5, 5)
+        print (slider.min, slider.max)
+        slider.set_range (3, 4)
+        print (slider.value())
+
+        # Dragging a dial right raises it, by half its range across its width
+        var dial = widgets.Dial()
+        dial.set_size (60, 60)
+        dial.set_range (0, 10)
+        dial.pressed (at (0, 0))
+        dial.drag (at (30, 0))
+        print (dial.value())
+        dial.drag (at (600, 0))
+        print (dial.value(), dial.ratio())
+    )");
+    EXPECT_EQ (out.str(),
+               "true\ttrue\t0\nfalse\t1\nfalse\t1\ntrue\ttrue\n"
+               "7.5\t25.0\t1\n10.0\t2\n2\n0.0\t0.0\t2\n"
+               "2.5\t50.0\n0.0\t10.0\n3.0\n"
+               "2.5\n10.0\t1.0\n");
+}
+
+TEST (Module, BuiltInWidgetsDraw) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    State state;
+    find_toolkit (state);
+    impl (state).run (widget_events);
+    // What a script draws, leaving out the points of its paths unless asked
+    const auto drawn = [&] (std::string_view code, bool points = false) {
+        recording.calls.clear();
+        impl (state).run (code);
+        std::istringstream lines (recording.calls);
+        std::string line, kept;
+        while (std::getline (lines, line)) {
+            const bool point = line.starts_with ("move_to") || line.starts_with ("line_to") || line.starts_with ("cubic_to") || line == "close";
+            if (points || ! point)
+                kept += line + "\n";
+        }
+        return kept;
+    };
+
+    // A button's shape and outline, then its text
+    EXPECT_EQ (drawn (R"(
+        var button = Counter ("OK")
+        button.set_size (80, 30)
+        button.paint (lui_test_graphics())
+    )"),
+               "color ff464646\nfill\ncolor ff414141\nline_width 1.2\nstroke\ncolor ffeeeeee\nfont 13\ntext OK\n");
+    // Pressed, it's darker; toggled on, it's the foreground's color
+    EXPECT_EQ (drawn (R"(
+        button.enter (at (1, 1))
+        button.pressed (at (1, 1))
+        button.paint (lui_test_graphics())
+    )"),
+               "color ff3f3f3f\nfill\ncolor ff3a3a3a\nline_width 1.2\nstroke\ncolor ffeeeeee\nfont 13\ntext OK\n");
+    EXPECT_EQ (drawn (R"(
+        button.released (at (1, 1))
+        button.toggle (true)
+        button.paint (lui_test_graphics())
+    )"),
+               "color 80e79500\nfill\ncolor b3ffa400\nline_width 1.2\nstroke\ncolor ff090909\nfont 13\ntext OK\n");
+
+    // A vertical bar fills up from the bottom to its value
+    EXPECT_EQ (drawn (R"(
+        var slider = Watched()
+        slider.set_size (20, 100)
+        slider.set_value (0.25)
+        slider.paint (lui_test_graphics())
+    )"),
+               "color ff141414\nfill_rect 0 0 20 100\ncolor ffa76b00\nfill_rect 0 75 20 25\n");
+
+    // A thumb on a track, kept 4 pixels in from the ends
+    EXPECT_EQ (drawn (R"(
+        slider.set_vertical (false)
+        slider.set_bar (false)
+        slider.set_size (200, 20)
+        slider.paint (lui_test_graphics())
+    )"),
+               "save\ncolor ff090909\nfill_rect 0 8 200 4\nrestore\ncolor ffa76b00\nfill\n");
+
+    // A dial's circle, and its pointer turned to its value: straight up half
+    // way, and down to the left at its minimum
+    const std::string circle = "line_width 2.5\ncolor ff7f7f7f\nmove_to 30 12.08\ncubic_to\ncubic_to\ncubic_to\ncubic_to\nclose\nfill\n"
+                               "color ff252525\nmove_to 30 12.08\ncubic_to\ncubic_to\ncubic_to\ncubic_to\nclose\nstroke\n";
+    const auto pointer = [] (std::string_view angle) {
+        return "save\ntranslate 30 30\nrotate " + std::string (angle) + "\nline_width 4\ncolor ff000000\nmove_to 0 -1\nline_to 0 -15.92\nstroke\nrestore\n";
+    };
+    EXPECT_EQ (drawn (R"(
+        var dial = widgets.Dial()
+        dial.set_size (60, 60)
+        dial.set_value (0.5)
+        dial.paint (lui_test_graphics())
+    )", true),
+               circle + pointer ("0"));
+    EXPECT_EQ (drawn (R"(
+        dial.set_value (0)
+        dial.paint (lui_test_graphics())
+    )", true),
+               circle + pointer ("-2.36"));
+
+    // A dial too small for its circle draws nothing
+    EXPECT_EQ (drawn (R"(
+        dial.set_size (20, 20)
+        dial.paint (lui_test_graphics())
+    )"),
+               "");
+
+    // A style given to a widget is used by the widgets in it
+    EXPECT_EQ (drawn (R"(
+        class Flat : widgets.Style
+            override function draw_button_shape (g: graphics.Graphics, button: widgets.Button, highlight: bool, down: bool)
+                graphics.set_color (g, 0xff00ff00)
+                graphics.fill_rect (g, 0, 0, button.width(), button.height())
+            end
+        end
+        var panel = widgets.Widget()
+        var inside = Counter ("In")
+        inside.set_size (40, 20)
+        panel.add (inside)
+        panel.set_style (Flat())
+        inside.paint (lui_test_graphics())
+    )"),
+               "color ff00ff00\nfill_rect 0 0 40 20\ncolor ffeeeeee\nfont 11\ntext In\n");
+}
+
 TEST (Module, Widgets) {
     if constexpr (! ffi::supported)
         GTEST_SKIP();

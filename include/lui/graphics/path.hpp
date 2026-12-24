@@ -100,37 +100,7 @@ public:
     /** Item iterator */
     struct iterator {
         iterator& operator++() {
-            _item.type = static_cast<PathOp> (*_i++);
-            switch (_item.type) {
-                case PathOp::MOVE:
-                case PathOp::LINE:
-                    _item.x1 = *_i++;
-                    _item.y1 = *_i++;
-                    break;
-                case PathOp::QUADRATIC:
-                    _item.x1 = *_i++;
-                    _item.y1 = *_i++;
-                    _item.x2 = *_i++;
-                    _item.y2 = *_i++;
-                    break;
-                case PathOp::CUBIC:
-                    _item.x1 = *_i++;
-                    _item.y1 = *_i++;
-                    _item.x2 = *_i++;
-                    _item.y2 = *_i++;
-                    _item.x3 = *_i++;
-                    _item.y3 = *_i++;
-                    break;
-                case PathOp::CLOSE:
-                    // clang-format off
-                    _item.x1 = _item.y1 =
-                    _item.x2 = _item.y2 =
-                    _item.x3 = _item.y3 = 0.f;
-                    // clang-format on
-                    break;
-                default:
-                    break;
-            }
+            _i += 1 + coordinates (static_cast<PathOp> (*_i));
             return *this;
         }
 
@@ -141,17 +111,40 @@ public:
         }
 
         const value_type& operator*() const {
+            auto c     = _i;
+            _item      = {};
+            _item.type = static_cast<PathOp> (*c++);
+            const int n = coordinates (_item.type);
+            float* to[] = { &_item.x1, &_item.y1, &_item.x2, &_item.y2, &_item.x3, &_item.y3 };
+            for (int k = 0; k < n; ++k)
+                *to[k] = *c++;
             return _item;
         }
 
-        bool operator== (const iterator& o) { return _i == o._i; }
-        bool operator!= (const iterator& o) { return _i != o._i; };
+        bool operator== (const iterator& o) const { return _i == o._i; }
+        bool operator!= (const iterator& o) const { return _i != o._i; };
 
     private:
         friend class Path;
         explicit iterator (std::vector<float>::const_iterator i) : _i (i) {}
         std::vector<float>::const_iterator _i;
-        value_type _item;
+        mutable value_type _item;
+
+        // How many numbers follow an operation's type in the path's data
+        static int coordinates (PathOp type) noexcept {
+            switch (type) {
+                case PathOp::MOVE:
+                case PathOp::LINE:
+                    return 2;
+                case PathOp::QUADRATIC:
+                    return 4;
+                case PathOp::CUBIC:
+                    return 6;
+                case PathOp::CLOSE:
+                default:
+                    return 0;
+            }
+        }
     };
 
     /** Begin iter */

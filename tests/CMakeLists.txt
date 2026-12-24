@@ -46,6 +46,8 @@ target_compile_definitions(lui-tests PRIVATE LUI_MODULES_DIR="${PROJECT_SOURCE_D
 # load, by their paths
 if(TARGET lui-widgets-c)
     add_dependencies(lui-tests lui-graphics-c lui-widgets-c)
+    # For graphics that record what's drawn on them, which scripts draw on
+    target_link_libraries(lui-tests PRIVATE lui-graphics-c)
     target_compile_definitions(lui-tests PRIVATE
         LUI_GRAPHICS_C_LIBRARY="$<TARGET_FILE:lui-graphics-c>"
         LUI_WIDGETS_C_LIBRARY="$<TARGET_FILE:lui-widgets-c>"

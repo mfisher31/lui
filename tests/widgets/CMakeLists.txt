@@ -8,7 +8,6 @@ add_executable(lui-widgets-tests
     observer_test.cpp
     path_test.cpp
     point_test.cpp
-    range_test.cpp
     rectangle_test.cpp
     string_test.cpp
     transform_test.cpp
