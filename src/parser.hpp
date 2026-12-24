@@ -108,6 +108,7 @@ private:
     ExprPtr binary (int min_precedence);
     ExprPtr conditional();
     ExprPtr unary();
+    ExprPtr conversion();
     ExprPtr call();
     std::vector<ExprPtr> arguments();
     ExprPtr primary();

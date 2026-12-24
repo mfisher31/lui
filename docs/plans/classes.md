@@ -285,7 +285,7 @@ The compiler makes these direct too. When only one class in the program is ever 
 
 ### Converting to a Subclass
 
-`s as Circle` has to find out whether `s` is a `Circle` or a subclass of one. Each class keeps an array of its bases, its base's base and so on up to the top, with its own depth in the hierarchy. The check reads the object's class's array at `Circle`'s depth and compares it with `Circle`. That's one load and two comparisons however deep the hierarchy is.
+`s as Circle` has to find out whether `s` is a `Circle` or a subclass of one. Each class keeps an array of its bases, its base's base and so on up to the top, with its own depth in the hierarchy. The check reads the object's depth, and if it's at least `Circle`'s, the entry in the object's class's array at `Circle`'s depth, and compares it with `Circle`. Counting the load of the object's method table, that's three loads and two comparisons however deep the hierarchy is. The interpreter walks up from the object's class instead, which for a shallow hierarchy is as quick.
 
 ### Widgets
 
@@ -310,6 +310,6 @@ Each step is built in the interpreter and in compiled programs, with tests, docs
 
 1. **Classes** (built): fields with starting values, methods, `self`, calling the class's name, `init`, and a class naming itself. See [](../reference/classes.md).
 2. **Extending a class** (built): fields stacked after the base's, method tables, `override` and its checks, `super`, `init` calling `super.init`, and direct calls in compiled programs. Only an object of a class in a hierarchy holds a method-table pointer, so a class that extends none and that none extends costs what it did in step 1. Direct calls come from the first two rules in Direct Calls; calling directly where the object's exact class is known is left for later.
-3. **`as`:** a checked conversion from a class to its subclass, with each class's array of bases.
+3. **`as`** (built): a checked conversion from a class to its subclass, with each class's array of bases. The bases and the depth are stored in the method table, just before the methods, so an object needs nothing more than the pointer it has. A class's own class, a base or an unrelated class is an error with `as`, and the value converted can be optional.
 4. **Interfaces:** matching by shape, interface values and their tables, direct calls for an interface only one class is used as, and classes naming the interfaces they mean to satisfy.
 5. **Widgets as classes:** the `widgets` module's `Widget` and built-ins become classes, `lui-widgets-c` gets the functions that run the toolkit's own versions, and the hello example and [](../widgets/scripts.md) are rewritten with them.

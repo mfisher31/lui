@@ -1768,6 +1768,28 @@ private:
 
     // Reading an array's element gives the element type, and reading a map
     // gives an optional, since the key may be missing
+    // `value as Class`: a Class?, which is nil when the object isn't a Class
+    // or a subclass of one. Only a conversion that could go either way is
+    // allowed: to a subclass of the object's class, never to the class
+    // itself, a base or an unrelated class
+    TypeRef operator() (const Conversion& node, const Expr& expr) {
+        const TypeRef given = value (*node.value);
+        const TypeRef from  = given->kind == Type::optional ? given->items[0] : given;
+        if (from->kind != Type::object)
+            fail (expr.where, "'as' converts an object to a subclass of its class, not " + a (given));
+        const TypeRef to = resolve (*node.type);
+        if (to->kind != Type::object)
+            fail (node.type->where, "'as' converts to a class, not " + a (to));
+        if (from == to)
+            fail (expr.where, a (from) + " is always " + a (to) + ", so 'as' isn't needed");
+        if (assignable (from, to))
+            fail (expr.where, a (from) + " is always " + a (to) + ", so 'as' isn't needed: " + a (from) + " can be used wherever " + a (to) + " is expected");
+        if (! assignable (to, from))
+            fail (expr.where, a (from) + " is never " + a (to) + ", since " + shown (to->name) + " doesn't extend " + shown (from->name) + ", so 'as' would always give nil");
+        node.to = find_class (to->name)->node;
+        return _types.optional (to);
+    }
+
     TypeRef operator() (const Index& node, const Expr&) {
         return element (*node.object, *node.key, node.array, node.field, false);
     }

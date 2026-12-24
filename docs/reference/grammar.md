@@ -45,7 +45,8 @@ shift           → concat ( ("<<" | ">>") concat )*
 concat          → additive ( ".." concat )?
 additive        → multiplicative ( ("+" | "-") multiplicative )*
 multiplicative  → unary ( ("*" | "/" | "%") unary )*
-unary           → ("-" | "~" | "not") unary | call
+unary           → ("-" | "~" | "not") unary | conversion
+conversion      → call ( "as" type )*
 call            → primary ( "(" arguments? ")" | "[" expression "]" | "." IDENTIFIER )*
 arguments       → expression ( "," expression )*
 primary         → NUMBER | STRING | "true" | "false" | "nil" | "self" | IDENTIFIER
@@ -71,7 +72,7 @@ field           → IDENTIFIER ":" type
 types           → type ( "," type )*
 ```
 
-`import`, `export`, `extern` and `class` are only allowed at the top level of a file. `self` is only allowed inside a class's methods, and `super` only inside the methods of a class that extends another. The type after a class's `:` names the class it extends. In a type, `module.Name` is a type a module exports: see [](modules.md).
+`import`, `export`, `extern` and `class` are only allowed at the top level of a file. `self` is only allowed inside a class's methods, and `super` only inside the methods of a class that extends another. The type after a class's `:` names the class it extends, and the type after `as` names a class. In a type, `module.Name` is a type a module exports: see [](modules.md).
 
 In a type, `[T]` is an array, `[K: V]` a map, `{ ... }` a record, and `(A, B) -> R` a function. `-> ()` is the result of a function that returns no value. Brackets around a single type only group it. `->` groups to the right, so `(int) -> (int) -> int` is a function that returns a function.
 

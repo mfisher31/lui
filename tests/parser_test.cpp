@@ -460,6 +460,34 @@ TEST (Parser, ExtendingErrors) {
     EXPECT_EQ (syntax_error ("var super = 1"), "error:1:5 expected a variable name, found 'super'");
 }
 
+TEST (Parser, AsBindsTighterThanBinaryOperators) {
+    const auto program = Parser::syntax ("var a = s as C != nil var b = t.items[0] as C var c = s as A as B var d = not s as C", strings);
+    const auto init    = [&] (std::size_t i) -> const Expr& { return *std::get<VarAssign> (program[i]->node).init; };
+
+    // s as C != nil compares the conversion with nil
+    const auto& compare = std::get<Binary> (init (0).node);
+    EXPECT_EQ (compare.op, Token::not_equal);
+    const auto& converted = std::get<Conversion> (compare.lhs->node);
+    EXPECT_EQ (std::get<Variable> (converted.value->node).name, "s");
+    EXPECT_EQ (converted.type->name, "C");
+
+    // Fields and indexes come first
+    EXPECT_TRUE (std::holds_alternative<Index> (std::get<Conversion> (init (1).node).value->node));
+
+    // Conversions apply left to right
+    const auto& outer = std::get<Conversion> (init (2).node);
+    EXPECT_EQ (outer.type->name, "B");
+    EXPECT_EQ (std::get<Conversion> (outer.value->node).type->name, "A");
+
+    // `not` binds looser
+    EXPECT_TRUE (std::holds_alternative<Conversion> (std::get<Unary> (init (3).node).operand->node));
+}
+
+TEST (Parser, AsErrors) {
+    EXPECT_EQ (syntax_error ("var a = s as"), "error:1:13 expected a type, found end of input");
+    EXPECT_EQ (syntax_error ("var a = s as 1"), "error:1:14 expected a type, found '1'");
+}
+
 TEST (Parser, ExternDeclaresCFunctions) {
     const auto program = Parser::syntax ("extern function floor (x: double): double export function tick() end", strings);
     const auto& node   = std::get<Extern> (program[0]->node);

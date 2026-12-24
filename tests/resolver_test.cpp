@@ -405,6 +405,26 @@ TEST (Resolver, ABaseClassIsResolvedAsAType) {
     EXPECT_EQ (class_at (from, 1).base->name, "shapes.Shape");
 }
 
+TEST (Resolver, AsResolvesItsClass) {
+    Loaded loaded;
+    auto shapes = Parser::syntax ("export class Shape end export class Circle : Shape end function f (s: Shape): bool return s as Circle != nil end", strings);
+    loaded.load ("shapes", shapes);
+    const auto conversion = [] (const Block& program, std::size_t at) -> const Conversion& {
+        const auto& f = std::get<Function> (std::get<VarAssign> (program[at]->node).init->node);
+        return std::get<Conversion> (std::get<Binary> (std::get<Return> (f.body[0]->node).value->node).lhs->node);
+    };
+    EXPECT_EQ (conversion (shapes, 2).type->name, "shapes.Circle");
+
+    resolver::Imports imports;
+    auto through = Parser::syntax ("import shapes function g (s: shapes.Shape): bool return s as shapes.Circle != nil end", strings);
+    resolver::resolve (through, imports, loaded.context);
+    EXPECT_EQ (conversion (through, 1).type->name, "shapes.Circle");
+
+    auto from = Parser::syntax ("from shapes import Shape, Circle function g (s: Shape): bool return s as Circle != nil end", strings);
+    resolver::resolve (from, imports, loaded.context);
+    EXPECT_EQ (conversion (from, 1).type->name, "shapes.Circle");
+}
+
 TEST (Resolver, AClassCantHaveAnImportsName) {
     Loaded loaded;
     auto trees = Parser::syntax ("export class Node end", strings);

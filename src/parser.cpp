@@ -43,6 +43,7 @@ struct ChildHeight {
     uint32_t operator() (const Logical& l) const { return tallest (l.lhs, l.rhs); }
     uint32_t operator() (const Conditional& c) const { return tallest (c.condition, c.then, c.otherwise); }
     uint32_t operator() (const Index& i) const { return tallest (i.object, i.key); }
+    uint32_t operator() (const Conversion& c) const { return height (c.value); }
     uint32_t operator() (const Function& f) const { return height (f.body); }
     uint32_t operator() (const Call& c) const {
         uint32_t h = height (c.callee);
@@ -1028,7 +1029,20 @@ ExprPtr Parser::unary() {
         const Nesting level { *this };
         return make_expr<Unary> (at, op, unary());
     }
-    return call();
+    return conversion();
+}
+
+// A call followed by any number of `as Class`, which bind tighter than any
+// binary operator: s as Circle != nil compares the conversion with nil
+ExprPtr Parser::conversion() {
+    auto expr = call();
+    while (_current.type == Token::kw_as) {
+        const uint32_t at = _current.position;
+        advance();
+        const Nesting level { *this };
+        expr = make_expr<Conversion> (at, std::move (expr), std::make_unique<TypeExpr> (type_expression()));
+    }
+    return expr;
 }
 
 // A primary followed by any number of calls `(args)`, indexes `[key]` and

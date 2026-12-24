@@ -2234,6 +2234,40 @@ TEST (Interpreter, ASubclassCanUseItsBasesInit) {
 
 // A class a later program declares can override a method, and code an
 // earlier program wrote runs the override
+// `as` gives the object when its class is the one named or extends it, and
+// nil otherwise, or for nil
+TEST (Interpreter, AsConvertsToASubclass) {
+    EXPECT_EQ (run (shapes + R"(
+        function radius (s: Shape?): double
+            var c = s as Circle
+            if c != nil then return c.radius end
+            return -1
+        end
+        var all: [Shape] = { Shape (1), Circle (2, 1), Ring (3, 2) }
+        var i = 0
+        while i < len (all) do
+            print (radius (all[i]), all[i] as Ring != nil, all[i] as Circle == all[i])
+            i += 1
+        end
+        print (radius (nil))
+        var c: Circle = Ring (1, 4)
+        var r = c as Ring
+        if r != nil then print (r.inner) end
+    )"),
+               "-1.0\tfalse\tfalse\n1.0\tfalse\ttrue\n2.0\ttrue\ttrue\n-1.0\n0.5\n");
+}
+
+// A class a later program declares can be converted to, and an earlier
+// program's code converts to its own classes when given the later one's
+TEST (Interpreter, AsWorksAcrossPrograms) {
+    State state;
+    std::ostringstream out;
+    state.set_output (out);
+    impl (state).run ("class Shape end class Circle : Shape end function round (s: Shape): bool return s as Circle != nil end");
+    impl (state).run ("class Ring : Circle end class Square : Shape end var s: Shape = Ring() print (round (s), round (Square()), s as Ring != nil, s as Square != nil)");
+    EXPECT_EQ (out.str(), "true\tfalse\ttrue\tfalse\n");
+}
+
 TEST (Interpreter, ALaterProgramsSubclassOverrides) {
     State state;
     std::ostringstream out;

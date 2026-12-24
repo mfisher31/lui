@@ -486,6 +486,33 @@ TEST (Checker, RelatedObjectsAreCompared) {
     EXPECT_EQ (run (shapes + "function f (s: Square, c: Circle): bool return s == c end"), "error:15:54 '==' compares values of the same type, not a Square and a Circle\n");
 }
 
+// `as` gives the subclass as an optional, nil when the object isn't one,
+// and checking it against nil narrows it
+TEST (Checker, AsConvertsToASubclass) {
+    State state;
+    auto& s = impl (state);
+    s.run (shapes);
+    const auto type = [&] (const char* source) { return TypeTable::describe (checker::check (*Parser::parse_expression (source, s.strings()), s.types, s.type_globals)); };
+    EXPECT_EQ (type ("function (s: Shape) var c = s as Circle var r: Ring? = c as Ring end"), "(Shape) -> ()");
+    EXPECT_EQ (type ("function (s: Shape?): Ring? return s as Ring end"), "(Shape?) -> Ring?");
+    EXPECT_EQ (type ("function (c: Circle): Ring? return c as Ring end"), "(Circle) -> Ring?");
+    EXPECT_EQ (type ("function (s: Shape): bool return s as Square != nil end"), "(Shape) -> bool");
+    EXPECT_EQ (run (shapes + "function f (s: Shape): double var c = s as Circle if c != nil then return c.radius end return 0 end"), "");
+    EXPECT_EQ (run ({ shapes, "function f (s: Shape): Ring? return s as Ring end" }), "");
+}
+
+TEST (Checker, AsErrors) {
+    EXPECT_EQ (run (shapes + "function f (x: int) var c = x as Circle end"), "error:15:35 'as' converts an object to a subclass of its class, not an int\n");
+    EXPECT_EQ (run (shapes + "function f (x: { x: double }) var c = x as Circle end"), "error:15:45 'as' converts an object to a subclass of its class, not a value of type { x: double }\n");
+    EXPECT_EQ (run (shapes + "function f (s: Shape) var c = s as int end"), "error:15:40 'as' converts to a class, not an int\n");
+    EXPECT_EQ (run (shapes + "function f (s: Shape) var c = s as Circle? end"), "error:15:40 'as' converts to a class, not a Circle?\n");
+    EXPECT_EQ (run (shapes + "function f (c: Circle) var s = c as Shape end"), "error:15:38 a Circle is always a Shape, so 'as' isn't needed: a Circle can be used wherever a Shape is expected\n");
+    EXPECT_EQ (run (shapes + "function f (c: Circle?) var s = c as Circle end"), "error:15:39 a Circle is always a Circle, so 'as' isn't needed\n");
+    EXPECT_EQ (run (shapes + "function f (c: Circle) var s = c as Square end"), "error:15:38 a Circle is never a Square, since Square doesn't extend Circle, so 'as' would always give nil\n");
+    EXPECT_EQ (run (shapes + "function f (s: Shape) var c: Circle = s as Circle end"), "error:15:45 'c' is a Circle, so it can't hold a Circle?: it might be nil, so check that it isn't first\n");
+    EXPECT_EQ (run (shapes + "function f (s: Shape) var c = s as Missing end"), "error:15:40 unknown type 'Missing'\n");
+}
+
 // A class can extend one an earlier program declared
 TEST (Checker, AClassCanExtendAnEarlierProgramsClass) {
     EXPECT_EQ (run ({ "class Shape x: double = 0 end", "class Circle : Shape r: double = 1 end function f (c: Circle): Shape c.x = c.r return c end" }), "");

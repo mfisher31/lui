@@ -264,6 +264,11 @@ public:
         expression (*node.key);
     }
 
+    void operator() (Conversion& node) {
+        expression (*node.value);
+        type (*node.type);
+    }
+
     void operator() (TableConstructor& node) {
         for (auto& entry : node.entries) {
             if (entry.key)

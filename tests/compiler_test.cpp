@@ -906,8 +906,11 @@ TEST (Compiler, OnlyOverriddenMethodsAreCalledThroughATable) {
             return s.describe() .. s.area() .. r.area() .. d.describe()
         end
     )");
-    EXPECT_NE (ir.find ("@lui.table.Ring = internal constant [2 x ptr] [ptr @lui.m.Ring.area, ptr @lui.m.Shape.describe]"), std::string::npos);
-    EXPECT_NE (ir.find ("@lui.table.Dot = internal constant [2 x ptr] [ptr @lui.m.Shape.area, ptr @lui.m.Shape.describe]"), std::string::npos);
+    // Each table has the class's bases, nearest first, then its depth, then
+    // its methods, which its objects point at
+    EXPECT_NE (ir.find ("@lui.table.Ring = internal constant [6 x ptr] [ptr @lui.table.Ring, ptr @lui.table.Circle, ptr @lui.table.Shape, ptr inttoptr (i64 2 to ptr), ptr @lui.m.Ring.area, ptr @lui.m.Shape.describe]"), std::string::npos);
+    EXPECT_NE (ir.find ("@lui.table.Dot = internal constant [5 x ptr] [ptr @lui.table.Dot, ptr @lui.table.Shape, ptr inttoptr (i64 1 to ptr), ptr @lui.m.Shape.area, ptr @lui.m.Shape.describe]"), std::string::npos);
+    EXPECT_NE (ir.find ("store ptr getelementptr (ptr, ptr @lui.table.Ring, i64 4)"), std::string::npos);
     // s.describe() and d.describe() are direct, since nothing overrides
     // describe; s.area() goes through the table, and so does r.area(), but
     // super.area() in Ring's area is direct
@@ -940,6 +943,57 @@ TEST (Compiler, AClassExtendsAModulesClass) {
             function area(): double return 0 end
         end
         export function doubled (s: Shape): double return s.area() * 2 end
+    )" } });
+}
+
+// `as` reads the object's method table: its depth first, so an object of a
+// class higher up than the one named is never read past its bases
+TEST (Compiler, AsConvertsToASubclass) {
+    EXPECT_SAME (shapes + R"(
+        function radius (s: Shape?): double
+            var c = s as Circle
+            if c != nil then return c.radius end
+            return -1
+        end
+        var all: [Shape] = { Shape (1), Circle (2, 1), Ring (3, 2), Dot (4) }
+        var i = 0
+        while i < len (all) do
+            print (radius (all[i]), all[i] as Ring != nil, all[i] as Dot != nil, all[i] as Circle == all[i])
+            i += 1
+        end
+        print (radius (nil))
+        var c: Circle = Ring (1, 4)
+        var r = c as Ring
+        if r != nil then print (r.inner) end
+
+        # The value is worked out once
+        var picked = 0
+        function pick (n: int): Shape picked += 1 return all[n] end
+        print (pick (2) as Ring != nil, picked)
+    )");
+}
+
+TEST (Compiler, AsConvertsToAModulesClass) {
+    EXPECT_SAME (R"(
+        import geometry
+        class Square : geometry.Shape
+            side: double = 3
+        end
+        var shapes: [geometry.Shape] = { Square(), geometry.Shape(), geometry.Circle() }
+        var i = 0
+        while i < len (shapes) do
+            print (geometry.round (shapes[i]), shapes[i] as Square != nil)
+            i += 1
+        end
+    )",
+                 Modules { { "geometry", R"(
+        export class Shape
+            x: double = 1
+        end
+        export class Circle : Shape
+            r: double = 1
+        end
+        export function round (s: Shape): bool return s as Circle != nil end
     )" } });
 }
 

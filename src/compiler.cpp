@@ -111,6 +111,8 @@ bool makes_objects (const Expr& expr) {
                 return makes_objects (node.callee) || std::ranges::any_of (node.args, [] (const ExprPtr& arg) { return makes_objects (arg); });
             else if constexpr (std::is_same_v<Node, Index>)
                 return makes_objects (node.object) || makes_objects (node.key);
+            else if constexpr (std::is_same_v<Node, Conversion>)
+                return makes_objects (node.value);
             else {
                 static_assert (std::is_same_v<Node, Literal> || std::is_same_v<Node, Variable>);
                 return false;
@@ -167,6 +169,8 @@ bool calls (const Expr& expr) {
                 return calls (node.operand);
             else if constexpr (std::is_same_v<Node, Index>)
                 return calls (node.object) || calls (node.key);
+            else if constexpr (std::is_same_v<Node, Conversion>)
+                return calls (node.value);
             else if constexpr (std::is_same_v<Node, TableConstructor>)
                 return std::ranges::any_of (node.entries, [] (const TableConstructor::Entry& entry) { return calls (entry.key) || calls (entry.value); });
             else {
@@ -232,6 +236,8 @@ void assigned_globals (const ExprPtr& expr, std::set<std::string>& names) {
             } else if constexpr (std::is_same_v<Node, Index>) {
                 assigned_globals (node.object, names);
                 assigned_globals (node.key, names);
+            } else if constexpr (std::is_same_v<Node, Conversion>) {
+                assigned_globals (node.value, names);
             } else if constexpr (std::is_same_v<Node, TableConstructor>) {
                 for (const auto& entry : node.entries) {
                     assigned_globals (entry.key, names);
@@ -1653,16 +1659,75 @@ private:
         return false;
     }
 
-    // A class's method table: a constant with each method's code, at its
-    // place in the table
+    // A class's method table, a constant array of pointers. An object points
+    // at its methods, each at its place in the table. Before them is the
+    // class's depth, 0 for a class that extends none, and before that its
+    // bases, nearest first: the class itself, the class it extends, and so
+    // on to the top. So the base at depth k is always k + 2 entries before
+    // the methods, whatever the object's class, which is what `as` reads.
     void method_table (const ClassDecl& node) {
+        const auto bases = lineage (node);
         std::string entries;
+        for (const ClassDecl* base : bases)
+            entries += std::format ("ptr @{}, ", table_name (*base));
+        entries += std::format ("ptr inttoptr (i64 {} to ptr)", bases.size() - 1);
         for (const Function* method : node.table)
-            entries += (entries.empty() ? "ptr @" : ", ptr @") + _methods.at (method).code;
-        _module += std::format ("@{} = internal constant [{} x ptr] {}\n\n", table_name (node), node.table.size(), entries.empty() ? "zeroinitializer" : "[" + entries + "]");
+            entries += ", ptr @" + _methods.at (method).code;
+        _module += std::format ("@{} = internal constant [{} x ptr] [{}]\n\n", table_name (node), bases.size() + 1 + node.table.size(), entries);
+    }
+
+    // A class and each class above it, nearest first
+    static std::vector<const ClassDecl*> lineage (const ClassDecl& node) {
+        std::vector<const ClassDecl*> bases;
+        for (const ClassDecl* at = &node; at != nullptr; at = at->extends)
+            bases.push_back (at);
+        return bases;
     }
 
     static std::string table_name (const ClassDecl& node) { return "lui.table." + node.name; }
+
+    // Where an object of the class points into its method table: at the
+    // first method, after the bases and the depth
+    static std::string methods_of (const ClassDecl& node) {
+        const auto size = lineage (node).size();
+        return std::format ("getelementptr (ptr, ptr @{}, i64 {})", table_name (node), size + 1);
+    }
+
+    // `value as Class`: the object if its method table names the class at
+    // the class's depth, otherwise null; null for null. The depth is checked
+    // first, since a class higher up has fewer bases to read.
+    Operand operator() (const Conversion& node, const Expr& expr) {
+        const auto value    = expression (*node.value);
+        const auto depth    = lineage (*node.to).size() - 1;
+        const auto check    = new_label ("as.check");
+        const auto base     = new_label ("as.base");
+        const auto after    = new_label ("as.end");
+        const bool optional = node.value->type->kind == Type::optional;
+        std::string incoming;
+        if (optional) {
+            const auto is_nil = emit_value (std::format ("icmp eq ptr {}, null", value.text));
+            incoming          = std::format ("[ null, %{} ], ", _fn.block);
+            end_block (std::format ("br i1 {}, label %{}, label %{}", is_nil, after, check));
+        } else {
+            end_block ("br label %" + check);
+        }
+        label (check);
+        const auto table      = emit_value ("load ptr, ptr " + value.text);
+        const auto depth_slot = emit_value (std::format ("getelementptr ptr, ptr {}, i64 -1", table));
+        const auto own_depth  = emit_value (std::format ("ptrtoint ptr {} to i64", emit_value ("load ptr, ptr " + depth_slot)));
+        const auto deep       = emit_value (std::format ("icmp uge i64 {}, {}", own_depth, depth));
+        incoming += std::format ("[ null, %{} ], ", _fn.block);
+        end_block (std::format ("br i1 {}, label %{}, label %{}", deep, base, after));
+        label (base);
+        const auto base_slot = emit_value (std::format ("getelementptr ptr, ptr {}, i64 -{}", table, depth + 2));
+        const auto named     = emit_value ("load ptr, ptr " + base_slot);
+        const auto same      = emit_value (std::format ("icmp eq ptr {}, @{}", named, table_name (*node.to)));
+        const auto result    = emit_value (std::format ("select i1 {}, ptr {}, ptr null", same, value.text));
+        incoming += std::format ("[ {}, %{} ]", result, _fn.block);
+        end_block ("br label %" + after);
+        label (after);
+        return { emit_value ("phi ptr " + incoming), expr.type };
+    }
 
     static std::string constructor_name (const ClassDecl& node) { return "lui.new." + node.name; }
 
@@ -1692,11 +1757,9 @@ private:
         const auto object = emit_value (std::format ("call ptr @lui_alloc(i64 {}, ptr {})", size_of (ir), record_layout (type, ir)));
         root ({ object, type });
         if (_tabled.contains (type))
-            emit (std::format ("store ptr @{}, ptr {}", table_name (node), object));
-        std::vector<const ClassDecl*> classes;
-        for (const ClassDecl* at = &node; at != nullptr; at = at->extends)
-            classes.push_back (at);
-        std::size_t i = 0;
+            emit (std::format ("store ptr {}, ptr {}", methods_of (node), object));
+        const auto classes = lineage (node);
+        std::size_t i      = 0;
         for (auto at = classes.rbegin(); at != classes.rend(); ++at) {
             for (const auto& written : (*at)->fields) {
                 const auto value = convert (expression (*written.value), type->items[i]);

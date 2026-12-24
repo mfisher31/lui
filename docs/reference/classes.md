@@ -297,6 +297,39 @@ An array of a subclass isn't an array of its base either: a `[Circle]` can't be 
 
 `==` can compare objects whose classes are related, such as a `Shape` and a `Circle`. It's still true only when both are the same object.
 
+## Converting to a Subclass
+
+Sometimes code holding a `Shape` needs to know whether it's really a `Circle`, to read its `radius`. The checker can't know that before the program runs, so the program has to check while it runs. `as` does that check:
+
+```
+function radius (s: Shape): double
+    var c = s as Circle
+    if c != nil then
+        return c.radius
+    end
+    return 0
+end
+
+print (radius (Circle()), radius (Shape()))    # 1.0	0.0
+```
+
+Step by step, `s as Circle`:
+
+1. looks at the class `s` was made from;
+2. if that class is `Circle`, or a class that extends `Circle` such as `Ring`, gives back the same object;
+3. otherwise gives `nil`.
+
+So the result is a `Circle?`, an optional: it might be `nil`. Checking it against `nil` first, as `if c != nil then` does, lets the code inside use `c` as a `Circle`.
+
+`as` binds tighter than any operator between two values, so `s as Circle != nil` asks whether `s` is a circle, without brackets. The value converted can be an optional too: a `Shape?` that's `nil` gives `nil`.
+
+`as` is only for a conversion that could go either way. These are errors, since the checker already knows the answer:
+
+- converting to the object's own class or one of its bases, such as `c as Shape` for a `Circle` `c`. A `Circle` can already be used wherever a `Shape` is expected;
+- converting to a class that isn't a subclass, such as `c as Square`, which could only ever give `nil`.
+
+Converting is fast however many classes there are, and allocates nothing: it reads the object's class, and compares one entry of that class's list of bases with the class named. So it's fine in audio code.
+
 ## Classes in Modules
 
 A module exports a class with `export class`. Another file then uses it through the module's name, or imports it:
@@ -318,6 +351,8 @@ See [](modules.md).
 An object is kept on the heap and freed by the garbage collector, the same as a table. In a compiled program its fields are stored one after another at fixed positions, as a record's are, so reading `self.count` is one load from memory, without looking the name up.
 
 An object of a class that extends another, or that another class extends, also stores one pointer before its fields, to its class's **method table**: a list of the class's methods, each at a fixed position. A subclass's table starts as a copy of its base's, with each override replacing its entry and each new method added at the end. So `area` has the same position in `Shape`'s table as in `Circle`'s, and a call such as `s.area()` reads the method at that position in the table of `s`'s own class.
+
+The method table also lists the class's bases, nearest first, and how deep the class is in its hierarchy. `as` reads those: to check for a `Circle`, it reads the entry at `Circle`'s depth, which is in the same place in every class's table.
 
 A compiled program is built whole, so the compiler sees every class in it. It uses the method table only for a call that could really run more than one version. A method that no subclass overrides, such as `describe` above, is called directly, the same as a function. So is every `super` call. A class that no other class extends, and that extends none, has no method table at all, and its objects hold only their fields.
 

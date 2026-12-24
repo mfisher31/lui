@@ -418,6 +418,20 @@ public:
 
     // A missing key, including nil, gives nil
     // The table stays on the stack while the key is evaluated
+    // `value as Class`: the object if its class is Class or extends it,
+    // otherwise nil. Every object records its class, and each class the
+    // one it extends, so this walks up from the object's class
+    Value operator() (const Conversion& node) {
+        const Value object = evaluate (*node.value);
+        if (object.is_nil())
+            return object;
+        for (const auto* type = static_cast<const ClassDecl*> (object.as_table()->get (_state.class_key).as_pointer()); type != nullptr; type = type->extends) {
+            if (type == node.to)
+                return object;
+        }
+        return Value();
+    }
+
     Value operator() (const Index& node) {
         Value object = evaluate (*node.object);
         if (object.is_pointer()) // a fixed-size array, or a struct

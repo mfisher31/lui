@@ -242,7 +242,15 @@ struct Call {
     mutable const ClassDecl* object_class { nullptr };
 };
 
-using ExprNode = std::variant<Literal, Unary, Binary, Logical, Conditional, Function, TableConstructor, Call, Index, Variable>;
+// `value as Class`: the object if it's of the class or a subclass of it,
+// otherwise nil
+struct Conversion {
+    ExprPtr value;
+    TypeExprPtr type;
+    mutable const ClassDecl* to { nullptr }; // the class converted to (set by the type checker)
+};
+
+using ExprNode = std::variant<Literal, Unary, Binary, Logical, Conditional, Function, TableConstructor, Call, Index, Variable, Conversion>;
 
 struct Expr {
     ExprNode node;

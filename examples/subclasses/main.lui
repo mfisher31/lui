@@ -3,8 +3,8 @@
 
 # An example of extending a class: a mixer whose voices are different kinds
 # of sound. Each kind is a subclass of Voice that overrides how its level
-# changes, and the Mixer only knows it holds Voices. Run it from the top of
-# the repository with:
+# changes, and the Mixer only knows it holds Voices; `as` finds out which
+# kind a voice is. Run it from the top of the repository with:
 #     build/lui examples/subclasses/main.lui
 # See docs/reference/classes.md.
 
@@ -112,8 +112,22 @@ while mixer.sounding() > 0 do
     step += 1
 end
 
+# What kind each voice is. `as` gives the voice as that kind, or nil if it
+# isn't one. A Swell is a Drone too, so it's checked for first.
+function kind (voice: Voice): string
+    if voice as Pluck != nil then
+        return "a pluck"
+    elseif voice as Swell != nil then
+        return "a swell"
+    elseif voice as Drone != nil then
+        return "a drone"
+    end
+    return "a voice"
+end
+
 var i = 0
 while i < len (mixer.voices) do
-    print (mixer.voices[i].report())
+    var voice = mixer.voices[i]
+    print (voice.report(), "is", kind (voice))
     i += 1
 end
