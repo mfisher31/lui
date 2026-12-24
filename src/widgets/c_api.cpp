@@ -216,6 +216,7 @@ void lui_widget_on_motion (LuiWidget* widget, LuiMouse motion, void* data) { set
 void lui_widget_on_enter (LuiWidget* widget, LuiMouse enter, void* data) { set_callback (widget, &ScriptWidget::on_enter, enter, data); }
 void lui_widget_on_exit (LuiWidget* widget, LuiMouse exit, void* data) { set_callback (widget, &ScriptWidget::on_exit, exit, data); }
 void lui_widget_on_obstructed (LuiWidget* widget, LuiObstructed obstructed, void* data) { set_callback (widget, &ScriptWidget::on_obstructed, obstructed, data); }
+bool lui_widget_base_obstructed (LuiWidget* widget, int32_t x, int32_t y) { return widget_of (widget)->Widget::obstructed (x, y); }
 
 LuiWidget* lui_text_button_new (const char* text) { return handle_of (new TextButton (text != nullptr ? text : "")); }
 

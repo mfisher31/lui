@@ -11,43 +11,52 @@ import widgets
 
 var main = widgets.main()
 
-# The pad: a widget that draws itself and counts clicks
-var clicks = 0
-var pad = widgets.widget()
+# A button that stops the program when it's clicked
+class QuitButton : widgets.TextButton
+    override function clicked()
+        widgets.quit (main)
+    end
+end
 
-widgets.on_paint (pad, function (g: graphics.Graphics)
-    var w = widgets.width (pad)
-    var h = widgets.height (pad)
-    graphics.set_color (g, graphics.rgb (32, 40, 48))
-    graphics.fill_rect (g, 0, 0, w, h)
-    graphics.set_color (g, graphics.rgb (255, 255, 255))
-    graphics.set_font_size (g, 24)
-    graphics.draw_text (g, "Clicked " .. clicks .. " times", 0, 0, w, h, graphics.center | graphics.middle)
-end)
+# The pad: a widget that draws itself, counts clicks, and holds the button
+class Pad : widgets.Widget
+    clicks: int = 0
+    quit: QuitButton
 
-# The pad takes clicks anywhere on it, not only over its children
-widgets.on_obstructed (pad, function (x: int, y: int): bool
-    return true
-end)
+    function init()
+        self.quit = QuitButton ("Quit")
+        self.add (self.quit)
+    end
 
-widgets.on_pressed (pad, function (event: widgets.Event*)
-    clicks += 1
-    widgets.repaint (pad)
-end)
+    override function paint (g: graphics.Graphics)
+        var w = self.width()
+        var h = self.height()
+        graphics.set_color (g, graphics.rgb (32, 40, 48))
+        graphics.fill_rect (g, 0, 0, w, h)
+        graphics.set_color (g, graphics.rgb (255, 255, 255))
+        graphics.set_font_size (g, 24)
+        graphics.draw_text (g, "Clicked " .. self.clicks .. " times", 0, 0, w, h, graphics.center | graphics.middle)
+    end
 
-# The button stays in the bottom right corner when the window is resized
-var quit = widgets.text_button ("Quit")
-widgets.on_clicked (quit, function()
-    widgets.quit (main)
-end)
-widgets.add (pad, quit)
+    # The pad takes clicks anywhere on it, not only over its children
+    override function obstructed (x: int, y: int): bool
+        return true
+    end
 
-widgets.on_resized (pad, function()
-    widgets.set_bounds (quit, widgets.width (pad) - 90, widgets.height (pad) - 40, 80, 30)
-end)
+    override function pressed (event: widgets.Event*)
+        self.clicks += 1
+        self.repaint()
+    end
 
-widgets.show_all (pad)
-widgets.set_visible (pad, true)
-widgets.set_size (pad, 320, 200)
+    # The button stays in the bottom right corner when the window is resized
+    override function resized()
+        self.quit.set_bounds (self.width() - 90, self.height() - 40, 80, 30)
+    end
+end
+
+var pad = Pad()
+pad.show_all()
+pad.set_visible (true)
+pad.set_size (320, 200)
 widgets.elevate (main, pad)
 widgets.run (main)

@@ -41,6 +41,24 @@ TEST (WidgetsC, WidgetsStartHidden) {
     lui_widget_free (parent);
 }
 
+// The toolkit's own answer, which a handler can fall back on: a widget
+// takes the mouse only where a child it shows takes it
+TEST (WidgetsC, TheBaseObstructedIsWhereAChildIs) {
+    LuiWidget* parent = lui_widget_new();
+    LuiWidget* child  = lui_widget_new();
+    lui_widget_set_size (parent, 100, 100);
+    lui_widget_add (parent, child);
+    lui_widget_set_bounds (child, 10, 10, 20, 20);
+    lui_widget_on_obstructed (parent, [] (void*, int32_t, int32_t) { return false; }, nullptr);
+    lui_widget_on_obstructed (child, [] (void*, int32_t, int32_t) { return true; }, nullptr);
+    EXPECT_FALSE (lui_widget_base_obstructed (parent, 15, 15)); // the child is hidden
+    lui_widget_show_all (parent);
+    EXPECT_TRUE (lui_widget_base_obstructed (parent, 15, 15));
+    EXPECT_FALSE (lui_widget_base_obstructed (parent, 50, 50));
+    lui_widget_free (child);
+    lui_widget_free (parent);
+}
+
 TEST (WidgetsC, AWidgetCanBeFreedBeforeOrAfterItsParent) {
     // A child freed first leaves its parent
     LuiWidget* parent = lui_widget_new();

@@ -2,14 +2,18 @@
 # SPDX-License-Identifier: ISC
 
 # Widgets: windows, and the widgets drawn in them, through lui-widgets-c.
-# They draw with the graphics module: a widget's paint function is given a
+# They draw with the graphics module: a widget's paint method is given a
 # graphics.Graphics.
 #
-# A widget is a record holding the widget C made, and the Lui functions C
-# calls for it. C refers to those functions weakly, so the record keeps
-# them alive, and a widget keeps the widgets added to it alive. When
-# nothing refers to a widget any more, the collector frees it, and it's
-# removed from its parent.
+# A widget is an object of the class Widget, or of a class that extends it.
+# It stands for a widget C made, which is made the first time it's needed,
+# by make_native: each built-in widget's class makes its own kind. A
+# widget made for a script calls the object's methods, so a class that
+# extends Widget draws and handles the mouse by overriding them. C refers to
+# the functions it calls weakly, so the object keeps them alive, and a
+# widget keeps the widgets added to it alive. When nothing refers to a
+# widget any more, the collector frees it, and it's removed from its
+# parent.
 
 import graphics
 
@@ -58,6 +62,7 @@ extern "lui-widgets-c"
     function widget_on_enter (widget: Handle, enter: (Event*) -> ()) = "lui_widget_on_enter"
     function widget_on_exit (widget: Handle, exit: (Event*) -> ()) = "lui_widget_on_exit"
     function widget_on_obstructed (widget: Handle, obstructed: (int32, int32) -> bool) = "lui_widget_on_obstructed"
+    function widget_base_obstructed (widget: Handle, x: int32, y: int32): bool = "lui_widget_base_obstructed"
 
     # Built-in widgets
     function text_button_new (text: string): Handle = "lui_text_button_new"
@@ -105,183 +110,217 @@ end
 
 # Widgets
 
-export type Widget = {
-    handle: Handle,
-    paint: ((graphics.Graphics) -> ())?,
-    resized: (() -> ())?,
-    pressed: ((Event*) -> ())?,
-    released: ((Event*) -> ())?,
-    drag: ((Event*) -> ())?,
-    motion: ((Event*) -> ())?,
-    enter: ((Event*) -> ())?,
-    exit: ((Event*) -> ())?,
-    obstructed: ((int, int) -> bool)?,
-    clicked: (() -> ())?,
-    changed: (() -> ())?,
-    children: [Widget]
+# The functions a widget made for a script calls, each calling the object's
+# method, so a class that extends Widget gets its own versions called
+type Hooks = {
+    paint: (graphics.Graphics) -> (),
+    resized: () -> (),
+    pressed: (Event*) -> (),
+    released: (Event*) -> (),
+    drag: (Event*) -> (),
+    motion: (Event*) -> (),
+    enter: (Event*) -> (),
+    exit: (Event*) -> (),
+    obstructed: (int, int) -> bool
 }
+
+# A widget. On its own, it draws nothing and takes no events: a class that
+# extends it overrides paint, pressed and the rest to say what it does. It
+# starts hidden, with no size.
+export class Widget
+    handle: Handle? = nil
+    children: [Widget] = {}
+    hooks: Hooks? = nil          # what the widget C made calls, kept alive here
+    notify: (() -> ())? = nil    # what a built-in widget calls, kept alive here
+
+    # Makes the widget C makes for this object: one that calls its methods.
+    # Each built-in widget's class makes its own kind.
+    function make_native(): Handle
+        return widget_new()
+    end
+
+    # Has the widget C made call this object's methods
+    function attach_native (handle: Handle)
+        var hooks: Hooks = {
+            paint = function (g: graphics.Graphics) self.paint (g) end,
+            resized = function() self.resized() end,
+            pressed = function (event: Event*) self.pressed (event) end,
+            released = function (event: Event*) self.released (event) end,
+            drag = function (event: Event*) self.drag (event) end,
+            motion = function (event: Event*) self.motion (event) end,
+            enter = function (event: Event*) self.enter (event) end,
+            exit = function (event: Event*) self.exit (event) end,
+            obstructed = function (x: int, y: int): bool return self.obstructed (x, y) end
+        }
+        widget_on_paint (handle, hooks.paint)
+        widget_on_resized (handle, hooks.resized)
+        widget_on_pressed (handle, hooks.pressed)
+        widget_on_released (handle, hooks.released)
+        widget_on_drag (handle, hooks.drag)
+        widget_on_motion (handle, hooks.motion)
+        widget_on_enter (handle, hooks.enter)
+        widget_on_exit (handle, hooks.exit)
+        widget_on_obstructed (handle, hooks.obstructed)
+        self.hooks = hooks
+    end
+
+    # The widget C made for this object, made the first time it's needed
+    function native(): Handle
+        var handle = self.handle
+        if handle != nil then
+            return handle
+        end
+        var made = gc (self.make_native(), widget_free)
+        self.handle = made
+        self.attach_native (made)
+        return made
+    end
+
+    # Adds a child, which its parent keeps until it's removed
+    function add (child: Widget)
+        widget_add (self.native(), child.native())
+        self.children[len (self.children)] = child
+    end
+
+    function remove (child: Widget)
+        widget_remove (self.native(), child.native())
+        var children: [Widget] = {}
+        var i = 0
+        while i < len (self.children) do
+            if self.children[i] != child then
+                children[len (children)] = self.children[i]
+            end
+            i += 1
+        end
+        self.children = children
+    end
+
+    function set_bounds (x: int, y: int, width: int, height: int)
+        widget_set_bounds (self.native(), x, y, width, height)
+    end
+
+    function set_size (width: int, height: int)
+        widget_set_size (self.native(), width, height)
+    end
+
+    function x(): int return widget_x (self.native()) end
+    function y(): int return widget_y (self.native()) end
+    function width(): int return widget_width (self.native()) end
+    function height(): int return widget_height (self.native()) end
+
+    function set_visible (visible: bool) widget_set_visible (self.native(), visible) end
+    function visible(): bool return widget_visible (self.native()) end
+
+    # Shows each of the widget's children: not the widget itself
+    function show_all() widget_show_all (self.native()) end
+
+    # Asks for the widget to be drawn again
+    function repaint() widget_repaint (self.native()) end
+
+    # What the widget does, each called by the toolkit. A class that
+    # extends Widget overrides the ones it needs.
+
+    # Draws the widget, with coordinates from its top left corner
+    function paint (g: graphics.Graphics) end
+
+    # Called when the widget's size changes
+    function resized() end
+
+    # The mouse's events, in the widget's own coordinates
+    function pressed (event: Event*) end
+    function released (event: Event*) end
+    function drag (event: Event*) end
+    function motion (event: Event*) end
+    function enter (event: Event*) end
+    function exit (event: Event*) end
+
+    # Whether the widget takes the mouse's events at x and y. The toolkit's
+    # answer is true only where a child it shows takes them, so a widget
+    # that handles the mouse itself overrides this.
+    function obstructed (x: int, y: int): bool
+        return widget_base_obstructed (self.native(), x, y)
+    end
+end
 
 # The widgets shown in windows, kept for as long as the program runs
 var shown: [Widget] = {}
 
 # Shows a widget in a window of its own, which can be resized
 export function elevate (main: Main, widget: Widget): bool
-    if not main_elevate (main, widget.handle) then
+    if not main_elevate (main, widget.native()) then
         return false
     end
     shown[len (shown)] = widget
     return true
 end
 
-# The record for a widget the toolkit made
-function wrap (handle: Handle): Widget
-    return {
-        handle = gc (handle, widget_free),
-        paint = nil, resized = nil, pressed = nil, released = nil, drag = nil,
-        motion = nil, enter = nil, exit = nil, obstructed = nil, clicked = nil, changed = nil,
-        children = {}
-    }
-end
+# Built-in widgets. Each draws itself, so overriding paint or the mouse's
+# methods in a class that extends one changes nothing.
 
-# A widget that draws and handles the mouse with the functions given to
-# on_paint, on_pressed and the rest. It starts hidden, with no size.
-export function widget(): Widget
-    return wrap (widget_new())
-end
+# A button showing text. A class that extends it overrides clicked.
+export class TextButton : Widget
+    text: string
 
-export function text_button (text: string): Widget
-    return wrap (text_button_new (text))
-end
-
-export function slider(): Widget
-    return wrap (slider_new())
-end
-
-export function dial(): Widget
-    return wrap (dial_new())
-end
-
-export function entry(): Widget
-    return wrap (entry_new())
-end
-
-# Adds a child, which its parent keeps until it's removed
-export function add (parent: Widget, child: Widget)
-    widget_add (parent.handle, child.handle)
-    parent.children[len (parent.children)] = child
-end
-
-export function remove (parent: Widget, child: Widget)
-    widget_remove (parent.handle, child.handle)
-    var children: [Widget] = {}
-    var i = 0
-    while i < len (parent.children) do
-        if parent.children[i].handle != child.handle then
-            children[len (children)] = parent.children[i]
-        end
-        i += 1
+    function init (text: string)
+        self.text = text
     end
-    parent.children = children
+
+    override function make_native(): Handle
+        return text_button_new (self.text)
+    end
+
+    override function attach_native (handle: Handle)
+        var clicked = function() self.clicked() end
+        button_on_clicked (handle, clicked)
+        self.notify = clicked
+    end
+
+    # Called when the button is clicked
+    function clicked() end
+
+    function set_text (text: string)
+        self.text = text
+        button_set_text (self.native(), text)
+    end
 end
 
-export function set_bounds (w: Widget, x: int, y: int, width: int, height: int)
-    widget_set_bounds (w.handle, x, y, width, height)
+# A widget that holds a value in a range, 0 to 1 at first: a Slider or a
+# Dial. A class that extends one overrides value_changed.
+export class Ranged : Widget
+    override function attach_native (handle: Handle)
+        var changed = function() self.value_changed() end
+        ranged_on_value_changed (handle, changed)
+        self.notify = changed
+    end
+
+    # Called when someone moves it, not when set_value is called
+    function value_changed() end
+
+    function set_range (min: double, max: double)
+        ranged_set_range (self.native(), min, max)
+    end
+
+    function value(): double
+        return ranged_value (self.native())
+    end
+
+    function set_value (value: double)
+        ranged_set_value (self.native(), value)
+    end
 end
 
-export function set_size (w: Widget, width: int, height: int)
-    widget_set_size (w.handle, width, height)
+export class Slider : Ranged
+    override function make_native(): Handle return slider_new() end
 end
 
-export function x (w: Widget): int return widget_x (w.handle) end
-export function y (w: Widget): int return widget_y (w.handle) end
-export function width (w: Widget): int return widget_width (w.handle) end
-export function height (w: Widget): int return widget_height (w.handle) end
-
-export function set_visible (w: Widget, visible: bool) widget_set_visible (w.handle, visible) end
-export function visible (w: Widget): bool return widget_visible (w.handle) end
-
-# Shows each of a widget's children: not the widget itself
-export function show_all (w: Widget) widget_show_all (w.handle) end
-
-export function repaint (w: Widget) widget_repaint (w.handle) end
-
-# What a widget made with widget() does. Each replaces the one set before.
-
-export function on_paint (w: Widget, paint: (graphics.Graphics) -> ())
-    w.paint = paint
-    widget_on_paint (w.handle, paint)
+export class Dial : Ranged
+    override function make_native(): Handle return dial_new() end
 end
 
-export function on_resized (w: Widget, resized: () -> ())
-    w.resized = resized
-    widget_on_resized (w.handle, resized)
-end
+# A box to type a line of text in
+export class Entry : Widget
+    override function make_native(): Handle return entry_new() end
 
-export function on_pressed (w: Widget, pressed: (Event*) -> ())
-    w.pressed = pressed
-    widget_on_pressed (w.handle, pressed)
-end
-
-export function on_released (w: Widget, released: (Event*) -> ())
-    w.released = released
-    widget_on_released (w.handle, released)
-end
-
-export function on_drag (w: Widget, drag: (Event*) -> ())
-    w.drag = drag
-    widget_on_drag (w.handle, drag)
-end
-
-export function on_motion (w: Widget, motion: (Event*) -> ())
-    w.motion = motion
-    widget_on_motion (w.handle, motion)
-end
-
-export function on_enter (w: Widget, enter: (Event*) -> ())
-    w.enter = enter
-    widget_on_enter (w.handle, enter)
-end
-
-export function on_exit (w: Widget, exit: (Event*) -> ())
-    w.exit = exit
-    widget_on_exit (w.handle, exit)
-end
-
-# Says whether a widget takes the mouse's events at x and y, in its own
-# coordinates. Without it, a widget takes them only where a child it shows
-# covers them, so a widget that handles the mouse itself needs one.
-export function on_obstructed (w: Widget, obstructed: (int, int) -> bool)
-    w.obstructed = obstructed
-    widget_on_obstructed (w.handle, obstructed)
-end
-
-# Buttons
-
-export function set_text (button: Widget, text: string)
-    button_set_text (button.handle, text)
-end
-
-export function on_clicked (button: Widget, clicked: () -> ())
-    button.clicked = clicked
-    button_on_clicked (button.handle, clicked)
-end
-
-# Sliders and dials: each holds a value in a range, 0 to 1 at first
-
-export function set_range (ranged: Widget, min: double, max: double)
-    ranged_set_range (ranged.handle, min, max)
-end
-
-export function value (ranged: Widget): double
-    return ranged_value (ranged.handle)
-end
-
-# Sets the value, without calling the function given to on_value_changed
-export function set_value (ranged: Widget, value: double)
-    ranged_set_value (ranged.handle, value)
-end
-
-export function on_value_changed (ranged: Widget, changed: () -> ())
-    ranged.changed = changed
-    ranged_on_value_changed (ranged.handle, changed)
+    # An entry calls nothing in Lui
+    override function attach_native (handle: Handle) end
 end

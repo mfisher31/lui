@@ -120,6 +120,10 @@ LUI_WIDGETS_C_API void lui_widget_on_exit (LuiWidget* widget, LuiMouse exit, voi
 /** Without one, a widget takes the mouse's events only where a child it
     shows covers them, so a widget that handles the mouse itself sets one. */
 LUI_WIDGETS_C_API void lui_widget_on_obstructed (LuiWidget* widget, LuiObstructed obstructed, void* data);
+/** The toolkit's own answer to whether a widget takes the mouse's events at
+    x and y: true where a child it shows covers them. A handler set with
+    lui_widget_on_obstructed can call it to do what the toolkit does. */
+LUI_WIDGETS_C_API bool lui_widget_base_obstructed (LuiWidget* widget, int32_t x, int32_t y);
 
 /* Built-in widgets */
 

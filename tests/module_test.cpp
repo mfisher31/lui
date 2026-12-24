@@ -476,35 +476,50 @@ TEST (Module, Widgets) {
         import graphics
         import widgets
 
-        var resized = 0
-        var pad = widgets.widget()
-        widgets.on_resized (pad, function() resized += 1 end)
-        widgets.on_paint (pad, function (g: graphics.Graphics)
-            graphics.fill_rect (g, 0, 0, 10, 10)
-        end)
-        widgets.on_obstructed (pad, function (x: int, y: int): bool return x < 100 end)
+        class Pad : widgets.Widget
+            resizes: int = 0
+            override function resized() self.resizes += 1 end
+            override function paint (g: graphics.Graphics) graphics.fill_rect (g, 0, 0, 10, 10) end
+            override function obstructed (x: int, y: int): bool return x < 100 end
+        end
+
+        class Quit : widgets.TextButton
+            override function clicked() print ("quit") end
+        end
+
+        var pad = Pad()
         function add_button()
-            var button = widgets.text_button ("Quit")
-            widgets.add (pad, button)
-            widgets.set_bounds (button, 230, 160, 80, 30)
+            var button = Quit ("Quit")
+            pad.add (button)
+            button.set_bounds (230, 160, 80, 30)
         end
         add_button()
     )");
-    // pad keeps the functions it was given, and the button added to it
+    // pad keeps the functions its widget calls, and the button added to it
     state.collect();
     impl (state).run (R"(
-        widgets.set_size (pad, 320, 200)
-        widgets.show_all (pad)
-        print (resized, widgets.width (pad), widgets.height (pad), widgets.visible (pad), len (pad.children))
-        var dial = widgets.dial()
-        widgets.set_range (dial, 0, 10)
-        widgets.set_value (dial, 2.5)
-        print (widgets.value (dial))
-        var button = widgets.text_button ("Again")
-        widgets.add (pad, button)
-        widgets.remove (pad, button)
-        print (len (pad.children), widgets.width (pad.children[0]))
+        # Resizing calls the toolkit, which calls Pad's resized
+        pad.set_size (320, 200)
+        pad.show_all()
+        print (pad.resizes, pad.width(), pad.height(), pad.visible(), len (pad.children), pad.children[0] as Quit != nil)
+        var dial = widgets.Dial()
+        dial.set_range (0, 10)
+        dial.set_value (2.5)
+        print (dial.value())
+        var button = widgets.TextButton ("Again")
+        pad.add (button)
+        pad.remove (button)
+        print (len (pad.children), pad.children[0].width())
+
+        # Widget's own obstructed is the toolkit's: true where a child takes the mouse
+        var plain = widgets.Widget()
+        var inner = Pad()
+        plain.set_size (100, 100)
+        plain.add (inner)
+        inner.set_bounds (0, 0, 50, 50)
+        plain.show_all()
+        print (plain.obstructed (10, 10), plain.obstructed (80, 80), pad.obstructed (50, 50))
     )");
-    EXPECT_EQ (out.str(), "1\t320\t200\tfalse\t1\n2.5\n1\t80\n");
+    EXPECT_EQ (out.str(), "1\t320\t200\tfalse\t1\ttrue\n2.5\n1\t80\ntrue\tfalse\ttrue\n");
 }
 #endif

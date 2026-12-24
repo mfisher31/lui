@@ -50,7 +50,7 @@ The `graphics` module draws rectangles, text and paths. lui-graphics has images 
 
 ## Classes
 
-A widget is now a record of functions that handle its events: its **handlers**, set with `on_paint`, `on_pressed` and the rest. [](classes.md) plans classes for Lui, and how the `widgets` module's `Widget` becomes one: a script's widget is then a subclass, its methods are its handlers, and nothing under the module changes.
+The `widgets` module's `Widget` and its built-in widgets are classes (see [](classes.md)). A script's widget is a subclass, and the methods it overrides, such as `paint` and `pressed`, are its handlers. See [](../widgets/scripts.md).
 
 ## Platforms
 
