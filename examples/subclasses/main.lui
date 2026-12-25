@@ -104,7 +104,9 @@ class Mixer
 end
 
 var mixer = Mixer()
-mixer.add (Pluck ("pluck")).add (Drone ("drone", 3)).add (Swell ("swell", 4))
+mixer.add (Pluck ("pluck"))
+    .add (Drone ("drone", 3))
+    .add (Swell ("swell", 4))
 
 var step = 0
 while mixer.sounding() > 0 do
