@@ -486,6 +486,28 @@ TEST (Module, Graphics) {
     EXPECT_EQ (out.str(), "true\n0\ntrue\t0\n9\n");
 }
 
+TEST (Module, GraphicsMeasuresText) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    find_toolkit (state);
+    recording.ascent          = 9;
+    recording.descent         = 3;
+    recording.character_width = 7;
+    impl (state).run (R"(
+        import graphics
+        extern
+            function lui_test_graphics(): graphics.Graphics
+        end
+        var g = lui_test_graphics()
+        print (graphics.text_width (g, "abc "), graphics.text_height (g))
+    )");
+    recording.ascent = recording.descent = recording.character_width = 0;
+    EXPECT_EQ (out.str(), "28.0\t12.0\n");
+}
+
 TEST (Module, GraphicsColors) {
     if constexpr (! ffi::supported)
         GTEST_SKIP();
@@ -661,6 +683,184 @@ TEST (Module, BuiltInWidgets) {
                "7.5\t25.0\t1\n10.0\t2\n2\n0.0\t0.0\t2\n"
                "2.5\t50.0\n0.0\t10.0\n3.0\n"
                "2.5\n10.0\t1.0\n");
+}
+
+TEST (Module, WidgetKeyboard) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    find_toolkit (state);
+    impl (state).run (R"(
+        import widgets
+
+        class Box : widgets.Widget
+            log: string = ""
+            override function key_down (key: int, mods: int): bool
+                self.log = self.log .. "down " .. key .. " " .. mods .. "\n"
+                return key == widgets.key_left
+            end
+            override function key_up (key: int, mods: int): bool
+                self.log = self.log .. "up " .. key .. "\n"
+                return false
+            end
+            override function text_entry (text: string, mods: int): bool
+                self.log = self.log .. "text " .. text .. "\n"
+                return true
+            end
+            override function focus_changed (focused: bool)
+                self.log = self.log .. (if focused then "focus in\n" else "focus out\n")
+            end
+        end
+
+        # What the widget C made calls goes to the object's methods
+        var box = Box()
+        box.native()
+        function press_keys()
+            var hooks = box.hooks
+            if hooks != nil then
+                print (hooks.key_down (widgets.key_left, widgets.shift_key), hooks.key_up (97, 0), hooks.text_entry ("hé", 0))
+                hooks.focus_changed (true)
+                hooks.focus_changed (false)
+            end
+        end
+        press_keys()
+        print (box.log)
+
+        # A plain widget uses no keys, and outside a window has no focus to take
+        var plain = widgets.Widget()
+        plain.grab_focus()
+        print (plain.key_down (97, 0), plain.text_entry ("a", 0), plain.focused())
+        plain.release_focus()
+    )");
+    EXPECT_EQ (out.str(), "true\tfalse\ttrue\ndown 57397 1\nup 97\ntext h\xc3\xa9\nfocus in\nfocus out\n\nfalse\tfalse\tfalse\n");
+}
+
+TEST (Module, Entry) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    find_toolkit (state);
+    recording.ascent          = 9;
+    recording.descent         = 3;
+    recording.character_width = 10;
+    impl (state).run (widget_events);
+    impl (state).run (R"(
+        # An entry that writes down its text and caret, and thinks it has the
+        # focus
+        class Watching : widgets.Entry
+            changes: int = 0
+            override function text_changed() self.changes += 1 end
+            override function focused(): bool return true end
+        end
+        var entry = Watching()
+        entry.set_size (100, 30)
+        function show() print ("[" .. entry.text .. "] " .. entry.caret .. " " .. entry.changes) end
+        function key (key: int): bool return entry.key_down (key, 0) end
+
+        # Typing goes in at the caret, a character of any size at a time
+        entry.text_entry ("n", 0)
+        entry.text_entry ("é", 0)
+        entry.text_entry ("!", 0)
+        show()
+        key (widgets.key_left)
+        key (widgets.key_left)
+        show()
+        entry.text_entry ("o", widgets.shift_key)
+        show()
+
+        # The caret stops at both ends
+        key (widgets.key_home)
+        print (key (widgets.key_left), entry.caret)
+        key (widgets.key_end)
+        print (key (widgets.key_right), entry.caret)
+
+        # Backspace removes what's before the caret, and Delete what's after
+        key (widgets.key_left)
+        key (widgets.key_backspace)
+        show()
+        key (widgets.key_home)
+        key (widgets.key_backspace)
+        key (widgets.key_delete)
+        show()
+        key (widgets.key_end)
+        key (widgets.key_delete)
+        show()
+
+        # Control characters and commands aren't text, and Enter isn't used
+        print (entry.text_entry ("\n", 0), entry.text_entry ("a", widgets.control_key), entry.text_entry ("c", widgets.super_key))
+        print (key (widgets.key_enter), entry.text_entry ("@", widgets.control_key | widgets.alt_key))
+        show()
+
+        # set_text doesn't count as someone changing it
+        entry.set_text ("héllo")
+        show()
+
+        # A click puts the caret between the nearest characters: they're 10
+        # wide, starting 4 in
+        var g = lui_test_graphics()
+        entry.pressed (at (4, 10))
+        print (entry.caret)          # not drawn yet, so at the end
+        entry.paint (g)
+        entry.pressed (at (17, 10))
+        print (entry.caret)
+        entry.pressed (at (22, 10))
+        print (entry.caret)
+        entry.pressed (at (-5, 10))
+        print (entry.caret)
+        entry.pressed (at (90, 10))
+        print (entry.caret)
+    )");
+    EXPECT_EQ (out.str(),
+               "[n\xc3\xa9!] 4 3\n[n\xc3\xa9!] 1 3\n[no\xc3\xa9!] 2 4\n"
+               "true\t0\ntrue\t5\n"
+               "[no!] 2 5\n[o!] 0 6\n[o!] 2 6\n"
+               "false\tfalse\tfalse\nfalse\ttrue\n[o!@] 3 7\n"
+               "[h\xc3\xa9llo] 6 7\n"
+               "6\n1\n3\n0\n6\n");
+
+    // Drawn with its caret after the text, which is centered on the box's
+    // height
+    const auto drawn = [&] (std::string_view code) {
+        recording.calls.clear();
+        impl (state).run (code);
+        return recording.calls;
+    };
+    EXPECT_EQ (drawn ("entry.set_text (\"abc\") entry.paint (g)"),
+               "color ff000000\nfill_rect 0 0 100 30\n"
+               "save\nclip 4 0 92 30\nfont 15\n"
+               "color ffffffff\nmove_to 4 18\ntext abc\n"
+               "color ffffffff\nfill_rect 34 9 1 12\nrestore\n"
+               "color ff484848\nline_width 3\n"
+               "move_to 0 0\nline_to 0 30\nline_to 100 30\nline_to 100 0\nclose\nstroke\n");
+
+    // Text wider than the box scrolls to keep the caret in it: 20 characters
+    // are 200 wide, and there's room for 91 and the caret
+    out.str ("");
+    impl (state).run (R"(
+        entry.set_text ("abcdefghijklmnopqrst")
+        entry.paint (g)
+        print (entry.scroll)
+        entry.pressed (at (4, 10))     # what's at the left edge now
+        print (entry.caret)
+        entry.paint (g)
+        print (entry.scroll)
+        key (widgets.key_home)
+        entry.paint (g)
+        print (entry.scroll)
+        entry.set_text ("ab")
+        entry.paint (g)
+        print (entry.scroll)
+    )");
+    EXPECT_EQ (out.str(), "109.0\n11\n109.0\n0.0\n0.0\n");
+
+    // One without the focus has no caret, and one with no room no text
+    EXPECT_EQ (drawn ("var plain = widgets.Entry() plain.set_size (100, 30) plain.set_text (\"a\") plain.paint (g)").find ("fill_rect 14"), std::string::npos);
+    EXPECT_EQ (drawn ("plain.set_size (8, 30) plain.paint (g)").find ("text"), std::string::npos);
+    recording.ascent = recording.descent = recording.character_width = 0;
 }
 
 TEST (Module, BuiltInWidgetsDraw) {

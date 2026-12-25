@@ -178,7 +178,7 @@ void Graphics::draw_text (const std::string& text, Rectangle<float> area, Justif
     if (align.flags() & Justify::TOP)
         y += fe.ascent;
     else if (align.flags() & Justify::MID_Y)
-        y = (area.height * 0.5f) - (fe.height * 0.5) + fe.ascent;
+        y = area.y + (area.height * 0.5f) - (fe.height * 0.5) + fe.ascent;
     else if (align.flags() & Justify::BOTTOM)
         y = area.y + area.height - fe.descent;
 

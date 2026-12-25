@@ -187,7 +187,7 @@ public:
     void set_fill (const Fill& fill) override {
         auto c = state.color = fill.color();
         _fill_dirty          = false;
-        cairo_set_source_rgba (cr, c.fred(), c.fgreen(), c.fblue(), c.alpha());
+        cairo_set_source_rgba (cr, c.fred(), c.fgreen(), c.fblue(), c.falpha());
     }
 
     void fill_rect (const Rectangle<double>& r) override {

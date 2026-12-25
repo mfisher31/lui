@@ -68,6 +68,16 @@ Step by step:
 6. Coordinates are in pixels from the widget's top left corner, so `0, 0, w, h` fills the whole pad.
 7. `graphics.center | graphics.middle` puts the text in the middle of its box, both across and down.
 
+Text can be measured too, which helps when something has to line up with it. `graphics.text_width (g, text)` gives how wide the text is in the current font, in pixels, counting any spaces at its end. `graphics.text_height (g)` gives how high a line of text is. Both depend on the font, so call `set_font_size` first. This draws a line under a word:
+
+```
+graphics.set_font_size (g, 24)
+var wide = graphics.text_width (g, "Pads")
+var high = graphics.text_height (g)
+graphics.draw_text (g, "Pads", 10, 10, wide, high, graphics.left | graphics.top)
+graphics.fill_rect (g, 10, 10 + high, wide, 2)
+```
+
 `Pad()` makes a pad, the same as any class. The toolkit's own widget behind it is made the first time it's needed, so making a `Pad` is cheap until it's shown or sized.
 
 ## Answering the Mouse
@@ -196,7 +206,36 @@ gain.set_bar (false)
 
 A slider is vertical, with its maximum at the top, and is drawn as a bar that fills up to its value. `set_vertical (false)` makes it horizontal, with its maximum on the right, and `set_bar (false)` draws a thumb on a track instead of a bar.
 
-**`widgets.Entry`** is a box to type one line of text into.
+**`widgets.Entry`** is a box to type one line of text into. Clicking it gives it the **focus**, which means that typing goes to it, and shows its **caret**, the line that marks where typing goes in. The left and right arrow keys, Home and End move the caret, and so does clicking between two characters. Backspace removes the character before the caret, and Delete the one after it.
+
+`entry.text` is the text, and `set_text` replaces it. To follow what's typed, override `text_changed`, which is called when someone changes the text, but not when `set_text` does:
+
+```
+class NameEntry : widgets.Entry
+    override function text_changed()
+        print ("Hello, " .. self.text)
+    end
+end
+
+var name = NameEntry()
+name.set_text ("Ada")      # prints nothing
+```
+
+`entry.caret` is where the caret is, as a position in the text: how many bytes come before it (see [](../reference/types.md#taking-strings-apart)). An entry only ever puts it where a character starts, or at the end, so typing never splits a character.
+
+An entry doesn't use the Enter key, so a class can give it a meaning by overriding `key_down`, and leaving every other key to `super`:
+
+```
+    override function key_down (key: int, mods: int): bool
+        if key == widgets.key_enter then
+            print ("done")
+            return true
+        end
+        return super.key_down (key, mods)
+    end
+```
+
+`key_down` returns whether the widget used the key.
 
 A class that extends a built-in widget can override any of its methods. A built-in widget draws itself in `paint`, and does what it does in the mouse's methods, such as `pressed`. A class that overrides one of those and still wants what the widget does calls `super`'s first:
 
@@ -218,11 +257,14 @@ A style's colors are fields, which can be changed like any field. Colors are num
 | Field | What it colors |
 | --- | --- |
 | `foreground` | what's on or active, such as a toggled button's outline |
-| `view_background` | behind everything in a window |
+| `view_background` | behind everything in a window. The window's own widget's style decides it |
 | `button_base`, `button_on` | a button, and a toggled one |
 | `button_text_off`, `button_text_on` | a text button's text, and a toggled one's |
 | `slider_base`, `slider_track`, `slider_thumb` | behind a bar, the track a thumb moves on, and the bar or thumb |
 | `dial_base`, `dial_outline`, `dial_pointer` | a dial's circle, its edge, and the line that points at its value |
+| `entry_base`, `entry_outline`, `entry_text`, `entry_caret` | an entry's background, its edge, its text, and its caret |
+
+Three more fields are sizes, in pixels: `entry_font_size`, `entry_inset`, the space between an entry's sides and its text, and `entry_caret_width`.
 
 ### Which Style a Widget Uses
 
@@ -262,6 +304,8 @@ A style draws each part of a widget in a method of its own, so a class that exte
 | `draw_slider (g, slider, position)` | a slider. `position` is how many pixels along it the value is: from the left, or from the top for a vertical slider |
 | `draw_slider_track (g, slider, position)`, `draw_slider_thumb (g, slider, position)` | a slider that isn't a bar: `draw_slider` calls them |
 | `draw_dial (g, dial)` | a dial |
+| `draw_entry_background (g, entry)`, `draw_entry_outline (g, entry)` | what's behind an entry's text, and the edge drawn over it |
+| `draw_entry_text (g, entry, x)`, `draw_entry_caret (g, entry, x)` | an entry's text, starting `x` pixels from its left side, and its caret at `x`, while it has the focus. The font is already set. `x` is negative when text too long for the entry is scrolled |
 
 Here buttons are drawn as plain rectangles, and everything else as the default style draws it:
 

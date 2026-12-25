@@ -6,7 +6,6 @@
 #include <iostream>
 
 #include <lui/widgets/main.hpp>
-#include <lui/widgets/style.hpp>
 #include <lui/widgets/widget.hpp>
 
 #include "detail/view.hpp"
@@ -22,7 +21,8 @@ void Widget::grab_focus() {
 }
 
 void Widget::release_focus() {
-    if (auto v = owner.find_view())
+    auto v = owner.find_view();
+    if (v != nullptr && v->impl->widget_is_focused (&owner))
         v->impl->set_focused_widget (nullptr);
 }
 
@@ -344,13 +344,6 @@ uintptr_t Widget::find_handle() const noexcept {
     if (auto v = find_view())
         return v->handle();
     return 0;
-}
-
-Style& Widget::style() {
-    if (auto v = find_view())
-        return v->style();
-    assert (false);
-    return find_root()->style();
 }
 
 void Widget::set_opaque (bool op) {

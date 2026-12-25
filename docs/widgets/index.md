@@ -2,7 +2,7 @@
 
 Lui comes with a toolkit for building user interfaces: windows, widgets, text entry, and drawing of your own. It's made for audio programs and plugins, so it keeps no global state, and any number of copies of it can run in one process.
 
-The toolkit's core is written in C++: windows, the tree of widgets, mouse and keyboard events, and drawing. A C++ program can use it directly. Buttons, sliders, dials and the styles that draw them are written in Lui, in the `widgets` module, so a script can read them, extend them, or draw them differently (see [](scripts.md)).
+The toolkit's core is written in C++: windows, the tree of widgets, mouse and keyboard events, and drawing. A C++ program can use it directly. Buttons, sliders, dials, text entries and the styles that draw them are written in Lui, in the `widgets` module, so a script can read them, extend them, or draw them differently (see [](scripts.md)).
 
 The toolkit is two libraries:
 

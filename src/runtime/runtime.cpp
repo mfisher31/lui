@@ -237,6 +237,95 @@ int32_t lui_string_compare (const void* a, const void* b) {
                                                   : 0;
 }
 
+// The string functions. src/state.cpp has the same functions for the
+// interpreter, with the same rules and messages.
+
+[[noreturn]] static void range_error (const char* function, int64_t from, int64_t to, int64_t length) {
+    char message[160];
+    if (function == nullptr)
+        std::snprintf (message, sizeof (message), "index %lld is out of range for a string of length %lld", (long long) from, (long long) length);
+    else if (to < 0)
+        std::snprintf (message, sizeof (message), "%s from %lld is out of range for a string of length %lld", function, (long long) from, (long long) length);
+    else
+        std::snprintf (message, sizeof (message), "%s from %lld to %lld is out of range for a string of length %lld", function, (long long) from, (long long) to, (long long) length);
+    lui_error (message);
+}
+
+// substr (s, from, to): the bytes from `from` up to `to`, not including it
+void* lui_substr (const void* s, int64_t from, int64_t to) {
+    if (from < 0 || from > to || to > string_length (s))
+        range_error ("substr", from, to, string_length (s));
+    return new_string (string_bytes (s) + from, static_cast<size_t> (to - from), "", 0);
+}
+
+// find (s, part, from): where part first starts at or after from, or -1
+int64_t lui_find (const void* s, const void* part, int64_t from) {
+    if (from < 0 || from > string_length (s))
+        range_error ("find", from, -1, string_length (s));
+    const std::string_view text (string_bytes (s), static_cast<size_t> (string_length (s)));
+    const auto at = text.find (std::string_view (string_bytes (part), static_cast<size_t> (string_length (part))), static_cast<size_t> (from));
+    return at == std::string_view::npos ? -1 : static_cast<int64_t> (at);
+}
+
+// byte (s, i): the byte at i, from 0 to 255
+int64_t lui_byte (const void* s, int64_t i) {
+    if (i < 0 || i >= string_length (s))
+        range_error (nullptr, i, -1, string_length (s));
+    return static_cast<unsigned char> (string_bytes (s)[i]);
+}
+
+// char (code): the character with that code, as UTF-8
+void* lui_char (int64_t code) {
+    if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+        char message[64];
+        std::snprintf (message, sizeof (message), "%lld isn't a character's code", (long long) code);
+        lui_error (message);
+    }
+    char bytes[4];
+    size_t size = 0;
+    if (code < 0x80) {
+        bytes[size++] = static_cast<char> (code);
+    } else if (code < 0x800) {
+        bytes[size++] = static_cast<char> (0xC0 | (code >> 6));
+        bytes[size++] = static_cast<char> (0x80 | (code & 0x3F));
+    } else if (code < 0x10000) {
+        bytes[size++] = static_cast<char> (0xE0 | (code >> 12));
+        bytes[size++] = static_cast<char> (0x80 | ((code >> 6) & 0x3F));
+        bytes[size++] = static_cast<char> (0x80 | (code & 0x3F));
+    } else {
+        bytes[size++] = static_cast<char> (0xF0 | (code >> 18));
+        bytes[size++] = static_cast<char> (0x80 | ((code >> 12) & 0x3F));
+        bytes[size++] = static_cast<char> (0x80 | ((code >> 6) & 0x3F));
+        bytes[size++] = static_cast<char> (0x80 | (code & 0x3F));
+    }
+    return new_string (bytes, size, "", 0);
+}
+
+// Whether a byte continues a UTF-8 character, rather than starting one
+static bool continues (char byte) { return (static_cast<unsigned char> (byte) & 0xC0) == 0x80; }
+
+// next_char (s, i): where the character after the one at i starts, or the
+// string's length after the last
+int64_t lui_next_char (const void* s, int64_t i) {
+    const auto length = string_length (s);
+    if (i < 0 || i >= length)
+        range_error ("next_char", i, -1, length);
+    ++i;
+    while (i < length && continues (string_bytes (s)[i]))
+        ++i;
+    return i;
+}
+
+// prev_char (s, i): where the character before i starts
+int64_t lui_prev_char (const void* s, int64_t i) {
+    if (i <= 0 || i > string_length (s))
+        range_error ("prev_char", i, -1, string_length (s));
+    --i;
+    while (i > 0 && continues (string_bytes (s)[i]))
+        --i;
+    return i;
+}
+
 // A runtime error whose message is a string
 [[noreturn]] void lui_error_string (const void* message) {
     std::fflush (stdout);

@@ -44,7 +44,7 @@ class LuiLexer(RegexLexer):
             (r"(and|or|not)\b", token.Operator.Word),
             (r"(true|false|nil)\b", token.Keyword.Constant),
             (r"(int8|uint8|int16|uint16|int32|uint32|int|double|bool|string|float|pointer)\b", token.Keyword.Type),
-            (r"(print|len|gc)\b", token.Name.Builtin),
+            (r"(print|len|substr|find|byte|char|next_char|prev_char|gc)\b", token.Name.Builtin),
             (r"[A-Za-z_]\w*", token.Name),
             (r"->|\.\.=?|\+\+|--|<<=?|>>=?|[-+*/%=!<>&|^]=?|~|\?", token.Operator),
             (r"[()\[\]{},;.:]", token.Punctuation),

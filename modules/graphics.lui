@@ -28,6 +28,12 @@ extern "lui-graphics-c"
     export function fill_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_fill_rounded_rect"
     export function draw_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_draw_rounded_rect"
     function graphics_draw_text (g: Graphics, text: string, x: double, y: double, width: double, height: double, justify: uint32) = "lui_graphics_draw_text"
+
+    # Measuring text in the current font: how wide a string is, spaces at its
+    # end included, and how high a line is
+    export function text_width (g: Graphics, text: string): double = "lui_graphics_text_width"
+    export function text_height (g: Graphics): double = "lui_graphics_text_height"
+
     export function fill_path (g: Graphics, path: Path) = "lui_graphics_fill_path"
     export function stroke_path (g: Graphics, path: Path) = "lui_graphics_stroke_path"
 

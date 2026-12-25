@@ -1699,6 +1699,8 @@ private:
                 fail (expr.where, "'" + shown (node.name) + "' is a C function, so it can only be called, as in " + shown (node.name) + " (x)");
             if (type->kind == Type::builtin && type->name == "gc")
                 fail (expr.where, "'gc' can only be called, as in gc (value, free)");
+            if (type->kind == Type::builtin)
+                fail (expr.where, "'" + shown (node.name) + "' is a built-in function, so it can only be called");
             if (const auto it = _globals.constants.find (node.name); it != _globals.constants.end())
                 node.constant = it->second;
             const auto it          = _narrowed_globals.find (node.name);
@@ -2277,10 +2279,28 @@ private:
                 fail (node.args[0]->where, "'len' takes a string or an array, not " + a (type) + (type->kind == Type::optional ? ": it might be nil, so check that it isn't first" : ""));
             return _types.integer();
         }
+        if (const auto params = string_function (name); ! params.empty()) {
+            arguments (params, "'" + name + "'", node, expr);
+            return name == "substr" || name == "char" ? _types.string() : _types.integer();
+        }
         const auto it = _globals.functions.find (name);
         if (it == _globals.functions.end())
             fail (expr.where, "the built-in function '" + name + "' has no type");
         return module_builtin (name, it->second, node, expr);
+    }
+
+    // The parameters of a built-in string function, or none for another name
+    std::vector<TypeRef> string_function (const std::string& name) const {
+        const TypeRef s = _types.string(), i = _types.integer();
+        if (name == "substr")
+            return { s, i, i };
+        if (name == "find")
+            return { s, s, i };
+        if (name == "byte" || name == "next_char" || name == "prev_char")
+            return { s, i };
+        if (name == "char")
+            return { i };
+        return {};
     }
 
     // gc (value, free) gives a pointer from C to the collector, which calls

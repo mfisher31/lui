@@ -35,9 +35,7 @@ endforeach()
 function(lui_widgets_core target)
     target_sources(${target} PRIVATE
         embed.cpp
-        entry.cpp
         main.cpp
-        style.cpp
         view.cpp
         widget.cpp
         pugl/src/common.c

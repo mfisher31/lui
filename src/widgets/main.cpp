@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: ISC
 
 #include <lui/widgets/main.hpp>
-#include <lui/widgets/style.hpp>
 
 #define PUGL_DISABLE_DEPRECATED
 #include <pugl/pugl.h>
 
-#include "detail/default_style.hpp"
 #include "detail/main.hpp"
 #include "detail/view.hpp"
 #include "detail/widget.hpp"
@@ -20,8 +18,7 @@ Main::Main (lui::widgets::Main& o, const Mode m, std::unique_ptr<lui::widgets::B
     : owner (o),
       mode (m),
       world (puglNewWorld (detail::world_type (m), detail::world_flags())),
-      backend (std::move (b)),
-      style (std::make_unique<DefaultStyle>()) {}
+      backend (std::move (b)) {}
 
 std::unique_ptr<lui::widgets::View> Main::create_view (lui::widgets::Widget& widget, ViewFlags flags, uintptr_t parent) {
     auto view = backend->create_view (owner, widget);
@@ -106,8 +103,5 @@ View* Main::find_view (Widget& widget) const noexcept {
 void* Main::handle() const noexcept {
     return puglGetNativeWorld (impl->world);
 }
-
-Style& Main::style() noexcept { return *impl->style; }
-const Style& Main::style() const noexcept { return *impl->style; }
 
 } // namespace lui::widgets

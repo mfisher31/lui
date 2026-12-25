@@ -93,8 +93,16 @@ void View::set_bounds (Bounds b) {
 }
 
 Main& View::main() noexcept { return impl->main; }
-Style& View::style() noexcept { return impl->main.style(); }
-const Style& View::style() const noexcept { return impl->main.style(); }
+
+void View::set_background (Color color) {
+    if (color == impl->background)
+        return;
+    impl->background = color;
+    repaint ({});
+}
+
+Color View::background() const noexcept { return impl->background; }
+
 Widget& View::widget() noexcept { return impl->widget; }
 const Widget& View::widget() const noexcept { return impl->widget; }
 
@@ -117,6 +125,8 @@ uintptr_t View::c_obj() noexcept {
 
 void View::render (DrawingContext& ctx) {
     Graphics g (ctx);
+    g.set_color (impl->background);
+    g.fill_rect (impl->widget.bounds().at (0));
     impl->widget.render (g);
 }
 

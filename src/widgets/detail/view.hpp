@@ -378,10 +378,17 @@ public:
         }
     }
 
+    // Moves the keyboard's focus, telling the widget that had it and the one
+    // that gets it
     void set_focused_widget (lui::widgets::Widget* widget) {
-        if (focused == widget)
+        auto* old = focused.lock();
+        if (old == widget)
             return;
         focused = widget;
+        if (old != nullptr)
+            old->focus_changed (false);
+        if (widget != nullptr)
+            widget->focus_changed (true);
     }
 
     bool widget_is_focused (const lui::widgets::Widget* widget) const {
@@ -410,6 +417,10 @@ private:
     PuglView* view { nullptr };
     WeakRef<lui::widgets::Widget> hovered;
     WeakRef<lui::widgets::Widget> focused;
+    // Had the focus when the window lost the keyboard, and gets it back when
+    // the window does
+    WeakRef<lui::widgets::Widget> refocus;
+    Color background { 0xff000000 };
     Buttons buttons;
     Keyboard keyboard;
 
@@ -533,13 +544,19 @@ private:
 
     static PuglStatus focus_in (View& view, const PuglFocusEvent&) {
         VIEW_DBG ("gained focus");
-        view.widget.grab_focus();
+        auto* back   = view.refocus.lock();
+        view.refocus = nullptr;
+        if (view.focused.valid())
+            return PUGL_SUCCESS; // a widget took it in the meantime
+        const bool here = back != nullptr && back->find_view() == &view.owner;
+        view.set_focused_widget (here ? back : &view.widget);
         return PUGL_SUCCESS;
     }
 
     static PuglStatus focus_out (View& view, const PuglFocusEvent&) {
         VIEW_DBG ("lost focus");
-        view.widget.release_focus();
+        view.refocus = view.focused;
+        view.set_focused_widget (nullptr);
         return PUGL_SUCCESS;
     }
 

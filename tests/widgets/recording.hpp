@@ -19,6 +19,10 @@ class Recording : public lui::graphics::DrawingContext {
 public:
     std::string calls;
 
+    // The size of the text it says it draws: each character is as wide as the
+    // next
+    double ascent { 0 }, descent { 0 }, character_width { 0 };
+
     double device_scale() const noexcept override { return 1.0; }
     void save() override { write ("save"); }
     void restore() override { write ("restore"); }
@@ -51,8 +55,12 @@ public:
         calls += std::string ("color ") + hex + "\n";
     }
     void fill_rect (const lui::graphics::Rectangle<double>& r) override { write ("fill_rect", r.x, r.y, r.width, r.height); }
-    lui::graphics::FontMetrics font_metrics() const noexcept override { return {}; }
-    lui::graphics::TextMetrics text_metrics (std::string_view) const noexcept override { return {}; }
+    lui::graphics::FontMetrics font_metrics() const noexcept override { return { ascent, descent, ascent + descent, 0, 0 }; }
+    lui::graphics::TextMetrics text_metrics (std::string_view text) const noexcept override {
+        // What's inked stops at the last character that isn't a space
+        const auto inked = text.substr (0, text.find_last_not_of (' ') + 1);
+        return { width_of (inked), ascent, 0, 0, width_of (text), 0 };
+    }
     bool show_text (std::string_view text) override {
         calls += "text " + std::string (text) + "\n";
         return true;
@@ -60,6 +68,14 @@ public:
 
 private:
     lui::graphics::Font _font;
+
+    // Bytes that continue a UTF-8 character aren't counted
+    double width_of (std::string_view text) const noexcept {
+        double width = 0;
+        for (const char c : text)
+            width += (static_cast<unsigned char> (c) & 0xC0) != 0x80 ? character_width : 0;
+        return width;
+    }
 
     static std::string number (double value) {
         char text[32];

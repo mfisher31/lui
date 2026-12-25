@@ -47,3 +47,33 @@ TEST (GraphicsC, SaveRestoreAndTransformsReachTheContext) {
     lui_graphics_restore (g);
     EXPECT_EQ (context.calls, "save\ntranslate 10 20\nrotate 1.57\nclip 1 2 30 40\nrestore\n");
 }
+
+TEST (GraphicsC, MeasuresText) {
+    lui::test::Recording context;
+    context.ascent          = 9;
+    context.descent         = 3;
+    context.character_width = 7;
+    lui::graphics::Graphics graphics (context);
+    auto g = reinterpret_cast<LuiGraphics*> (&graphics);
+
+    EXPECT_EQ (lui_graphics_text_width (g, "abc"), 21);
+    EXPECT_EQ (lui_graphics_text_width (g, "abc "), 28); // a space at the end counts
+    EXPECT_EQ (lui_graphics_text_width (g, "n\xc3\xa9"), 14);
+    EXPECT_EQ (lui_graphics_text_width (g, ""), 0);
+    EXPECT_EQ (lui_graphics_text_width (g, nullptr), 0);
+    EXPECT_EQ (lui_graphics_text_height (g), 12);
+}
+
+TEST (GraphicsC, TextIsPlacedInItsBox) {
+    lui::test::Recording context;
+    context.ascent          = 9;
+    context.descent         = 3;
+    context.character_width = 7;
+    lui::graphics::Graphics graphics (context);
+    auto g = reinterpret_cast<LuiGraphics*> (&graphics);
+
+    lui_graphics_draw_text (g, "ab", 10, 100, 50, 40, 1 | 8);  // left, top
+    lui_graphics_draw_text (g, "ab", 10, 100, 50, 40, 4 | 32); // center, middle
+    lui_graphics_draw_text (g, "ab", 10, 100, 50, 40, 2 | 16); // right, bottom
+    EXPECT_EQ (context.calls, "move_to 10 109\ntext ab\nmove_to 28 123\ntext ab\nmove_to 46 137\ntext ab\n");
+}

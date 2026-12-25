@@ -229,11 +229,6 @@ public:
      */
     uintptr_t find_handle() const noexcept;
 
-    /** Returns the current style used by this widget
-        @returns Style The style used
-     */
-    Style& style();
-
 protected:
     void set_opaque (bool opaque);
 
@@ -251,6 +246,10 @@ protected:
     virtual bool key_down (const KeyEvent&) { return false; }
     virtual bool key_up (const KeyEvent&) { return false; }
     virtual bool text_entry (const TextEvent&) { return false; }
+
+    /** Called when the widget gets the keyboard's focus, with true, and when
+        it loses it, with false. */
+    virtual void focus_changed (bool focused) { (void) focused; }
 
     virtual void children_changed() {}
     virtual void parent_structure_changed() {}

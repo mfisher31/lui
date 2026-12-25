@@ -406,6 +406,49 @@ TEST (Compiler, Strings) {
     )");
 }
 
+TEST (Compiler, StringFunctions) {
+    EXPECT_SAME (R"(
+        var s = "héllo"
+        print (substr (s, 0, 1), substr (s, 1, 3), substr (s, 3, len (s)), substr (s, 2, 2) == "", substr (s, 0, len (s)) == s)
+        print (find (s, "l", 0), find (s, "l", 4), find (s, "l", 5), find (s, "z", 0), find (s, "", 6))
+        print (byte (s, 0), byte (s, 1), byte (s, 2))
+        print (char (104), char (233), char (8364), char (128512), char (233) == substr (s, 1, 3), len (char (128512)))
+        print (next_char (s, 0), next_char (s, 1), next_char (s, 5), prev_char (s, 3), prev_char (s, 1), prev_char (s, 6))
+    )");
+}
+
+TEST (Compiler, StringFunctionsCheckTheirRange) {
+    EXPECT_SAME ("print (substr (\"abc\", 0, 2)) print (substr (\"abc\", 2, 1))");
+    EXPECT_SAME ("print (substr (\"abc\", 0, 4))");
+    EXPECT_SAME ("print (find (\"abc\", \"a\", 4))");
+    EXPECT_SAME ("print (byte (\"abc\", 3))");
+    EXPECT_SAME ("print (char (55296))");
+    EXPECT_SAME ("print (next_char (\"abc\", 3))");
+    EXPECT_SAME ("print (prev_char (\"abc\", 0))");
+}
+
+// Strings made one piece at a time, with a function called for an argument,
+// so each string made has to be kept while the next is
+TEST (Compiler, StringFunctionsBuildStrings) {
+    EXPECT_SAME (R"(
+        function at (i: int): int return i end
+        var s = ""
+        var i = 0
+        while i < 200 do
+            s = substr (s .. char (65 + i % 26), 0, at (len (s) + 1))
+            i += 1
+        end
+        var reversed = ""
+        var at_end = len (s)
+        while at_end > 0 do
+            var start = prev_char (s, at_end)
+            reversed = reversed .. substr (s, start, at_end)
+            at_end = start
+        end
+        print (len (s), substr (s, 0, 30), substr (reversed, 0, 30), find (s, "XYZ", at (50)))
+    )");
+}
+
 TEST (Compiler, StringsCompareByteByByte) {
     EXPECT_SAME (R"(
         print ("a" < "b", "b" < "a", "a" < "ab", "ab" < "a", "" < "a", "a" <= "a", "a" >= "b", "B" < "a")
@@ -466,7 +509,7 @@ TEST (Compiler, OptionalsCompareByValue) {
 
 TEST (Compiler, OptionalsInFunctions) {
     EXPECT_SAME (R"(
-        function find (n: int): int?
+        function lookup (n: int): int?
             if n > 2 then return n * 10 end
             return nil
         end
@@ -480,7 +523,7 @@ TEST (Compiler, OptionalsInFunctions) {
         end
         var i = 0
         while i < 5 do
-            print (find (i), or_zero (find (i)), name (i))
+            print (lookup (i), or_zero (lookup (i)), name (i))
             i++
         end
         function widen (v: int?): double? return v end
@@ -1283,8 +1326,6 @@ TEST (Compiler, CapturedPointersAndCellsSurvive) {
 }
 
 TEST (Compiler, WhatItCantCompileYet) {
-    EXPECT_EQ (compile_error ("var f = print"), "error:1:1 the compiler can't compile a built-in function used as a value yet");
-    EXPECT_EQ (compile_error ("var f = len"), "error:1:1 the compiler can't compile a built-in function used as a value yet");
     EXPECT_EQ (compile_error ("from testlib import half print (half (1.0))"), "error:1:38 the compiler can't compile 'half', a built-in module's function, yet");
 }
 

@@ -153,6 +153,22 @@ TEST (Checker, AnnotationsAreParsed) {
     EXPECT_EQ (type_of ("x", "var x: (int) = 1"), "int");
 }
 
+TEST (Checker, StringFunctionsTakeStringsAndInts) {
+    EXPECT_EQ (type_of ("s", "var s = substr (\"abc\", 0, 1)"), "string");
+    EXPECT_EQ (type_of ("c", "var c = char (97)"), "string");
+    EXPECT_EQ (type_of ("i", "var i = find (\"abc\", \"b\", 0) + byte (\"a\", 0) + next_char (\"a\", 0) + prev_char (\"a\", 1)"), "int");
+    EXPECT_EQ (run ("print (substr (\"abc\", 0))"), "error:1:15 'substr' takes 3 arguments, not 2\n");
+    EXPECT_EQ (run ("print (byte (1, 0))"), "error:1:14 argument 1 of 'byte' must be a string, not an int\n");
+    EXPECT_EQ (run ("print (substr (\"abc\", 0.5, 1))"), "error:1:23 argument 2 of 'substr' must be an int, not a double\n");
+    EXPECT_EQ (run ("var s: string? = nil print (find (s, \"a\", 0))"), "error:1:35 argument 1 of 'find' must be a string, not a string?: it might be nil, so check that it isn't first\n");
+
+    // They're only called, and a top-level name can't be declared again with
+    // theirs, though a local can have one
+    EXPECT_EQ (run ("var f = substr"), "error:1:9 'substr' is a built-in function, so it can only be called\n");
+    EXPECT_EQ (run ("function find (x: int): int return x end"), "error:1:1 'find' is already a built-in function, so it can't be declared again as a function (int) -> int\n");
+    EXPECT_EQ (run ("function f() var find = 1 print (find) end f()"), "1\n");
+}
+
 TEST (Checker, NilNeedsAWrittenType) {
     EXPECT_EQ (run ("var x = nil"), "error:1:9 the type of 'x' can't be worked out from nil: write it, as in var x: string? = nil\n");
     EXPECT_EQ (run ("var x: string? = nil print (x)"), "nil\n");

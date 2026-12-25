@@ -20,7 +20,7 @@ ViewRef Embed::proxy_view() const noexcept {
 }
 
 void Embed::paint (Graphics& g) {
-    g.set_color (0x040404ff);
+    g.set_color (0xff040404);
     g.fill_rect (bounds().at (0));
 }
 

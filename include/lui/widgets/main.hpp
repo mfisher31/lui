@@ -14,7 +14,6 @@
 namespace lui::widgets {
 using namespace lui::graphics;
 class Backend;
-class Style;
 class Widget;
 namespace detail {
 class Main;
@@ -113,16 +112,6 @@ public:
 
     /** Find the view for this wiget */
     View* find_view (Widget& widget) const noexcept;
-
-    /** Returns the default style
-        @returns Style
-     */
-    Style& style() noexcept;
-
-    /** Returns the default style (const)
-        @returns Style
-     */
-    const Style& style() const noexcept;
 
     /** Returns the OS System Object.
         X11: Returns a pointer to the `Display`.

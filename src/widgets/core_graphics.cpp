@@ -174,8 +174,8 @@ public:
     void set_fill (const Fill& fill) override {
         auto c = state.color = fill.color();
         _fill_dirty          = false;
-        CGContextSetRGBFillColor (cg, c.fred(), c.fgreen(), c.fblue(), c.alpha());
-        CGContextSetRGBStrokeColor (cg, c.fred(), c.fgreen(), c.fblue(), c.alpha());
+        CGContextSetRGBFillColor (cg, c.fred(), c.fgreen(), c.fblue(), c.falpha());
+        CGContextSetRGBStrokeColor (cg, c.fred(), c.fgreen(), c.fblue(), c.falpha());
     }
 
     void fill_rect (const Rectangle<double>& r) override {
@@ -282,7 +282,7 @@ public:
 
             // Set text color
             CGColorRef color = CGColorCreateGenericRGB (
-                state.color.fred(), state.color.fgreen(), state.color.fblue(), state.color.alpha());
+                state.color.fred(), state.color.fgreen(), state.color.fblue(), state.color.falpha());
             CFAttributedStringSetAttribute (
                 attrStr, CFRangeMake (0, CFStringGetLength (str)), kCTForegroundColorAttributeName, color);
             CGColorRelease (color);

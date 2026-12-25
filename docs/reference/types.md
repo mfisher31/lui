@@ -188,3 +188,59 @@ A number on either side is converted to text, written the same way `print` write
 
 `+` never concatenates: `"a" + "b"` is a type error.
 
+### Taking Strings Apart
+
+These built-in functions look inside a string. They find their way around it by **position**: how many bytes come before the place you mean. The first byte is at position 0, and `len (s)`, the number of bytes, is the position just past the last one.
+
+| Call | Result |
+| --- | --- |
+| `len (s)` | how many bytes `s` has |
+| `substr (s, from, to)` | the bytes from `from` up to, but not including, `to` |
+| `find (s, part, from)` | the position where `part` first appears at or after `from`, or `-1` if it doesn't |
+| `byte (s, i)` | the byte at `i`, an `int` from 0 to 255 |
+
+Together, `find` and `substr` split a string in two:
+
+```
+var setting = "gain=0.5"
+var equals = find (setting, "=", 0)                 # 4
+print (substr (setting, 0, equals))                 # gain
+print (substr (setting, equals + 1, len (setting))) # 0.5
+```
+
+1. `find` looks for `"="` from the start, and gives its position, 4.
+2. The first `substr` takes positions 0 to 3. Position 4 isn't included, so the `=` is left out.
+3. The second starts just after the `=`, and goes to the end of the string.
+
+Because `to` isn't included, `to - from` is the length of the result, and `substr (s, i, i)` is an empty string.
+
+A position outside the string is an error when the program runs: `substr ("abc", 2, 9)` stops with `substr from 2 to 9 is out of range for a string of length 3`.
+
+### Characters
+
+Text is stored as **UTF-8**, which writes each character as one to four bytes. The letters, digits and punctuation of English take one byte each, and other characters take more: `é` takes two, so `len ("é")` is 2. Cutting a string between those two bytes would leave half a character on each side.
+
+These built-in functions keep characters whole:
+
+| Call | Result |
+| --- | --- |
+| `next_char (s, i)` | the position where the character after the one at `i` starts, or `len (s)` after the last one |
+| `prev_char (s, i)` | the position where the character before `i` starts |
+| `char (code)` | the character with that Unicode code, as a string |
+
+**Unicode** gives every character a number, its code: `a` is 97 and `é` is 233. `char (233)` is `"é"`.
+
+To go through a string a character at a time, start at 0 and let `next_char` find each next position:
+
+```
+var word = "né!"
+var i = 0
+while i < len (word) do
+    var after = next_char (word, i)
+    print (substr (word, i, after))    # n, then é, then !
+    i = after
+end
+```
+
+`next_char` needs a character at `i`, and `prev_char` needs one before it, so `next_char (s, len (s))` and `prev_char (s, 0)` are errors when the program runs. So is `char` with a number that isn't a character's code.
+

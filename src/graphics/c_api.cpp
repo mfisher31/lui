@@ -55,6 +55,12 @@ void lui_graphics_draw_text (LuiGraphics* g, const char* text, double x, double 
     graphics_of (g).draw_text (text != nullptr ? text : "", rect_of (x, y, width, height), Justify (static_cast<uint8_t> (justify)));
 }
 
+double lui_graphics_text_width (LuiGraphics* g, const char* text) {
+    return text != nullptr && *text != '\0' ? graphics_of (g).context().text_metrics (text).x_stride : 0.0;
+}
+
+double lui_graphics_text_height (LuiGraphics* g) { return graphics_of (g).context().font_metrics().height; }
+
 void lui_graphics_fill_path (LuiGraphics* g, const LuiPath* path) { graphics_of (g).fill_path (path_of (path)); }
 void lui_graphics_stroke_path (LuiGraphics* g, const LuiPath* path) { graphics_of (g).stroke_path (path_of (path)); }
 

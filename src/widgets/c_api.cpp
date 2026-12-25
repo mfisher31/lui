@@ -10,9 +10,11 @@
 #include <unordered_set>
 
 #include <lui/graphics/graphics.hpp>
-#include <lui/widgets/entry.hpp>
 #include <lui/widgets/main.hpp>
 #include <lui/widgets/widget.hpp>
+
+#define PUGL_DISABLE_DEPRECATED
+#include <pugl/pugl.h>
 
 #if defined(__APPLE__)
 #    include <lui/widgets/core_graphics.hpp>
@@ -39,6 +41,22 @@ struct LuiMain {
     std::unordered_set<Widget*> shown;
     bool freed { false };
 };
+
+// The key codes are pugl's, which the toolkit passes on as they are
+constexpr bool same_key (int lui, int pugl) { return lui == pugl; }
+static_assert (same_key (LUI_KEY_BACKSPACE, PUGL_KEY_BACKSPACE));
+static_assert (same_key (LUI_KEY_TAB, PUGL_KEY_TAB));
+static_assert (same_key (LUI_KEY_ENTER, PUGL_KEY_ENTER));
+static_assert (same_key (LUI_KEY_ESCAPE, PUGL_KEY_ESCAPE));
+static_assert (same_key (LUI_KEY_DELETE, PUGL_KEY_DELETE));
+static_assert (same_key (LUI_KEY_PAGE_UP, PUGL_KEY_PAGE_UP));
+static_assert (same_key (LUI_KEY_PAGE_DOWN, PUGL_KEY_PAGE_DOWN));
+static_assert (same_key (LUI_KEY_END, PUGL_KEY_END));
+static_assert (same_key (LUI_KEY_HOME, PUGL_KEY_HOME));
+static_assert (same_key (LUI_KEY_LEFT, PUGL_KEY_LEFT));
+static_assert (same_key (LUI_KEY_UP, PUGL_KEY_UP));
+static_assert (same_key (LUI_KEY_RIGHT, PUGL_KEY_RIGHT));
+static_assert (same_key (LUI_KEY_DOWN, PUGL_KEY_DOWN));
 
 namespace {
 
@@ -91,6 +109,9 @@ public:
     Callback<LuiMouse> on_pressed, on_released, on_drag, on_motion, on_enter, on_exit;
 
     Callback<LuiObstructed> on_obstructed;
+    Callback<LuiKey> on_key_down, on_key_up;
+    Callback<LuiText> on_text;
+    Callback<LuiFocus> on_focus;
 
     // Asks the script, if it's said, and the toolkit's default if it hasn't
     bool obstructed (int x, int y) override {
@@ -114,6 +135,17 @@ protected:
     void motion (const Event& ev) override { mouse (on_motion, ev); }
     void enter (const Event& ev) override { mouse (on_enter, ev); }
     void exit (const Event& ev) override { mouse (on_exit, ev); }
+    bool key_down (const KeyEvent& ev) override { return key (on_key_down, ev); }
+    bool key_up (const KeyEvent& ev) override { return key (on_key_up, ev); }
+
+    bool text_entry (const TextEvent& ev) override {
+        return on_text && on_text.function (on_text.data, ev.body.c_str(), ev.mods.flags());
+    }
+
+    void focus_changed (bool focused) override {
+        if (on_focus)
+            on_focus.function (on_focus.data, focused);
+    }
 
 private:
     static void mouse (const Callback<LuiMouse>& callback, const Event& ev) {
@@ -122,14 +154,16 @@ private:
         const LuiEvent event = event_of (ev);
         callback.function (callback.data, &event);
     }
-};
 
-ScriptWidget* script_widget (LuiWidget* widget) { return dynamic_cast<ScriptWidget*> (widget_of (widget)); }
+    static bool key (const Callback<LuiKey>& callback, const KeyEvent& ev) {
+        return callback && callback.function (callback.data, static_cast<uint32_t> (ev.key()), ev.mods().flags());
+    }
+};
 
 template <class Function>
 void set_callback (LuiWidget* widget, Callback<Function> ScriptWidget::* member, Function function, void* data) {
-    if (auto* script = script_widget (widget))
-        script->*member = { function, data };
+    // lui_widget_new makes every LuiWidget
+    static_cast<ScriptWidget*> (widget_of (widget))->*member = { function, data };
 }
 
 // Deletes a main object that's been freed once nothing's shown in it
@@ -203,6 +237,12 @@ bool lui_widget_visible (const LuiWidget* widget) { return widget_of (widget)->v
 void lui_widget_show_all (LuiWidget* widget) { widget_of (widget)->show_all(); }
 void lui_widget_repaint (LuiWidget* widget) { widget_of (widget)->repaint(); }
 
+void lui_widget_set_background (LuiWidget* widget, uint32_t argb) {
+    Widget* const w = widget_of (widget);
+    if (View* const view = w->find_view(); view != nullptr && &view->widget() == w)
+        view->set_background (Color (argb));
+}
+
 void lui_widget_on_paint (LuiWidget* widget, LuiPaint paint, void* data) { set_callback (widget, &ScriptWidget::on_paint, paint, data); }
 void lui_widget_on_resized (LuiWidget* widget, LuiNotify resized, void* data) { set_callback (widget, &ScriptWidget::on_resized, resized, data); }
 void lui_widget_on_pressed (LuiWidget* widget, LuiMouse pressed, void* data) { set_callback (widget, &ScriptWidget::on_pressed, pressed, data); }
@@ -212,8 +252,13 @@ void lui_widget_on_motion (LuiWidget* widget, LuiMouse motion, void* data) { set
 void lui_widget_on_enter (LuiWidget* widget, LuiMouse enter, void* data) { set_callback (widget, &ScriptWidget::on_enter, enter, data); }
 void lui_widget_on_exit (LuiWidget* widget, LuiMouse exit, void* data) { set_callback (widget, &ScriptWidget::on_exit, exit, data); }
 void lui_widget_on_obstructed (LuiWidget* widget, LuiObstructed obstructed, void* data) { set_callback (widget, &ScriptWidget::on_obstructed, obstructed, data); }
+void lui_widget_on_key_down (LuiWidget* widget, LuiKey key_down, void* data) { set_callback (widget, &ScriptWidget::on_key_down, key_down, data); }
+void lui_widget_on_key_up (LuiWidget* widget, LuiKey key_up, void* data) { set_callback (widget, &ScriptWidget::on_key_up, key_up, data); }
+void lui_widget_on_text (LuiWidget* widget, LuiText text, void* data) { set_callback (widget, &ScriptWidget::on_text, text, data); }
+void lui_widget_on_focus (LuiWidget* widget, LuiFocus focus, void* data) { set_callback (widget, &ScriptWidget::on_focus, focus, data); }
+void lui_widget_grab_focus (LuiWidget* widget) { widget_of (widget)->grab_focus(); }
+void lui_widget_release_focus (LuiWidget* widget) { widget_of (widget)->release_focus(); }
+bool lui_widget_focused (const LuiWidget* widget) { return widget_of (widget)->focused(); }
 bool lui_widget_base_obstructed (LuiWidget* widget, int32_t x, int32_t y) { return widget_of (widget)->Widget::obstructed (x, y); }
-
-LuiWidget* lui_entry_new (void) { return handle_of (new Entry()); }
 
 } // extern "C"

@@ -283,12 +283,40 @@ class ShapesPage : Page
     end
 end
 
-# A line of text to type into: click it first
+# An entry that tells its page when someone types in it
+class DemoEntry : widgets.Entry
+    typed: (() -> ())? = nil
+
+    override function text_changed()
+        var typed = self.typed
+        if typed != nil then
+            typed()
+        end
+    end
+end
+
+# A line of text to type into, and what's been typed under it
 class EntryPage : Page
-    entry: widgets.Entry = widgets.Entry()
+    entry: DemoEntry = DemoEntry()
+    changes: int = 0
 
     function init()
+        self.entry.typed = function()
+            self.changes += 1
+            self.repaint()
+        end
         self.add (self.entry)
+    end
+
+    override function paint (g: graphics.Graphics)
+        super.paint (g)
+        var message = "Click the box, then type"
+        if self.changes > 0 then
+            message = "TEXT: " .. self.entry.text .. "   CHANGES: " .. self.changes
+        end
+        graphics.set_font_size (g, 11)
+        graphics.set_color (g, text_color)
+        graphics.draw_text (g, message, 12, 46, self.width() - 24, 30, graphics.left | graphics.middle)
     end
 
     override function resized()

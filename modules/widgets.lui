@@ -7,9 +7,8 @@
 #
 # A widget is an object of the class Widget, or of a class that extends it.
 # It stands for a widget C made, which is made the first time it's needed,
-# by make_native: each built-in widget's class makes its own kind. A
-# widget made for a script calls the object's methods, so a class that
-# extends Widget draws and handles the mouse by overriding them. C refers to
+# and calls the object's methods, so a class that extends Widget draws and
+# handles the mouse and keyboard by overriding them. C refers to
 # the functions it calls weakly, so the object keeps them alive, and a
 # widget keeps the widgets added to it alive. When nothing refers to a
 # widget any more, the collector frees it, and it's removed from its
@@ -58,6 +57,7 @@ extern "lui-widgets-c"
     function widget_visible (widget: Handle): bool = "lui_widget_visible"
     function widget_show_all (widget: Handle) = "lui_widget_show_all"
     function widget_repaint (widget: Handle) = "lui_widget_repaint"
+    function widget_set_background (widget: Handle, argb: uint32) = "lui_widget_set_background"
     function widget_on_paint (widget: Handle, paint: (graphics.Graphics) -> ()) = "lui_widget_on_paint"
     function widget_on_resized (widget: Handle, resized: () -> ()) = "lui_widget_on_resized"
     function widget_on_pressed (widget: Handle, pressed: (Event*) -> ()) = "lui_widget_on_pressed"
@@ -68,9 +68,13 @@ extern "lui-widgets-c"
     function widget_on_exit (widget: Handle, exit: (Event*) -> ()) = "lui_widget_on_exit"
     function widget_on_obstructed (widget: Handle, obstructed: (int32, int32) -> bool) = "lui_widget_on_obstructed"
     function widget_base_obstructed (widget: Handle, x: int32, y: int32): bool = "lui_widget_base_obstructed"
-
-    # Widgets C draws itself
-    function entry_new(): Handle = "lui_entry_new"
+    function widget_on_key_down (widget: Handle, key_down: (uint32, uint32) -> bool) = "lui_widget_on_key_down"
+    function widget_on_key_up (widget: Handle, key_up: (uint32, uint32) -> bool) = "lui_widget_on_key_up"
+    function widget_on_text (widget: Handle, text: (string, uint32) -> bool) = "lui_widget_on_text"
+    function widget_on_focus (widget: Handle, focus: (bool) -> ()) = "lui_widget_on_focus"
+    function widget_grab_focus (widget: Handle) = "lui_widget_grab_focus"
+    function widget_release_focus (widget: Handle) = "lui_widget_release_focus"
+    function widget_focused (widget: Handle): bool = "lui_widget_focused"
 end
 
 # The event loop
@@ -117,8 +121,35 @@ type Hooks = {
     motion: (Event*) -> (),
     enter: (Event*) -> (),
     exit: (Event*) -> (),
-    obstructed: (int, int) -> bool
+    obstructed: (int, int) -> bool,
+    key_down: (int, int) -> bool,
+    key_up: (int, int) -> bool,
+    text_entry: (string, int) -> bool,
+    focus_changed: (bool) -> ()
 }
+
+# Keys that type no character, as key_down and key_up are given them. A key
+# that types one is given that character's code, such as 97 for "a".
+export var key_backspace = 0x08
+export var key_tab       = 0x09
+export var key_enter     = 0x0D
+export var key_escape    = 0x1B
+export var key_delete    = 0x7F
+export var key_page_up   = 0xE031
+export var key_page_down = 0xE032
+export var key_end       = 0xE033
+export var key_home      = 0xE034
+export var key_left      = 0xE035
+export var key_up        = 0xE036
+export var key_right     = 0xE037
+export var key_down      = 0xE038
+
+# The modifier keys held during an event, in its mods: these combine with |,
+# and mods & shift_key is nonzero while Shift is held
+export var shift_key   = 1
+export var control_key = 2
+export var alt_key     = 4
+export var super_key   = 8   # Command on a Mac, the Windows key elsewhere
 
 # How the built-in widgets look. A class that extends it can draw them
 # differently by overriding its methods. Colors are 0xAARRGGBB, as
@@ -136,6 +167,13 @@ export class Style
     dial_base: int = 0xff7f7f7f
     dial_outline: int = 0xff252525
     dial_pointer: int = 0xff000000
+    entry_base: int = 0xff000000
+    entry_outline: int = 0xff484848
+    entry_text: int = 0xffffffff
+    entry_caret: int = 0xffffffff
+    entry_font_size: double = 15
+    entry_inset: double = 4            # from an entry's sides to its text
+    entry_caret_width: double = 1
 
     # A button's background. highlight is true while the mouse is over it or
     # pressing it, and down while it's pressing it.
@@ -248,6 +286,34 @@ export class Style
         graphics.stroke_path (g, pointer)
         graphics.restore (g)
     end
+
+    # What's behind an entry's text
+    function draw_entry_background (g: graphics.Graphics, entry: Entry)
+        graphics.set_color (g, self.entry_base)
+        graphics.fill_rect (g, 0, 0, entry.width(), entry.height())
+    end
+
+    # An entry's text, starting at x, which is left of the entry when its text
+    # is scrolled. The font is set, and what's outside the entry isn't drawn.
+    function draw_entry_text (g: graphics.Graphics, entry: Entry, x: double)
+        graphics.set_color (g, self.entry_text)
+        graphics.draw_text (g, entry.text, x, 0, entry.width(), entry.height(), graphics.left | graphics.middle)
+    end
+
+    # The line that shows where typing goes, drawn while the entry has the
+    # focus, with x its left side
+    function draw_entry_caret (g: graphics.Graphics, entry: Entry, x: double)
+        var height = graphics.text_height (g)
+        graphics.set_color (g, self.entry_caret)
+        graphics.fill_rect (g, x, (entry.height() - height) / 2, self.entry_caret_width, height)
+    end
+
+    # The edge of an entry, drawn last
+    function draw_entry_outline (g: graphics.Graphics, entry: Entry)
+        graphics.set_color (g, self.entry_outline)
+        graphics.set_line_width (g, 3)
+        graphics.draw_rect (g, 0, 0, entry.width(), entry.height())
+    end
 end
 
 # The style a widget uses when no widget above it has its own
@@ -273,13 +339,8 @@ export class Widget
     parent: Widget? = nil
     children: [Widget] = {}
     style: Style? = nil          # its own style, if it's been given one
+    in_window: bool = false      # whether it has a window of its own
     hooks: Hooks? = nil          # what the widget C made calls, kept alive here
-
-    # Makes the widget C makes for this object: one that calls its methods.
-    # Each built-in widget's class makes its own kind.
-    function make_native(): Handle
-        return widget_new()
-    end
 
     # Has the widget C made call this object's methods
     function attach_native (handle: Handle)
@@ -292,7 +353,11 @@ export class Widget
             motion = function (event: Event*) self.motion (event) end,
             enter = function (event: Event*) self.enter (event) end,
             exit = function (event: Event*) self.exit (event) end,
-            obstructed = function (x: int, y: int): bool return self.obstructed (x, y) end
+            obstructed = function (x: int, y: int): bool return self.obstructed (x, y) end,
+            key_down = function (key: int, mods: int): bool return self.key_down (key, mods) end,
+            key_up = function (key: int, mods: int): bool return self.key_up (key, mods) end,
+            text_entry = function (text: string, mods: int): bool return self.text_entry (text, mods) end,
+            focus_changed = function (focused: bool) self.focus_changed (focused) end
         }
         widget_on_paint (handle, hooks.paint)
         widget_on_resized (handle, hooks.resized)
@@ -303,6 +368,10 @@ export class Widget
         widget_on_enter (handle, hooks.enter)
         widget_on_exit (handle, hooks.exit)
         widget_on_obstructed (handle, hooks.obstructed)
+        widget_on_key_down (handle, hooks.key_down)
+        widget_on_key_up (handle, hooks.key_up)
+        widget_on_text (handle, hooks.text_entry)
+        widget_on_focus (handle, hooks.focus_changed)
         self.hooks = hooks
     end
 
@@ -312,7 +381,7 @@ export class Widget
         if handle != nil then
             return handle
         end
-        var made = gc (self.make_native(), widget_free)
+        var made = gc (widget_new(), widget_free)
         self.handle = made
         self.attach_native (made)
         return made
@@ -393,8 +462,14 @@ export class Widget
     # Shows each of the widget's children: not the widget itself
     function show_all() widget_show_all (self.native()) end
 
-    # Asks for the widget to be drawn again
-    function repaint() widget_repaint (self.native()) end
+    # Asks for the widget to be drawn again. A widget with a window of its own
+    # gives the window its style's color for what's behind it.
+    function repaint()
+        if self.in_window then
+            widget_set_background (self.native(), self.find_style().view_background)
+        end
+        widget_repaint (self.native())
+    end
 
     # What the widget does, each called by the toolkit. A class that
     # extends Widget overrides the ones it needs.
@@ -413,6 +488,30 @@ export class Widget
     function enter (event: Event*) end
     function exit (event: Event*) end
 
+    # The keyboard's events, which go to the widget with the focus. key is a
+    # character's code or one of the key_ names, such as key_left, and mods
+    # the modifier keys held. Each returns whether the widget used it.
+    function key_down (key: int, mods: int): bool return false end
+    function key_up (key: int, mods: int): bool return false end
+
+    # Called with the text typed, as UTF-8, after the keyboard's layout is
+    # applied: Shift and 2 type "@" on some keyboards and '"' on others.
+    function text_entry (text: string, mods: int): bool return false end
+
+    # The keyboard goes to one widget in a window at a time, the one with the
+    # focus. A widget takes it, usually when it's clicked, with grab_focus,
+    # which does nothing until the widget's in a window.
+    function grab_focus() widget_grab_focus (self.native()) end
+
+    # Gives up the focus, if the widget has it
+    function release_focus() widget_release_focus (self.native()) end
+
+    function focused(): bool return widget_focused (self.native()) end
+
+    # Called with true when the widget gets the focus, and false when it
+    # loses it
+    function focus_changed (focused: bool) end
+
     # Whether the widget takes the mouse's events at x and y. The toolkit's
     # answer is true only where a child it shows takes them, so a widget
     # that handles the mouse itself overrides this.
@@ -430,11 +529,13 @@ export function elevate (main: Main, widget: Widget): bool
         return false
     end
     shown[len (shown)] = widget
+    widget.in_window = true
+    widget.repaint()
     return true
 end
 
-# Built-in widgets. Each draws itself with its style, and handles the
-# mouse, so a class that extends one and overrides paint or a mouse method
+# Built-in widgets. Each draws itself with its style, and handles the mouse
+# and keyboard, so a class that extends one and overrides paint or a mouse method
 # calls super's to keep what it does.
 
 # A button: something to click, which can also be toggled on and off. A
@@ -643,10 +744,174 @@ export class Dial : Ranged
     end
 end
 
-# A box to type a line of text in
+# A box to type a line of text in. Clicking it gives it the keyboard's focus,
+# and it shows a caret where typing goes. A class that extends it overrides
+# text_changed.
+#
+# Positions in the text are in bytes, and always where a character starts, or
+# at the end. The characters are measured when the entry is drawn, which is
+# the only time there's a font to measure with, and kept to find the one
+# that's clicked.
 export class Entry : Widget
-    override function make_native(): Handle return entry_new() end
+    text: string = ""
+    caret: int = 0               # the position typing goes in at
+    scroll: double = 0           # how far text too wide for the box is moved left
+    stops: [int] = {}            # the positions the caret can be at
+    offsets: [double] = {}       # how far along the text each stop is
+    measured_text: string = ""   # what stops and offsets were measured from
+    measured_size: double = 0
 
-    # An entry calls nothing in Lui
-    override function attach_native (handle: Handle) end
+    # Called when someone changes the text, not when set_text is called
+    function text_changed() end
+
+    # Replaces the text, and puts the caret at its end
+    function set_text (text: string)
+        self.text = text
+        self.caret = len (text)
+        self.repaint()
+    end
+
+    # Replaces what's between two positions, as typing does, and puts the caret
+    # after what's put in
+    function replace (first: int, last: int, text: string)
+        self.text = substr (self.text, 0, first) .. text .. substr (self.text, last, len (self.text))
+        self.caret = first + len (text)
+        self.repaint()
+        self.text_changed()
+    end
+
+    # Works out where each character is, in the font g has, unless it's known
+    function measure (g: graphics.Graphics, size: double)
+        if len (self.stops) > 0 and self.measured_text == self.text and self.measured_size == size then
+            return
+        end
+        var stops: [int] = { 0 }
+        var offsets: [double] = { 0.0 }
+        var i = 0
+        while i < len (self.text) do
+            i = next_char (self.text, i)
+            stops[len (stops)] = i
+            offsets[len (offsets)] = graphics.text_width (g, substr (self.text, 0, i))
+        end
+        self.stops = stops
+        self.offsets = offsets
+        self.measured_text = self.text
+        self.measured_size = size
+    end
+
+    # How far along the measured text the caret is
+    function caret_offset(): double
+        var i = 0
+        while i < len (self.stops) do
+            if self.stops[i] == self.caret then
+                return self.offsets[i]
+            end
+            i += 1
+        end
+        return 0
+    end
+
+    # The position nearest to x, in the entry's own coordinates
+    function position_at (x: double): int
+        # Text changed since the entry was last drawn hasn't been measured
+        if len (self.stops) == 0 or self.measured_text != self.text then
+            return len (self.text)
+        end
+        var along = x - self.find_style().entry_inset + self.scroll
+        var i = 0
+        while i + 1 < len (self.stops) and along > (self.offsets[i] + self.offsets[i + 1]) / 2 do
+            i += 1
+        end
+        return self.stops[i]
+    end
+
+    # Scrolls just far enough to show the caret, in room pixels
+    function scroll_to_caret (room: double)
+        var at = self.caret_offset()
+        var most = math.max (0, self.offsets[len (self.offsets) - 1] - room)
+        var scroll = math.min (self.scroll, most)
+        self.scroll = math.clamp (scroll, math.max (0, at - room), at)
+    end
+
+    override function paint (g: graphics.Graphics)
+        var style = self.find_style()
+        style.draw_entry_background (g, self)
+        var room = self.width() - style.entry_inset * 2
+        if room > style.entry_caret_width then
+            graphics.save (g)
+            graphics.clip (g, style.entry_inset, 0, room, self.height())
+            graphics.set_font_size (g, style.entry_font_size)
+            self.measure (g, style.entry_font_size)
+            self.scroll_to_caret (room - style.entry_caret_width)
+            var left = style.entry_inset - self.scroll
+            style.draw_entry_text (g, self, left)
+            if self.focused() then
+                style.draw_entry_caret (g, self, left + self.caret_offset())
+            end
+            graphics.restore (g)
+        end
+        style.draw_entry_outline (g, self)
+    end
+
+    override function obstructed (x: int, y: int): bool
+        return true
+    end
+
+    override function pressed (event: Event*)
+        self.grab_focus()
+        self.caret = self.position_at (event.x)
+        self.repaint()
+    end
+
+    override function focus_changed (focused: bool)
+        self.repaint()
+    end
+
+    override function key_down (key: int, mods: int): bool
+        var size = len (self.text)
+        if key == key_left then
+            if self.caret > 0 then self.caret = prev_char (self.text, self.caret) end
+        elseif key == key_right then
+            if self.caret < size then self.caret = next_char (self.text, self.caret) end
+        elseif key == key_home then
+            self.caret = 0
+        elseif key == key_end then
+            self.caret = size
+        elseif key == key_backspace then
+            if self.caret > 0 then
+                self.replace (prev_char (self.text, self.caret), self.caret, "")
+            end
+        elseif key == key_delete then
+            if self.caret < size then
+                self.replace (self.caret, next_char (self.text, self.caret), "")
+            end
+        else
+            return false
+        end
+        self.repaint()
+        return true
+    end
+
+    override function text_entry (text: string, mods: int): bool
+        # Keys held with Control or Command are commands, not text. Control
+        # with Alt is how some keyboards type characters such as "@".
+        if (mods & super_key) != 0 or ((mods & control_key) != 0 and (mods & alt_key) == 0) then
+            return false
+        end
+        # Keys such as Enter can type control characters, which have no shape
+        var typed = ""
+        var i = 0
+        while i < len (text) do
+            var after = next_char (text, i)
+            if byte (text, i) >= 32 and byte (text, i) != 127 then
+                typed = typed .. substr (text, i, after)
+            end
+            i = after
+        end
+        if len (typed) == 0 then
+            return false
+        end
+        self.replace (self.caret, self.caret, typed)
+        return true
+    end
 end

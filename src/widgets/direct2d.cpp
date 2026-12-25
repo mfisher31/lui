@@ -488,7 +488,7 @@ public:
             static_cast<double> (metrics.height),
             0.0,
             0.0,
-            static_cast<double> (metrics.width),
+            static_cast<double> (metrics.widthIncludingTrailingWhitespace),
             static_cast<double> (metrics.height)
         };
     }

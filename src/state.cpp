@@ -44,16 +44,111 @@ Value native_len (State::Impl&, std::span<const Value> args) {
     throw std::runtime_error (std::format ("attempt to get length of a {} value", v.type_name()));
 }
 
+// The string functions. The type checker has checked their arguments' types,
+// so these check only the values. src/runtime/runtime.cpp has the same
+// functions for compiled programs, with the same rules and messages.
+
+std::string_view text_of (const Value& v) { return v.as_string()->view(); }
+
+// substr (s, from, to): the bytes from `from` up to `to`, not including it
+Value native_substr (State::Impl& state, std::span<const Value> args) {
+    const auto s    = text_of (args[0]);
+    const auto from = args[1].as_int();
+    const auto to   = args[2].as_int();
+    if (from < 0 || from > to || to > static_cast<int64_t> (s.size()))
+        throw std::runtime_error (std::format ("substr from {} to {} is out of range for a string of length {}", from, to, s.size()));
+    return state.strings().intern (s.substr (static_cast<size_t> (from), static_cast<size_t> (to - from)));
+}
+
+// find (s, part, from): where part first starts at or after from, or -1
+Value native_find (State::Impl&, std::span<const Value> args) {
+    const auto s    = text_of (args[0]);
+    const auto part = text_of (args[1]);
+    const auto from = args[2].as_int();
+    if (from < 0 || from > static_cast<int64_t> (s.size()))
+        throw std::runtime_error (std::format ("find from {} is out of range for a string of length {}", from, s.size()));
+    const auto at = s.find (part, static_cast<size_t> (from));
+    return at == std::string_view::npos ? int64_t { -1 } : static_cast<int64_t> (at);
+}
+
+// byte (s, i): the byte at i, from 0 to 255
+Value native_byte (State::Impl&, std::span<const Value> args) {
+    const auto s = text_of (args[0]);
+    const auto i = args[1].as_int();
+    if (i < 0 || i >= static_cast<int64_t> (s.size()))
+        throw std::runtime_error (std::format ("index {} is out of range for a string of length {}", i, s.size()));
+    return static_cast<int64_t> (static_cast<unsigned char> (s[static_cast<size_t> (i)]));
+}
+
+// char (code): the character with that code, as UTF-8
+Value native_char (State::Impl& state, std::span<const Value> args) {
+    const auto code = args[0].as_int();
+    if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF))
+        throw std::runtime_error (std::format ("{} isn't a character's code", code));
+    char bytes[4];
+    size_t size = 0;
+    if (code < 0x80) {
+        bytes[size++] = static_cast<char> (code);
+    } else if (code < 0x800) {
+        bytes[size++] = static_cast<char> (0xC0 | (code >> 6));
+        bytes[size++] = static_cast<char> (0x80 | (code & 0x3F));
+    } else if (code < 0x10000) {
+        bytes[size++] = static_cast<char> (0xE0 | (code >> 12));
+        bytes[size++] = static_cast<char> (0x80 | ((code >> 6) & 0x3F));
+        bytes[size++] = static_cast<char> (0x80 | (code & 0x3F));
+    } else {
+        bytes[size++] = static_cast<char> (0xF0 | (code >> 18));
+        bytes[size++] = static_cast<char> (0x80 | ((code >> 12) & 0x3F));
+        bytes[size++] = static_cast<char> (0x80 | ((code >> 6) & 0x3F));
+        bytes[size++] = static_cast<char> (0x80 | (code & 0x3F));
+    }
+    return state.strings().intern (std::string_view (bytes, size));
+}
+
+// Whether a byte continues a UTF-8 character, rather than starting one
+bool continues (char byte) { return (static_cast<unsigned char> (byte) & 0xC0) == 0x80; }
+
+// next_char (s, i): where the character after the one at i starts, or the
+// string's length after the last
+Value native_next_char (State::Impl&, std::span<const Value> args) {
+    const auto s = text_of (args[0]);
+    auto i       = args[1].as_int();
+    if (i < 0 || i >= static_cast<int64_t> (s.size()))
+        throw std::runtime_error (std::format ("next_char from {} is out of range for a string of length {}", i, s.size()));
+    ++i;
+    while (i < static_cast<int64_t> (s.size()) && continues (s[static_cast<size_t> (i)]))
+        ++i;
+    return i;
+}
+
+// prev_char (s, i): where the character before i starts
+Value native_prev_char (State::Impl&, std::span<const Value> args) {
+    const auto s = text_of (args[0]);
+    auto i       = args[1].as_int();
+    if (i <= 0 || i > static_cast<int64_t> (s.size()))
+        throw std::runtime_error (std::format ("prev_char from {} is out of range for a string of length {}", i, s.size()));
+    --i;
+    while (i > 0 && continues (s[static_cast<size_t> (i)]))
+        --i;
+    return i;
+}
+
 // gc is only ever called, never a value, and the engines run its calls
 // themselves, since its second argument is a C function
 Value native_gc (State::Impl&, std::span<const Value>) {
     throw std::runtime_error ("'gc' can only be called");
 }
 
-constexpr std::array<NativeFunction, 3> native_builtins { {
+constexpr std::array<NativeFunction, 9> native_builtins { {
     { "print", &native_print },
     { "len", &native_len },
     { "gc", &native_gc },
+    { "substr", &native_substr },
+    { "find", &native_find },
+    { "byte", &native_byte },
+    { "char", &native_char },
+    { "next_char", &native_next_char },
+    { "prev_char", &native_prev_char },
 } };
 
 // The source of a module from a file: filters.biquad is filters/biquad.lui
@@ -90,12 +185,12 @@ State::Impl::Impl (Allocator& allocator)
         global_values[define_global (f.name)] = &f;
         builtins.insert (f.name);
     }
-    // print takes any number of values of any type, and len a string or an
-    // array, which no function type describes, so the type checker checks
-    // their calls itself
-    type_globals.variables["print"] = types.builtin ("print");
-    type_globals.variables["len"]   = types.builtin ("len");
-    type_globals.variables["gc"]    = types.builtin ("gc");
+    // Built-in functions can only be called, so they compile to direct calls,
+    // and the type checker checks each call itself. That lets print take any
+    // number of values of any type, and len a string or an array, which no
+    // function type describes.
+    for (const auto& f : native_builtins)
+        type_globals.variables[f.name] = types.builtin (f.name);
 
     for (auto& module : standard_library())
         add_builtin_module (std::move (module));

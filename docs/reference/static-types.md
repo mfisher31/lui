@@ -406,7 +406,16 @@ A function without a result type can't return a value, and a call to it can't be
 
 ### Built-In Functions
 
-`len` takes a string or an array, and gives an `int`: how many bytes or elements it has. `print` takes any number of values of any type. No function type can describe either one, so the type checker checks their calls itself, and neither can be passed where a function type is expected.
+`len` takes a string or an array, and gives an `int`: how many bytes or elements it has. `print` takes any number of values of any type. No function type can describe either one, so the type checker checks their calls itself. The string functions, such as `substr` and `find`, are built in too: [](types.md#taking-strings-apart) shows how to use them.
+
+A built-in function can only be called, not stored in a variable or passed to a function. Where a function value is needed, write a function that makes the call:
+
+```
+var f = len                                                   # error: len can only be called
+var size = function (s: string): int return len (s) end       # fine
+```
+
+A name declared at the top level of a program can't be the same as a built-in function's. A local variable's can.
 
 ## Conditions
 

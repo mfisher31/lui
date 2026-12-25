@@ -773,7 +773,7 @@ TEST (Interpreter, IfWithoutReturnGivesNil) {
 // Calls and built-in functions
 
 TEST (Interpreter, PrintIsAFunction) {
-    EXPECT_EQ (run ("print (print)"), "function: print\n");
+    EXPECT_EQ (run_unchecked ("print (print)"), "function: print\n");
 }
 
 TEST (Interpreter, PrintSeveralArguments) {
@@ -788,8 +788,11 @@ TEST (Interpreter, PrintGivesNoValue) {
     EXPECT_EQ (run_error ("print (print (1))"), "error:1:14 this call doesn't give a value");
 }
 
-TEST (Interpreter, PrintCanBeStoredAndCalled) {
-    EXPECT_EQ (run ("var p = print p (5)"), "5\n");
+TEST (Interpreter, BuiltInFunctionsCanOnlyBeCalled) {
+    EXPECT_EQ (run_error ("var p = print"), "error:1:9 'print' is a built-in function, so it can only be called");
+    EXPECT_EQ (run_error ("print (len)"), "error:1:8 'len' is a built-in function, so it can only be called");
+    EXPECT_EQ (run_error ("function call (f: (string) -> int, x: string): int return f (x) end print (call (len, \"hi\"))"),
+               "error:1:82 'len' is a built-in function, so it can only be called");
 }
 
 TEST (Interpreter, BuiltInFunctionsCantBeReplaced) {
@@ -865,15 +868,6 @@ TEST (Interpreter, FunctionAsArgument) {
     EXPECT_EQ (run ("function twice (f: (int) -> int, x: int): int return f (f (x)) end "
                     "print (twice (function (x: int): int return x * 3 end, 2))"),
                "18\n");
-}
-
-TEST (Interpreter, NativeFunctionInAVariable) {
-    EXPECT_EQ (run ("var size = len print (size (\"hi\"), size ({ 1, 2, 3 }))"), "2\t3\n");
-}
-
-TEST (Interpreter, BuiltInFunctionsHaveNoFunctionType) {
-    EXPECT_EQ (run_error ("function call (f: (string) -> int, x: string): int return f (x) end print (call (len, \"hi\"))"),
-               "error:1:82 argument 1 of 'call' must be a function (string) -> int, not a built-in function");
 }
 
 TEST (Interpreter, FunctionReturningAFunction) {
@@ -988,7 +982,7 @@ TEST (Interpreter, AGlobalWhoseInitializerFailsIsntDefined) {
 }
 
 TEST (Interpreter, BuiltInFunctionsAreGlobals) {
-    EXPECT_EQ (run ("var size = len print (size (\"abc\"))"), "3\n");
+    EXPECT_EQ (run ("function size (s: string): int return len (s) end print (size (\"abc\"))"), "3\n");
 }
 
 TEST (Interpreter, ManyGlobals) {
@@ -1373,6 +1367,35 @@ TEST (Interpreter, ExpressionFunctionsGetFrames) {
 }
 
 // ---------------------------------------------------------------------------
+// String functions
+
+TEST (Interpreter, StringFunctions) {
+    // A 2-byte character, é, at bytes 1 and 2
+    EXPECT_EQ (run (R"(
+        var s = "héllo"
+        print (substr (s, 0, 1), substr (s, 1, 3), substr (s, 3, len (s)), substr (s, 2, 2) == "", substr (s, 0, len (s)) == s)
+        print (find (s, "l", 0), find (s, "l", 4), find (s, "l", 5), find (s, "z", 0), find (s, "", 6))
+        print (byte (s, 0), byte (s, 1), byte (s, 2))
+        print (char (104), char (233), char (8364), char (128512), char (233) == substr (s, 1, 3), len (char (128512)))
+        print (next_char (s, 0), next_char (s, 1), next_char (s, 5), prev_char (s, 3), prev_char (s, 1), prev_char (s, 6))
+    )"),
+               "h\té\tllo\ttrue\ttrue\n3\t4\t-1\t-1\t6\n104\t195\t169\nh\té\t€\t😀\ttrue\t4\n1\t3\t6\t1\t0\t5\n");
+}
+
+TEST (Interpreter, StringFunctionsCheckTheirRange) {
+    EXPECT_EQ (run_error ("print (substr (\"abc\", 2, 1))"), "substr from 2 to 1 is out of range for a string of length 3");
+    EXPECT_EQ (run_error ("print (substr (\"abc\", -1, 2))"), "substr from -1 to 2 is out of range for a string of length 3");
+    EXPECT_EQ (run_error ("print (substr (\"abc\", 0, 4))"), "substr from 0 to 4 is out of range for a string of length 3");
+    EXPECT_EQ (run_error ("print (find (\"abc\", \"a\", 4))"), "find from 4 is out of range for a string of length 3");
+    EXPECT_EQ (run_error ("print (byte (\"abc\", 3))"), "index 3 is out of range for a string of length 3");
+    EXPECT_EQ (run_error ("print (char (-1))"), "-1 isn't a character's code");
+    EXPECT_EQ (run_error ("print (char (55296))"), "55296 isn't a character's code");
+    EXPECT_EQ (run_error ("print (char (1114112))"), "1114112 isn't a character's code");
+    EXPECT_EQ (run_error ("print (next_char (\"abc\", 3))"), "next_char from 3 is out of range for a string of length 3");
+    EXPECT_EQ (run_error ("print (prev_char (\"abc\", 0))"), "prev_char from 0 is out of range for a string of length 3");
+}
+
+// ---------------------------------------------------------------------------
 // len
 
 TEST (Interpreter, LenOfArray) {
@@ -1452,7 +1475,7 @@ TEST (Interpreter, LenOfOtherTypesIsAnError) {
     EXPECT_EQ (run_error ("len (1.5)"), "error:1:6 'len' takes a string or an array, not a double");
     EXPECT_EQ (run_error ("len (nil)"), "error:1:6 'len' takes a string or an array, not nil");
     EXPECT_EQ (run_error ("len (true)"), "error:1:6 'len' takes a string or an array, not a bool");
-    EXPECT_EQ (run_error ("len (print)"), "error:1:6 'len' takes a string or an array, not a built-in function");
+    EXPECT_EQ (run_error ("len (print)"), "error:1:6 'print' is a built-in function, so it can only be called");
     EXPECT_EQ (run_error ("len ({ [\"a\"] = 1 })"), "error:1:6 'len' takes a string or an array, not a value of type [string: int]");
     EXPECT_EQ (run_error ("len (\"a\", \"b\")"), "error:1:5 'len' takes 1 argument, not 2");
     // Code it doesn't check finds them while running
@@ -1987,7 +2010,7 @@ TEST (Interpreter, ContinueInANestedLoop) {
 
 TEST (Interpreter, BreakAndContinueInsideAFunction) {
     EXPECT_EQ (run_unchecked (R"(
-        function find (t, x)
+        function index_of (t, x)
             var i = 0
             var at = -1
             while i < len (t) do
@@ -1996,7 +2019,7 @@ TEST (Interpreter, BreakAndContinueInsideAFunction) {
             end
             return at
         end
-        print (find ({ 5, 6, 7 }, 6), find ({ 5 }, 9))
+        print (index_of ({ 5, 6, 7 }, 6), index_of ({ 5 }, 9))
     )"),
                "1\t-1\n");
 }

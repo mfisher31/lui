@@ -66,7 +66,7 @@ protected:
 
         if (needs_cleared) { // || last_frame != frame) {
             needs_cleared = false;
-            bg_color      = style().find_color (ColorID::VIEW_BACKGROUND);
+            bg_color      = background();
             glClearColor (bg_color.fred(),
                           bg_color.fgreen(),
                           bg_color.fblue(),

@@ -95,14 +95,12 @@ private:
 
 ## Keyboard Events
 
-The keyboard goes to one widget at a time, the one that has **focus**. A widget takes focus with `grab_focus()`, usually when it's clicked, and gives it up with `release_focus()`.
+The keyboard goes to one widget at a time, the one that has **focus**. A widget takes focus with `grab_focus()`, usually when it's clicked, and gives it up with `release_focus()`. `focus_changed (bool focused)` is called when it gets or loses it. When the window itself loses the keyboard, because someone switched to another window, the widget loses focus too, and gets it back when they return.
 
 `key_down (const KeyEvent&)` and `key_up (const KeyEvent&)` are called for each key pressed and released, and `text_entry (const TextEvent&)` for each character typed, with the keyboard layout already applied. Each returns `true` when it used the event and `false` when it didn't.
 
 ## Built-In Widgets
 
-**`Entry`** is one line of text that can be typed into. Clicking it gives it focus.
-
 **`Embed`** is a widget that holds a native view, one made by the operating system's own toolkit or by another library, so it can sit among other widgets.
 
-Buttons, sliders, dials and the styles that draw them are written in Lui, in the `widgets` module, on top of the same `Widget` (see [](scripts.md)). A C++ program draws its own, as the quit button in [A First Window](first-window.md) does.
+Buttons, sliders, dials, text entries and the styles that draw them are written in Lui, in the `widgets` module, on top of the same `Widget` (see [](scripts.md)). A C++ program draws its own, as the quit button in [A First Window](first-window.md) does.

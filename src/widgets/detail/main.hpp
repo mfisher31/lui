@@ -52,7 +52,6 @@ private:
     PuglWorld* world { nullptr };
     std::unique_ptr<lui::widgets::Backend> backend;
     std::vector<lui::widgets::View*> views;
-    std::unique_ptr<lui::widgets::Style> style;
     bool quit_flag { false };
     std::atomic<int> exit_code { 0 };
 

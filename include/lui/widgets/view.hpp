@@ -5,7 +5,9 @@
 
 #include <lui/graphics/graphics.hpp>
 #include <lui/widgets/export.hpp>
-#include <lui/widgets/style.hpp>
+#include <lui/graphics/color.hpp>
+#include <lui/graphics/graphics.hpp>
+#include <lui/widgets/weak_ref.hpp>
 #include <lui/widgets/weak_ref.hpp>
 
 /** @ingroup widgets 
@@ -70,11 +72,12 @@ public:
     /** Returns the Main that initialized this view */
     Main& main() noexcept;
 
-    /** Returns the Style used by this view */
-    Style& style() noexcept;
+    /** Sets the color behind the widget, which shows where the widget doesn't
+        draw. It's black at first. */
+    void set_background (Color color);
 
-    /** Returns the Style used by this view */
-    const Style& style() const noexcept;
+    /** Returns the color behind the widget */
+    Color background() const noexcept;
 
     /** Returns the Widget that owns this View */
     Widget& widget() noexcept;

@@ -112,7 +112,7 @@
                 },
                 {
                     "name": "support.function.builtin.lui",
-                    "match": "\\b(print|len|gc)\\b"
+                    "match": "\\b(print|len|substr|find|byte|char|next_char|prev_char|gc)\\b"
                 }
             ]
         },

@@ -54,6 +54,12 @@ declare ptr @lui_concat(ptr, ptr)
 declare void @lui_int_string(ptr, i64)
 declare void @lui_double_string(ptr, double)
 declare i32 @lui_string_compare(ptr, ptr)
+declare ptr @lui_substr(ptr, i64, i64)
+declare i64 @lui_find(ptr, ptr, i64)
+declare i64 @lui_byte(ptr, i64)
+declare ptr @lui_char(i64)
+declare i64 @lui_next_char(ptr, i64)
+declare i64 @lui_prev_char(ptr, i64)
 declare void @lui_error_string(ptr)
 declare void @lui_print_table(ptr)
 declare void @lui_print_pointer(ptr)
@@ -1581,6 +1587,8 @@ private:
                 return print (node);
             if (node.gc)
                 return gc (node, expr);
+            if (node.callee->type->name != "len")
+                return string_function (node, expr);
             // len: a fixed-size array's is a constant, and a string's, and an
             // array's, is the first thing in it
             if (node.fixed_length != 0)
@@ -2151,6 +2159,16 @@ private:
     // gc (value, free) gives the runtime the pointer and the C function
     // that frees it, and gc (value, nil) takes it back. A nil value is null,
     // which the runtime leaves alone.
+    // A built-in string function: a call to the runtime's function of the
+    // same name, which checks its arguments' values
+    Operand string_function (const Call& node, const Expr& expr) {
+        std::vector<TypeRef> params;
+        for (const auto& arg : node.args)
+            params.push_back (arg->type);
+        const auto& name = node.callee->type->name;
+        return emit_call ("@lui_" + name, call_arguments (node, params, 0).substr (2), expr.type, expr.where);
+    }
+
     Operand gc (const Call& node, const Expr& expr) {
         const auto value       = expression (*node.args[0]);
         const std::string free = node.finalizer != nullptr ? declare_extern (*node.finalizer, expr.where) : "null";

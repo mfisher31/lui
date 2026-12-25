@@ -5,10 +5,8 @@
     lui-widgets-c: lui-widgets as C functions, for code that can call C but
     not C++, such as Lui's own `widgets` module.
 
-    Every widget is a LuiWidget, whatever kind it is. One made by
-    lui_widget_new calls the callbacks set on it; a built-in one, such as
-    lui_entry_new makes, draws and handles input itself, and setting a
-    callback on it does nothing.
+    A widget is a LuiWidget, made by lui_widget_new. It draws and handles
+    input by calling the callbacks set on it.
 
     A callback is set with the function it calls and user data, which the
     function is given first, before its own arguments. Setting a callback
@@ -97,18 +95,52 @@ LUI_WIDGETS_C_API bool lui_widget_visible (const LuiWidget* widget);
     their children. */
 LUI_WIDGETS_C_API void lui_widget_show_all (LuiWidget* widget);
 LUI_WIDGETS_C_API void lui_widget_repaint (LuiWidget* widget);
+/** Sets the color, 0xAARRGGBB, behind a widget that has a window of its own,
+    which shows where the widget doesn't draw. It's black at first. Does
+    nothing to a widget without a window. */
+LUI_WIDGETS_C_API void lui_widget_set_background (LuiWidget* widget, uint32_t argb);
 
 /** Called to draw a widget made with lui_widget_new, with the functions
     of graphics.h. The graphics are only good until it returns. */
 typedef void (*LuiPaint) (void* data, LuiGraphics* g);
-/** Called with nothing but the user data: when a widget is resized, a
-    button clicked, or a slider's value changed. */
+/** Called with nothing but the user data: when a widget is resized. */
 typedef void (*LuiNotify) (void* data);
 /** Called for a mouse event on a widget made with lui_widget_new. */
 typedef void (*LuiMouse) (void* data, const LuiEvent* event);
 /** Called to ask whether a widget made with lui_widget_new takes the
     mouse's events at x and y, in its own coordinates. */
 typedef bool (*LuiObstructed) (void* data, int32_t x, int32_t y);
+/** Called when a key goes down or comes up while a widget made with
+    lui_widget_new has the keyboard's focus. `key` is the character it types,
+    such as 'a', or one of the LUI_KEY_ codes for keys that type none, and
+    `mods` the modifier keys held, as in LuiEvent. Returns whether the widget
+    used it. */
+typedef bool (*LuiKey) (void* data, uint32_t key, uint32_t mods);
+/** Called with the text typed while a widget made with lui_widget_new has
+    the keyboard's focus, as UTF-8, after the keyboard's layout is applied.
+    Returns whether the widget used it. */
+typedef bool (*LuiText) (void* data, const char* text, uint32_t mods);
+/** Called when a widget made with lui_widget_new gets the keyboard's focus,
+    with true, and when it loses it, with false. */
+typedef void (*LuiFocus) (void* data, bool focused);
+
+/** Codes for keys that type no character. Backspace, Tab, Enter, Escape and
+    Delete are their ASCII codes. */
+enum {
+    LUI_KEY_BACKSPACE = 0x08,
+    LUI_KEY_TAB       = 0x09,
+    LUI_KEY_ENTER     = 0x0D,
+    LUI_KEY_ESCAPE    = 0x1B,
+    LUI_KEY_DELETE    = 0x7F,
+    LUI_KEY_PAGE_UP   = 0xE031,
+    LUI_KEY_PAGE_DOWN = 0xE032,
+    LUI_KEY_END       = 0xE033,
+    LUI_KEY_HOME      = 0xE034,
+    LUI_KEY_LEFT      = 0xE035,
+    LUI_KEY_UP        = 0xE036,
+    LUI_KEY_RIGHT     = 0xE037,
+    LUI_KEY_DOWN      = 0xE038
+};
 
 LUI_WIDGETS_C_API void lui_widget_on_paint (LuiWidget* widget, LuiPaint paint, void* data);
 LUI_WIDGETS_C_API void lui_widget_on_resized (LuiWidget* widget, LuiNotify resized, void* data);
@@ -118,6 +150,16 @@ LUI_WIDGETS_C_API void lui_widget_on_drag (LuiWidget* widget, LuiMouse drag, voi
 LUI_WIDGETS_C_API void lui_widget_on_motion (LuiWidget* widget, LuiMouse motion, void* data);
 LUI_WIDGETS_C_API void lui_widget_on_enter (LuiWidget* widget, LuiMouse enter, void* data);
 LUI_WIDGETS_C_API void lui_widget_on_exit (LuiWidget* widget, LuiMouse exit, void* data);
+LUI_WIDGETS_C_API void lui_widget_on_key_down (LuiWidget* widget, LuiKey key_down, void* data);
+LUI_WIDGETS_C_API void lui_widget_on_key_up (LuiWidget* widget, LuiKey key_up, void* data);
+LUI_WIDGETS_C_API void lui_widget_on_text (LuiWidget* widget, LuiText text, void* data);
+LUI_WIDGETS_C_API void lui_widget_on_focus (LuiWidget* widget, LuiFocus focus, void* data);
+
+/** The keyboard goes to one widget in a window at a time: the one with the
+    focus. A widget can only take it while it's in a window. */
+LUI_WIDGETS_C_API void lui_widget_grab_focus (LuiWidget* widget);
+LUI_WIDGETS_C_API void lui_widget_release_focus (LuiWidget* widget);
+LUI_WIDGETS_C_API bool lui_widget_focused (const LuiWidget* widget);
 /** Without one, a widget takes the mouse's events only where a child it
     shows covers them, so a widget that handles the mouse itself sets one. */
 LUI_WIDGETS_C_API void lui_widget_on_obstructed (LuiWidget* widget, LuiObstructed obstructed, void* data);
@@ -125,11 +167,6 @@ LUI_WIDGETS_C_API void lui_widget_on_obstructed (LuiWidget* widget, LuiObstructe
     x and y: true where a child it shows covers them. A handler set with
     lui_widget_on_obstructed can call it to do what the toolkit does. */
 LUI_WIDGETS_C_API bool lui_widget_base_obstructed (LuiWidget* widget, int32_t x, int32_t y);
-
-/* Built-in widgets */
-
-/** A box to type a line of text into. */
-LUI_WIDGETS_C_API LuiWidget* lui_entry_new (void);
 
 #ifdef __cplusplus
 } /* extern "C" */
