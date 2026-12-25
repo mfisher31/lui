@@ -324,7 +324,94 @@ class EntryPage : Page
     end
 end
 
-var page_names: [string] = { "Sliders", "Dials", "Buttons", "Shapes", "Entry" }
+# Where an image's path is typed. Enter opens it, as the button beside it does.
+class PathEntry : widgets.Entry
+    entered: (() -> ())? = nil
+
+    override function key_down (key: int, mods: int): bool
+        var entered = self.entered
+        if key == widgets.key_enter and entered != nil then
+            entered()
+            return true
+        end
+        return super.key_down (key, mods)
+    end
+end
+
+# One image at a time, no bigger than it is, over a row to open more and go
+# through the ones that are open
+class ImagesPage : Page
+    images: [graphics.Image] = {}
+    current: int = 0
+    message: string = ""
+    path: PathEntry = PathEntry()
+    open_button: ActionButton = ActionButton ("Open")
+    previous_button: ActionButton = ActionButton ("Previous")
+    next_button: ActionButton = ActionButton ("Next")
+
+    function init()
+        self.open_button.action = function() self.open() end
+        self.previous_button.action = function() self.step (-1) end
+        self.next_button.action = function() self.step (1) end
+        self.path.entered = function() self.open() end
+        self.add (self.path)
+        self.add (self.open_button)
+        self.add (self.previous_button)
+        self.add (self.next_button)
+        # Found when the demo is run from the project's folder
+        self.path.set_text ("resources/icon.png")
+        self.open()
+    end
+
+    # Opens the image whose path is in the entry, and shows it
+    function open()
+        var image = graphics.load_image (self.path.text)
+        if image == nil then
+            self.message = "Can't open " .. self.path.text .. ": type a PNG or JPEG file's path"
+        else
+            self.message = ""
+            self.current = len (self.images)
+            self.images[self.current] = image
+        end
+        self.repaint()
+    end
+
+    # Moves through the images by 1 or -1, going round at the ends
+    function step (by: int)
+        var count = len (self.images)
+        if count > 0 then
+            self.current = (self.current + by + count) % count
+            self.message = ""
+            self.repaint()
+        end
+    end
+
+    override function paint (g: graphics.Graphics)
+        super.paint (g)
+        var width = self.width()
+        var height = self.height() - 40
+        graphics.set_color (g, 0xff090909)
+        graphics.fill_rect (g, 0, 0, width, height)
+        if len (self.message) > 0 then
+            graphics.set_font_size (g, 13)
+            graphics.set_color (g, text_color)
+            graphics.draw_text (g, self.message, 10, 0, width - 20, height, graphics.left | graphics.middle)
+        elseif self.current < len (self.images) then
+            graphics.draw_image (g, self.images[self.current], 10, 10, width - 20, height - 20, graphics.no_grow)
+        end
+    end
+
+    override function resized()
+        var y = self.height() - 36
+        var x = self.width() - 4
+        self.next_button.set_bounds (x - 80, y, 80, 32)
+        self.previous_button.set_bounds (x - 164, y, 80, 32)
+        self.open_button.set_bounds (x - 248, y, 80, 32)
+        self.path.set_bounds (4, y, x - 256, 32)
+    end
+end
+
+var page_names: [string] = { "Sliders", "Dials", "Buttons", "Shapes", "Entry", "Images" }
 
 function make_page (index: int): widgets.Widget
     if index == 0 then
@@ -335,8 +422,10 @@ function make_page (index: int): widgets.Widget
         return ButtonsPage()
     elseif index == 3 then
         return ShapesPage()
+    elseif index == 4 then
+        return EntryPage()
     end
-    return EntryPage()
+    return ImagesPage()
 end
 
 # The whole window: a button for each page down the left, and the page

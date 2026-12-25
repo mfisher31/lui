@@ -66,6 +66,11 @@ public:
         return true;
     }
 
+    // An image's size, where it's drawn, and how big it's drawn
+    void draw_image (lui::graphics::Image i, lui::graphics::Transform m) override {
+        write ("image", i.width(), i.height(), m.m02, m.m12, i.width() * m.m00, i.height() * m.m11);
+    }
+
 private:
     lui::graphics::Font _font;
 

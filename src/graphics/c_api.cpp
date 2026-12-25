@@ -3,7 +3,10 @@
 
 #include <lui/graphics/graphics.h>
 
+#include <string_view>
+
 #include <lui/graphics/graphics.hpp>
+#include <lui/graphics/image.hpp>
 #include <lui/graphics/path.hpp>
 
 using namespace lui::graphics;
@@ -12,6 +15,7 @@ namespace {
 
 Graphics& graphics_of (LuiGraphics* g) { return *reinterpret_cast<Graphics*> (g); }
 Path& path_of (LuiPath* path) { return *reinterpret_cast<Path*> (path); }
+const Image& image_of (const LuiImage* image) { return *reinterpret_cast<const Image*> (image); }
 const Path& path_of (const LuiPath* path) { return *reinterpret_cast<const Path*> (path); }
 
 Rectangle<float> rect_of (double x, double y, double width, double height) {
@@ -63,6 +67,19 @@ double lui_graphics_text_height (LuiGraphics* g) { return graphics_of (g).contex
 
 void lui_graphics_fill_path (LuiGraphics* g, const LuiPath* path) { graphics_of (g).fill_path (path_of (path)); }
 void lui_graphics_stroke_path (LuiGraphics* g, const LuiPath* path) { graphics_of (g).stroke_path (path_of (path)); }
+
+void lui_graphics_draw_image (LuiGraphics* g, const LuiImage* image, double x, double y, double width, double height, int32_t fitment) {
+    graphics_of (g).draw_image (image_of (image), { x, y, width, height }, Fitment (fitment));
+}
+
+LuiImage* lui_image_load (const char* path) {
+    Image image = path != nullptr ? Image::load (std::string_view (path)) : Image();
+    return image.valid() ? reinterpret_cast<LuiImage*> (new Image (image)) : nullptr;
+}
+
+void lui_image_free (LuiImage* image) { delete reinterpret_cast<Image*> (image); }
+int32_t lui_image_width (const LuiImage* image) { return image_of (image).width(); }
+int32_t lui_image_height (const LuiImage* image) { return image_of (image).height(); }
 
 LuiPath* lui_path_new (void) { return reinterpret_cast<LuiPath*> (new Path()); }
 void lui_path_free (LuiPath* path) { delete reinterpret_cast<Path*> (path); }

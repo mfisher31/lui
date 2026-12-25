@@ -3,6 +3,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
+#include <fstream>
+#include <string>
+
 #include <lui/graphics/graphics.h>
 
 #include "recording.hpp"
@@ -76,4 +80,36 @@ TEST (GraphicsC, TextIsPlacedInItsBox) {
     lui_graphics_draw_text (g, "ab", 10, 100, 50, 40, 4 | 32); // center, middle
     lui_graphics_draw_text (g, "ab", 10, 100, 50, 40, 2 | 16); // right, bottom
     EXPECT_EQ (context.calls, "move_to 10 109\ntext ab\nmove_to 28 123\ntext ab\nmove_to 46 137\ntext ab\n");
+}
+
+TEST (GraphicsC, ImagesAreFittedInTheirBox) {
+    EXPECT_EQ (lui_image_load ("no such file.png"), nullptr);
+    EXPECT_EQ (lui_image_load (nullptr), nullptr);
+    lui_image_free (nullptr);
+
+    const std::string path = testing::TempDir() + "lui-graphics-c-test.pgm";
+    std::ofstream (path, std::ios::binary) << "P5 20 10 255\n" << std::string (200, '@');
+    LuiImage* image = lui_image_load (path.c_str());
+    std::remove (path.c_str());
+    ASSERT_NE (image, nullptr);
+    EXPECT_EQ (lui_image_width (image), 20);
+    EXPECT_EQ (lui_image_height (image), 10);
+
+    lui::test::Recording context;
+    lui::graphics::Graphics graphics (context);
+    auto g           = reinterpret_cast<LuiGraphics*> (&graphics);
+    const auto drawn = [&] (double width, double height, int32_t fitment) {
+        context.calls.clear();
+        lui_graphics_draw_image (g, image, 5, 5, width, height, fitment);
+        return context.calls;
+    };
+    // Its size, then where it's drawn and how big
+    EXPECT_EQ (drawn (100, 100, 0), "save\nimage 20 10 5 30 100 50\nrestore\n");
+    EXPECT_EQ (drawn (100, 100, 256), "save\nimage 20 10 45 50 20 10\nrestore\n");           // no grow
+    EXPECT_EQ (drawn (100, 100, 256 | 1 | 8), "save\nimage 20 10 5 5 20 10\nrestore\n");     // and left, top
+    EXPECT_EQ (drawn (100, 100, 64), "save\nimage 20 10 5 5 100 100\nrestore\n");            // stretch
+    EXPECT_EQ (drawn (100, 100, 128), "save\nimage 20 10 -45 5 200 100\nrestore\n");         // fill
+    EXPECT_EQ (drawn (10, 100, 512), "save\nimage 20 10 0 50 20 10\nrestore\n");             // no shrink
+    EXPECT_EQ (drawn (0, 100, 0), "");                                                       // no room
+    lui_image_free (image);
 }

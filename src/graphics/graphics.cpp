@@ -187,7 +187,7 @@ void Graphics::draw_text (const std::string& text, Rectangle<float> area, Justif
 };
 
 void Graphics::draw_image (Image image, Rectangle<double> target, Fitment align) {
-    if (! image.valid())
+    if (! image.valid() || target.empty())
         return;
     draw_image (image, align.transform (image.bounds().as<double>(), target.as<double>()));
 }

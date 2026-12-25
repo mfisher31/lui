@@ -30,6 +30,7 @@ extern "C" {
 
 typedef struct LuiGraphics LuiGraphics;
 typedef struct LuiPath LuiPath;
+typedef struct LuiImage LuiImage;
 
 /* Drawing */
 
@@ -61,6 +62,22 @@ LUI_GRAPHICS_C_API double lui_graphics_text_width (LuiGraphics* g, const char* t
 LUI_GRAPHICS_C_API double lui_graphics_text_height (LuiGraphics* g);
 LUI_GRAPHICS_C_API void lui_graphics_fill_path (LuiGraphics* g, const LuiPath* path);
 LUI_GRAPHICS_C_API void lui_graphics_stroke_path (LuiGraphics* g, const LuiPath* path);
+
+/** Draws an image in a box, sized to fit inside it and centered unless
+    `fitment` says otherwise. It takes the flags of lui::graphics::Fitment:
+    those of justify, to place the image along the box's edges, and stretch
+    64, fill 128, no grow 256 and no shrink 512. With fill, an image shaped
+    differently from its box is drawn past its edges, unless it's clipped. */
+LUI_GRAPHICS_C_API void lui_graphics_draw_image (LuiGraphics* g, const LuiImage* image, double x, double y, double width, double height, int32_t fitment);
+
+/* Images */
+
+/** Loads a PNG or JPEG image from a file, or gives NULL if it can't. */
+LUI_GRAPHICS_C_API LuiImage* lui_image_load (const char* path);
+LUI_GRAPHICS_C_API void lui_image_free (LuiImage* image);
+/** An image's size, in its own pixels. */
+LUI_GRAPHICS_C_API int32_t lui_image_width (const LuiImage* image);
+LUI_GRAPHICS_C_API int32_t lui_image_height (const LuiImage* image);
 
 /* Paths */
 

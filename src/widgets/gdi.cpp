@@ -351,7 +351,7 @@ public:
             return;
 
         // Create a GDI+ bitmap from the image data
-        Gdiplus::Bitmap bitmap (i.width(), i.height(), i.stride(), PixelFormat32bppARGB, (BYTE*) i.data());
+        Gdiplus::Bitmap bitmap (i.width(), i.height(), i.stride(), PixelFormat32bppPARGB, (BYTE*) i.data());
 
         // Save current transform
         Gdiplus::GraphicsState state = graphics->Save();

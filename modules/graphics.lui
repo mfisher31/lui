@@ -10,6 +10,7 @@ import math
 extern "lui-graphics-c"
     export type Graphics
     export type Path
+    export type Image
 
     # Drawing. Colors are 0xAARRGGBB: rgb and rgba make them.
     export function set_color (g: Graphics, argb: uint32) = "lui_graphics_set_color"
@@ -36,6 +37,13 @@ extern "lui-graphics-c"
 
     export function fill_path (g: Graphics, path: Path) = "lui_graphics_fill_path"
     export function stroke_path (g: Graphics, path: Path) = "lui_graphics_stroke_path"
+
+    # Images
+    function image_load (path: string): Image? = "lui_image_load"
+    function image_free (image: Image) = "lui_image_free"
+    export function image_width (image: Image): int32 = "lui_image_width"
+    export function image_height (image: Image): int32 = "lui_image_height"
+    function graphics_draw_image (g: Graphics, image: Image, x: double, y: double, width: double, height: double, fit: int32) = "lui_graphics_draw_image"
 
     # Paths
     function path_new(): Path = "lui_path_new"
@@ -107,4 +115,23 @@ end
 # An empty path, freed by the collector
 export function path(): Path
     return gc (path_new(), path_free)
+end
+
+# An image from a PNG or JPEG file, or nil if the file can't be read as one.
+# The collector frees it.
+export function load_image (path: string): Image?
+    return gc (image_load (path), image_free)
+end
+
+# How an image is sized to its box, combined with | with each other and with
+# left, top and the rest, as in no_grow | left. Without any, it's made as big
+# as fits in the box, keeping its shape, and centered.
+export var stretch   = 64    # to the box's own shape
+export var fill      = 128   # to cover the box, even if some is outside it
+export var no_grow   = 256   # never bigger than the image's own size
+export var no_shrink = 512   # never smaller
+
+# Draws an image in a box
+export function draw_image (g: Graphics, image: Image, x: double, y: double, width: double, height: double, fit: int)
+    graphics_draw_image (g, image, x, y, width, height, fit)
 end

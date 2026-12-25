@@ -335,3 +335,38 @@ graphics.close (triangle)
 ```
 
 Inside a paint function, `graphics.fill_path (g, triangle)` fills it, and `graphics.stroke_path (g, triangle)` draws its outline, as wide as `graphics.set_line_width` says. `graphics.add_ellipse` adds an ellipse that fits in a box, and `graphics.clear` empties a path to start again. A path needs no window, so it can be made before any widget, once, and drawn many times.
+
+## Drawing Images
+
+`graphics.load_image` reads a picture from a PNG or JPEG file. The file might not be there, or might not be a picture, so its result is a `graphics.Image?`: `nil` if it couldn't be loaded. Checking for `nil` comes first, as with any optional (see [](../reference/static-types.md#optional-types-and-nil)):
+
+```
+class Picture : widgets.Widget
+    image: graphics.Image? = graphics.load_image ("logo.png")
+
+    override function paint (g: graphics.Graphics)
+        var image = self.image
+        if image != nil then
+            graphics.draw_image (g, image, 0, 0, self.width(), self.height(), graphics.no_grow)
+        end
+    end
+end
+```
+
+1. The image is loaded once, when the `Picture` is made, and kept in a field. Loading reads and unpacks the whole file, which is too slow to do each time `paint` runs.
+2. A path such as `"logo.png"` starts from the folder the program is run in.
+3. `draw_image` draws it in a box: here, the whole widget.
+
+The last argument says how the image is sized to its box. An image keeps its own shape and is made as big as fits, in the middle of the box, unless these say otherwise:
+
+| Name | What it does |
+| --- | --- |
+| `graphics.no_grow` | never draws it bigger than its own size, so a small image stays sharp |
+| `graphics.no_shrink` | never draws it smaller |
+| `graphics.fill` | covers the whole box, even if part of the image is outside it |
+| `graphics.stretch` | gives it the box's shape |
+| `graphics.left`, `right`, `top`, `bottom` | puts it along that side of the box |
+
+They combine with `|`, as in `graphics.no_grow | graphics.top`. `0` is none of them. With `fill` or `no_shrink`, the part outside the box is drawn too: `graphics.clip` keeps drawing inside a box.
+
+`graphics.image_width (image)` and `graphics.image_height (image)` give an image's own size, in pixels.

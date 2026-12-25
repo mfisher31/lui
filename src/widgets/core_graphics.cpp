@@ -321,7 +321,7 @@ public:
 
         switch (i.format()) {
             case PixelFormat::ARGB32:
-                alphaInfo    = kCGImageAlphaFirst;
+                alphaInfo    = kCGImageAlphaPremultipliedFirst;
                 bitmapInfo   = kCGBitmapByteOrder32Host | alphaInfo;
                 bitsPerPixel = 32;
                 break;

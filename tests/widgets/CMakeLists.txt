@@ -5,6 +5,7 @@ add_executable(lui-widgets-tests
     color_test.cpp
     fitment_test.cpp
     font_test.cpp
+    image_test.cpp
     observer_test.cpp
     path_test.cpp
     point_test.cpp

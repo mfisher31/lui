@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Michael Fisher
 // SPDX-License-Identifier: ISC
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -506,6 +507,38 @@ TEST (Module, GraphicsMeasuresText) {
     )");
     recording.ascent = recording.descent = recording.character_width = 0;
     EXPECT_EQ (out.str(), "28.0\t12.0\n");
+}
+
+TEST (Module, GraphicsImages) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    const std::string path = testing::TempDir() + "lui-module-test.pgm";
+    std::ofstream (path, std::ios::binary) << "P5 20 10 255\n" << std::string (200, '@');
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    find_toolkit (state);
+    recording.calls.clear();
+    impl (state).run (R"(
+        import graphics
+        extern
+            function lui_test_graphics(): graphics.Graphics
+        end
+        function show (path: string)
+            var image = graphics.load_image (path)
+            if image == nil then
+                print ("no image")
+                return
+            end
+            print (graphics.image_width (image), graphics.image_height (image))
+            graphics.draw_image (lui_test_graphics(), image, 0, 0, 100, 100, graphics.no_grow | graphics.right)
+        end
+        show ("no such file.png")
+        show (")" + path + R"("))");
+    state.collect();
+    std::remove (path.c_str());
+    EXPECT_EQ (out.str(), "no image\n20\t10\n");
+    EXPECT_EQ (recording.calls, "save\nimage 20 10 80 45 20 10\nrestore\n");
 }
 
 TEST (Module, GraphicsColors) {
