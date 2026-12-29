@@ -129,7 +129,7 @@ The second rule catches two mistakes: a typo, such as `aera`, that would quietly
 ```
 override function paint (g: graphics.Graphics)
     super.paint (g)
-    graphics.draw_text (g, "on top", 0, 0, 100, 20, graphics.left)
+    g.draw_text ("on top", 0, 0, 100, 20, graphics.left)
 end
 ```
 
@@ -234,8 +234,8 @@ class Pad : widgets.Widget
     clicks: int = 0
 
     override function paint (g: graphics.Graphics)
-        graphics.set_color (g, graphics.rgb (32, 40, 48))
-        graphics.fill_rect (g, 0, 0, self.width(), self.height())
+        g.set_color (graphics.rgb (32, 40, 48))
+        g.fill_rect (0, 0, self.width(), self.height())
     end
 
     override function obstructed (x: int, y: int): bool

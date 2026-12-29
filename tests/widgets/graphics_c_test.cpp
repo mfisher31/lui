@@ -52,6 +52,29 @@ TEST (GraphicsC, SaveRestoreAndTransformsReachTheContext) {
     EXPECT_EQ (context.calls, "save\ntranslate 10 20\nrotate 1.57\nclip 1 2 30 40\nrestore\n");
 }
 
+TEST (GraphicsC, DrawingOnNullDoesNothing) {
+    LuiPath* path = lui_path_new();
+    lui_graphics_set_color (nullptr, 0xffffffff);
+    lui_graphics_set_font_size (nullptr, 10);
+    lui_graphics_set_line_width (nullptr, 1);
+    lui_graphics_save (nullptr);
+    lui_graphics_translate (nullptr, 1, 1);
+    lui_graphics_rotate (nullptr, 1);
+    lui_graphics_clip (nullptr, 0, 0, 10, 10);
+    lui_graphics_fill_rect (nullptr, 0, 0, 10, 10);
+    lui_graphics_draw_rect (nullptr, 0, 0, 10, 10);
+    lui_graphics_fill_rounded_rect (nullptr, 0, 0, 10, 10, 2);
+    lui_graphics_draw_rounded_rect (nullptr, 0, 0, 10, 10, 2);
+    lui_graphics_draw_text (nullptr, "a", 0, 0, 10, 10, 0);
+    lui_graphics_fill_path (nullptr, path);
+    lui_graphics_stroke_path (nullptr, path);
+    lui_graphics_draw_image (nullptr, nullptr, 0, 0, 10, 10, 0);
+    lui_graphics_restore (nullptr);
+    EXPECT_EQ (lui_graphics_text_width (nullptr, "a"), 0);
+    EXPECT_EQ (lui_graphics_text_height (nullptr), 0);
+    lui_path_free (path);
+}
+
 TEST (GraphicsC, MeasuresText) {
     lui::test::Recording context;
     context.ascent          = 9;

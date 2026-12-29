@@ -473,13 +473,13 @@ TEST (Module, Graphics) {
     impl (state).run (R"(
         import graphics
 
-        var p = graphics.path()
-        graphics.move_to (p, 0, 0)
-        graphics.line_to (p, 10, 10)
-        graphics.add_ellipse (p, 0, 0, 20, 10)
-        print (graphics.size (p) > 0)
-        graphics.clear (p)
-        print (graphics.size (p))
+        var p = graphics.Path()
+        p.move_to (0, 0)
+        p.line_to (10, 10)
+        p.add_ellipse (0, 0, 20, 10)
+        print (p.size() > 0)
+        p.clear()
+        print (p.size())
         print (graphics.rgb (255, 128, 0) == 0xffff8000, graphics.rgba (0, 0, 0, 0))
         print (graphics.top | graphics.left)
     )");
@@ -500,13 +500,59 @@ TEST (Module, GraphicsMeasuresText) {
     impl (state).run (R"(
         import graphics
         extern
-            function lui_test_graphics(): graphics.Graphics
+            function lui_test_graphics(): graphics.Context
         end
-        var g = lui_test_graphics()
-        print (graphics.text_width (g, "abc "), graphics.text_height (g))
+        function canvas(): graphics.Graphics
+            var g = graphics.Graphics()
+            g.context = lui_test_graphics()
+            return g
+        end
+        var g = canvas()
+        print (g.text_width ("abc "), g.text_height())
     )");
     recording.ascent = recording.descent = recording.character_width = 0;
     EXPECT_EQ (out.str(), "28.0\t12.0\n");
+}
+
+// A widget's Graphics draws while paint runs, and does nothing afterwards
+TEST (Module, GraphicsOnlyDrawDuringPaint) {
+    if constexpr (! ffi::supported)
+        GTEST_SKIP();
+    std::ostringstream out;
+    State state;
+    state.set_output (out);
+    find_toolkit (state);
+    recording.calls.clear();
+    impl (state).run (R"(
+        import graphics
+        import widgets
+        extern
+            function lui_test_graphics(): graphics.Context
+        end
+        class Keeper : widgets.Widget
+            kept: graphics.Graphics? = nil
+            override function paint (g: graphics.Graphics)
+                self.kept = g
+                g.fill_rect (1, 2, 3, 4)
+            end
+        end
+        var keeper = Keeper()
+        keeper.native()
+        function draw()
+            var hooks = keeper.hooks
+            if hooks != nil then
+                hooks.paint (lui_test_graphics())
+            end
+            var g = keeper.kept
+            if g != nil then
+                g.fill_rect (5, 6, 7, 8)
+                print (g.context == nil, g.text_width ("abc"), g.text_height())
+            end
+        end
+        draw()
+    )");
+    EXPECT_EQ (recording.calls, "fill_rect 1 2 3 4\n");
+    EXPECT_EQ (out.str(), "true\t0.0\t0.0\n");
 }
 
 TEST (Module, GraphicsImages) {
@@ -522,7 +568,12 @@ TEST (Module, GraphicsImages) {
     impl (state).run (R"(
         import graphics
         extern
-            function lui_test_graphics(): graphics.Graphics
+            function lui_test_graphics(): graphics.Context
+        end
+        function canvas(): graphics.Graphics
+            var g = graphics.Graphics()
+            g.context = lui_test_graphics()
+            return g
         end
         function show (path: string)
             var image = graphics.load_image (path)
@@ -530,8 +581,8 @@ TEST (Module, GraphicsImages) {
                 print ("no image")
                 return
             end
-            print (graphics.image_width (image), graphics.image_height (image))
-            graphics.draw_image (lui_test_graphics(), image, 0, 0, 100, 100, graphics.no_grow | graphics.right)
+            print (image.width(), image.height())
+            canvas().draw_image (image, 0, 0, 100, 100, graphics.no_grow | graphics.right)
         end
         show ("no such file.png")
         show (")" + path + R"("))");
@@ -628,7 +679,12 @@ const char* const widget_events = R"(
     extern
         function calloc (count: int, size: int): widgets.Event* = "calloc"
         function free_event (event: widgets.Event*) = "free"
-        function lui_test_graphics(): graphics.Graphics
+        function lui_test_graphics(): graphics.Context
+    end
+    function canvas(): graphics.Graphics
+        var g = graphics.Graphics()
+        g.context = lui_test_graphics()
+        return g
     end
 
     var event = gc (calloc (1, 64), free_event)
@@ -834,7 +890,7 @@ TEST (Module, Entry) {
 
         # A click puts the caret between the nearest characters: they're 10
         # wide, starting 4 in
-        var g = lui_test_graphics()
+        var g = canvas()
         entry.pressed (at (4, 10))
         print (entry.caret)          # not drawn yet, so at the end
         entry.paint (g)
@@ -920,20 +976,20 @@ TEST (Module, BuiltInWidgetsDraw) {
     EXPECT_EQ (drawn (R"(
         var button = Counter ("OK")
         button.set_size (80, 30)
-        button.paint (lui_test_graphics())
+        button.paint (canvas())
     )"),
                "color ff464646\nfill\ncolor ff414141\nline_width 1.2\nstroke\ncolor ffeeeeee\nfont 13\ntext OK\n");
     // Pressed, it's darker; toggled on, it's the foreground's color
     EXPECT_EQ (drawn (R"(
         button.enter (at (1, 1))
         button.pressed (at (1, 1))
-        button.paint (lui_test_graphics())
+        button.paint (canvas())
     )"),
                "color ff3f3f3f\nfill\ncolor ff3a3a3a\nline_width 1.2\nstroke\ncolor ffeeeeee\nfont 13\ntext OK\n");
     EXPECT_EQ (drawn (R"(
         button.released (at (1, 1))
         button.toggle (true)
-        button.paint (lui_test_graphics())
+        button.paint (canvas())
     )"),
                "color 80e79500\nfill\ncolor b3ffa400\nline_width 1.2\nstroke\ncolor ff090909\nfont 13\ntext OK\n");
 
@@ -942,7 +998,7 @@ TEST (Module, BuiltInWidgetsDraw) {
         var slider = Watched()
         slider.set_size (20, 100)
         slider.set_value (0.25)
-        slider.paint (lui_test_graphics())
+        slider.paint (canvas())
     )"),
                "color ff141414\nfill_rect 0 0 20 100\ncolor ffa76b00\nfill_rect 0 75 20 25\n");
 
@@ -951,7 +1007,7 @@ TEST (Module, BuiltInWidgetsDraw) {
         slider.set_vertical (false)
         slider.set_bar (false)
         slider.set_size (200, 20)
-        slider.paint (lui_test_graphics())
+        slider.paint (canvas())
     )"),
                "save\ncolor ff090909\nfill_rect 0 8 200 4\nrestore\ncolor ffa76b00\nfill\n");
 
@@ -966,19 +1022,19 @@ TEST (Module, BuiltInWidgetsDraw) {
         var dial = widgets.Dial()
         dial.set_size (60, 60)
         dial.set_value (0.5)
-        dial.paint (lui_test_graphics())
+        dial.paint (canvas())
     )", true),
                circle + pointer ("0"));
     EXPECT_EQ (drawn (R"(
         dial.set_value (0)
-        dial.paint (lui_test_graphics())
+        dial.paint (canvas())
     )", true),
                circle + pointer ("-2.36"));
 
     // A dial too small for its circle draws nothing
     EXPECT_EQ (drawn (R"(
         dial.set_size (20, 20)
-        dial.paint (lui_test_graphics())
+        dial.paint (canvas())
     )"),
                "");
 
@@ -986,8 +1042,8 @@ TEST (Module, BuiltInWidgetsDraw) {
     EXPECT_EQ (drawn (R"(
         class Flat : widgets.Style
             override function draw_button_shape (g: graphics.Graphics, button: widgets.Button, highlight: bool, down: bool)
-                graphics.set_color (g, 0xff00ff00)
-                graphics.fill_rect (g, 0, 0, button.width(), button.height())
+                g.set_color (0xff00ff00)
+                g.fill_rect (0, 0, button.width(), button.height())
             end
         end
         var panel = widgets.Widget()
@@ -995,7 +1051,7 @@ TEST (Module, BuiltInWidgetsDraw) {
         inside.set_size (40, 20)
         panel.add (inside)
         panel.set_style (Flat())
-        inside.paint (lui_test_graphics())
+        inside.paint (canvas())
     )"),
                "color ff00ff00\nfill_rect 0 0 40 20\ncolor ffeeeeee\nfont 11\ntext In\n");
 }
@@ -1014,7 +1070,7 @@ TEST (Module, Widgets) {
         class Pad : widgets.Widget
             resizes: int = 0
             override function resized() self.resizes += 1 end
-            override function paint (g: graphics.Graphics) graphics.fill_rect (g, 0, 0, 10, 10) end
+            override function paint (g: graphics.Graphics) g.fill_rect (0, 0, 10, 10) end
             override function obstructed (x: int, y: int): bool return x < 100 end
         end
 

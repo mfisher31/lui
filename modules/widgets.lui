@@ -22,7 +22,7 @@ import graphics
 import math
 
 extern "lui-widgets-c"
-    export type Main
+    type MainHandle
     type Handle
 
     # A mouse event, in the coordinates of the widget it's given to
@@ -34,13 +34,13 @@ extern "lui-widgets-c"
     end
 
     # The event loop
-    function main_new (backend: string): Main? = "lui_main_new"
-    function main_must (backend: string): Main = "lui_main_new"
-    function main_free (main: Main) = "lui_main_free"
-    export function loop (main: Main, timeout: double) = "lui_main_loop"
-    export function running (main: Main): bool = "lui_main_running"
-    export function quit (main: Main) = "lui_main_quit"
-    function main_elevate (main: Main, widget: Handle): bool = "lui_main_elevate"
+    function main_new (backend: string): MainHandle? = "lui_main_new"
+    function main_must (backend: string): MainHandle = "lui_main_new"
+    function main_free (main: MainHandle) = "lui_main_free"
+    function main_loop (main: MainHandle, timeout: double) = "lui_main_loop"
+    function main_running (main: MainHandle): bool = "lui_main_running"
+    function main_quit (main: MainHandle) = "lui_main_quit"
+    function main_elevate (main: MainHandle, widget: Handle): bool = "lui_main_elevate"
 
     # Widgets
     function widget_new(): Handle = "lui_widget_new"
@@ -58,7 +58,7 @@ extern "lui-widgets-c"
     function widget_show_all (widget: Handle) = "lui_widget_show_all"
     function widget_repaint (widget: Handle) = "lui_widget_repaint"
     function widget_set_background (widget: Handle, argb: uint32) = "lui_widget_set_background"
-    function widget_on_paint (widget: Handle, paint: (graphics.Graphics) -> ()) = "lui_widget_on_paint"
+    function widget_on_paint (widget: Handle, paint: (graphics.Context) -> ()) = "lui_widget_on_paint"
     function widget_on_resized (widget: Handle, resized: () -> ()) = "lui_widget_on_resized"
     function widget_on_pressed (widget: Handle, pressed: (Event*) -> ()) = "lui_widget_on_pressed"
     function widget_on_released (widget: Handle, released: (Event*) -> ()) = "lui_widget_on_released"
@@ -79,6 +79,47 @@ end
 
 # The event loop
 
+# The widgets shown in windows, kept for as long as the program runs
+var shown: [Widget] = {}
+
+# The program's connection to the system: it shows widgets in windows, and
+# runs the event loop. main and main_with make one.
+export class Main
+    handle: MainHandle
+
+    function init (handle: MainHandle)
+        self.handle = handle
+    end
+
+    # Handles the events that are waiting, or waits up to timeout seconds for
+    # one: a negative timeout waits as long as it takes
+    function loop (timeout: double) main_loop (self.handle, timeout) end
+
+    # Whether quit hasn't been called yet
+    function running(): bool return main_running (self.handle) end
+
+    # Runs the event loop until quit is called
+    function run()
+        self.loop (-1)
+        while self.running() do
+            self.loop (-1)
+        end
+    end
+
+    function quit() main_quit (self.handle) end
+
+    # Shows a widget in a window of its own, which can be resized
+    function elevate (widget: Widget): bool
+        if not main_elevate (self.handle, widget.native()) then
+            return false
+        end
+        shown[len (shown)] = widget
+        widget.in_window = true
+        widget.repaint()
+        return true
+    end
+end
+
 # A main object, drawing with the platform's own graphics
 export function main(): Main
     var made = main_new ("default")
@@ -89,23 +130,19 @@ export function main(): Main
         made = main_new ("opengl")
     end
     if made != nil then
-        return gc (made, main_free)
+        return Main (gc (made, main_free))
     end
-    return gc (main_must ("opengl"), main_free) # NULL, which is an error
+    return Main (gc (main_must ("opengl"), main_free)) # NULL, which is an error
 end
 
 # A main object drawing with the backend named: "core_graphics",
 # "direct2d", "gdi", "cairo" or "opengl". nil if it isn't built.
 export function main_with (backend: string): Main?
-    return gc (main_new (backend), main_free)
-end
-
-# Runs the event loop until quit is called
-export function run (main: Main)
-    loop (main, -1)
-    while running (main) do
-        loop (main, -1)
+    var handle = gc (main_new (backend), main_free)
+    if handle == nil then
+        return nil
     end
+    return Main (handle)
 end
 
 # Widgets
@@ -113,7 +150,7 @@ end
 # The functions a widget made for a script calls, each calling the object's
 # method, so a class that extends Widget gets its own versions called
 type Hooks = {
-    paint: (graphics.Graphics) -> (),
+    paint: (graphics.Context) -> (),
     resized: () -> (),
     pressed: (Event*) -> (),
     released: (Event*) -> (),
@@ -184,11 +221,11 @@ export class Style
         end
         var width = button.width() - 2
         var height = button.height() - 2
-        graphics.set_color (g, base)
-        graphics.fill_rounded_rect (g, 1, 1, width, height, 4)
-        graphics.set_color (g, if button.toggled then graphics.with_alpha (self.foreground, 0.7) else graphics.darker (base, 0.07))
-        graphics.set_line_width (g, 1.2)
-        graphics.draw_rounded_rect (g, 1, 1, width, height, 4)
+        g.set_color (base)
+        g.fill_rounded_rect (1, 1, width, height, 4)
+        g.set_color (if button.toggled then graphics.with_alpha (self.foreground, 0.7) else graphics.darker (base, 0.07))
+        g.set_line_width (1.2)
+        g.draw_rounded_rect (1, 1, width, height, 4)
     end
 
     # A text button's text, drawn over its shape
@@ -199,9 +236,9 @@ export class Style
         elseif highlight then
             color = graphics.brighter (color, 0.05)
         end
-        graphics.set_color (g, color)
-        graphics.set_font_size (g, math.min (13, button.height() * 0.55))
-        graphics.draw_text (g, button.text, 0, 0, button.width(), button.height(), graphics.center | graphics.middle)
+        g.set_color (color)
+        g.set_font_size (math.min (13, button.height() * 0.55))
+        g.draw_text (button.text, 0, 0, button.width(), button.height(), graphics.center | graphics.middle)
     end
 
     # A slider, with its value position pixels along it: from the left, or
@@ -210,30 +247,30 @@ export class Style
         if slider.bar then
             var width = slider.width()
             var height = slider.height()
-            graphics.set_color (g, self.slider_base)
-            graphics.fill_rect (g, 0, 0, width, height)
-            graphics.set_color (g, self.slider_thumb)
+            g.set_color (self.slider_base)
+            g.fill_rect (0, 0, width, height)
+            g.set_color (self.slider_thumb)
             if slider.vertical then
-                graphics.fill_rect (g, 0, position, width, height - position)
+                g.fill_rect (0, position, width, height - position)
             else
-                graphics.fill_rect (g, 0, 0, position, height)
+                g.fill_rect (0, 0, position, height)
             end
             return
         end
-        graphics.save (g)
+        g.save()
         self.draw_slider_track (g, slider, position)
-        graphics.restore (g)
+        g.restore()
         self.draw_slider_thumb (g, slider, position)
     end
 
     # The track a slider's thumb moves along
     function draw_slider_track (g: graphics.Graphics, slider: Slider, position: double)
         var track = 4
-        graphics.set_color (g, self.slider_track)
+        g.set_color (self.slider_track)
         if slider.vertical then
-            graphics.fill_rect (g, (slider.width() - track) / 2, 0, track, slider.height())
+            g.fill_rect ((slider.width() - track) / 2, 0, track, slider.height())
         else
-            graphics.fill_rect (g, 0, (slider.height() - track) / 2, slider.width(), track)
+            g.fill_rect (0, (slider.height() - track) / 2, slider.width(), track)
         end
     end
 
@@ -245,11 +282,11 @@ export class Style
         if length > 0 then
             at = position / length * (length - size - 4) + 4
         end
-        graphics.set_color (g, self.slider_thumb)
+        g.set_color (self.slider_thumb)
         if slider.vertical then
-            graphics.fill_rounded_rect (g, slider.width() / 2 - size / 2, at, size, size, 6)
+            g.fill_rounded_rect (slider.width() / 2 - size / 2, at, size, size, 6)
         else
-            graphics.fill_rounded_rect (g, at, slider.height() / 2 - size / 2, size, size, 6)
+            g.fill_rounded_rect (at, slider.height() / 2 - size / 2, size, size, 6)
         end
     end
 
@@ -264,55 +301,55 @@ export class Style
         var cx = dial.width() / 2
         var cy = dial.height() / 2
         var inset = radius * 2 * 0.18
-        var circle = graphics.path()
-        graphics.add_ellipse (circle, cx - radius + inset, cy - radius + inset, (radius - inset) * 2, (radius - inset) * 2)
-        graphics.set_line_width (g, 2.5)
-        graphics.set_color (g, self.dial_base)
-        graphics.fill_path (g, circle)
-        graphics.set_color (g, self.dial_outline)
-        graphics.stroke_path (g, circle)
+        var circle = graphics.Path()
+        circle.add_ellipse (cx - radius + inset, cy - radius + inset, (radius - inset) * 2, (radius - inset) * 2)
+        g.set_line_width (2.5)
+        g.set_color (self.dial_base)
+        g.fill_path (circle)
+        g.set_color (self.dial_outline)
+        g.stroke_path (circle)
 
         var start = -0.75 * math.pi
         var trim = if radius > 32 then 3 else 2
         var offset = if radius > 32 then -4 else -1
-        var pointer = graphics.path()
-        graphics.move_to (pointer, 0, offset)
-        graphics.line_to (pointer, 0, -radius + inset + trim)
-        graphics.save (g)
-        graphics.translate (g, cx, cy)
-        graphics.rotate (g, start + dial.ratio() * -2 * start)
-        graphics.set_line_width (g, 4)
-        graphics.set_color (g, self.dial_pointer)
-        graphics.stroke_path (g, pointer)
-        graphics.restore (g)
+        var pointer = graphics.Path()
+        pointer.move_to (0, offset)
+        pointer.line_to (0, -radius + inset + trim)
+        g.save()
+        g.translate (cx, cy)
+        g.rotate (start + dial.ratio() * -2 * start)
+        g.set_line_width (4)
+        g.set_color (self.dial_pointer)
+        g.stroke_path (pointer)
+        g.restore()
     end
 
     # What's behind an entry's text
     function draw_entry_background (g: graphics.Graphics, entry: Entry)
-        graphics.set_color (g, self.entry_base)
-        graphics.fill_rect (g, 0, 0, entry.width(), entry.height())
+        g.set_color (self.entry_base)
+        g.fill_rect (0, 0, entry.width(), entry.height())
     end
 
     # An entry's text, starting at x, which is left of the entry when its text
     # is scrolled. The font is set, and what's outside the entry isn't drawn.
     function draw_entry_text (g: graphics.Graphics, entry: Entry, x: double)
-        graphics.set_color (g, self.entry_text)
-        graphics.draw_text (g, entry.text, x, 0, entry.width(), entry.height(), graphics.left | graphics.middle)
+        g.set_color (self.entry_text)
+        g.draw_text (entry.text, x, 0, entry.width(), entry.height(), graphics.left | graphics.middle)
     end
 
     # The line that shows where typing goes, drawn while the entry has the
     # focus, with x its left side
     function draw_entry_caret (g: graphics.Graphics, entry: Entry, x: double)
-        var height = graphics.text_height (g)
-        graphics.set_color (g, self.entry_caret)
-        graphics.fill_rect (g, x, (entry.height() - height) / 2, self.entry_caret_width, height)
+        var height = g.text_height()
+        g.set_color (self.entry_caret)
+        g.fill_rect (x, (entry.height() - height) / 2, self.entry_caret_width, height)
     end
 
     # The edge of an entry, drawn last
     function draw_entry_outline (g: graphics.Graphics, entry: Entry)
-        graphics.set_color (g, self.entry_outline)
-        graphics.set_line_width (g, 3)
-        graphics.draw_rect (g, 0, 0, entry.width(), entry.height())
+        g.set_color (self.entry_outline)
+        g.set_line_width (3)
+        g.draw_rect (0, 0, entry.width(), entry.height())
     end
 end
 
@@ -344,8 +381,15 @@ export class Widget
 
     # Has the widget C made call this object's methods
     function attach_native (handle: Handle)
+        # One Graphics for every paint, so painting never makes another. Its
+        # context is only good until paint returns.
+        var g = graphics.Graphics()
         var hooks: Hooks = {
-            paint = function (g: graphics.Graphics) self.paint (g) end,
+            paint = function (context: graphics.Context)
+                g.context = context
+                self.paint (g)
+                g.context = nil
+            end,
             resized = function() self.resized() end,
             pressed = function (event: Event*) self.pressed (event) end,
             released = function (event: Event*) self.released (event) end,
@@ -518,20 +562,6 @@ export class Widget
     function obstructed (x: int, y: int): bool
         return widget_base_obstructed (self.native(), x, y)
     end
-end
-
-# The widgets shown in windows, kept for as long as the program runs
-var shown: [Widget] = {}
-
-# Shows a widget in a window of its own, which can be resized
-export function elevate (main: Main, widget: Widget): bool
-    if not main_elevate (main, widget.native()) then
-        return false
-    end
-    shown[len (shown)] = widget
-    widget.in_window = true
-    widget.repaint()
-    return true
 end
 
 # Built-in widgets. Each draws itself with its style, and handles the mouse
@@ -791,7 +821,7 @@ export class Entry : Widget
         while i < len (self.text) do
             i = next_char (self.text, i)
             stops[len (stops)] = i
-            offsets[len (offsets)] = graphics.text_width (g, substr (self.text, 0, i))
+            offsets[len (offsets)] = g.text_width (substr (self.text, 0, i))
         end
         self.stops = stops
         self.offsets = offsets
@@ -838,9 +868,9 @@ export class Entry : Widget
         style.draw_entry_background (g, self)
         var room = self.width() - style.entry_inset * 2
         if room > style.entry_caret_width then
-            graphics.save (g)
-            graphics.clip (g, style.entry_inset, 0, room, self.height())
-            graphics.set_font_size (g, style.entry_font_size)
+            g.save()
+            g.clip (style.entry_inset, 0, room, self.height())
+            g.set_font_size (style.entry_font_size)
             self.measure (g, style.entry_font_size)
             self.scroll_to_caret (room - style.entry_caret_width)
             var left = style.entry_inset - self.scroll
@@ -848,7 +878,7 @@ export class Entry : Widget
             if self.focused() then
                 style.draw_entry_caret (g, self, left + self.caret_offset())
             end
-            graphics.restore (g)
+            g.restore()
         end
         style.draw_entry_outline (g, self)
     end

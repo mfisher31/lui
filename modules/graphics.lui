@@ -2,59 +2,162 @@
 # SPDX-License-Identifier: ISC
 
 # Graphics: drawing, through lui-graphics-c. A Graphics comes from whatever
-# draws on something, such as the paint function of a widget from the
-# widgets module, and is only good until that function returns.
+# draws on something, such as the paint method of a widget from the widgets
+# module, and only draws until that method returns.
 
 import math
 
 extern "lui-graphics-c"
-    export type Graphics
-    export type Path
-    export type Image
+    # What a Graphics draws on, which only whatever made it has
+    export type Context
+    type PathHandle
+    type ImageHandle
 
-    # Drawing. Colors are 0xAARRGGBB: rgb and rgba make them.
-    export function set_color (g: Graphics, argb: uint32) = "lui_graphics_set_color"
-    export function set_font_size (g: Graphics, height: double) = "lui_graphics_set_font_size"
-    export function set_line_width (g: Graphics, width: double) = "lui_graphics_set_line_width"
+    # Drawing. Each does nothing without a context.
+    function graphics_set_color (context: Context?, argb: uint32) = "lui_graphics_set_color"
+    function graphics_set_font_size (context: Context?, height: double) = "lui_graphics_set_font_size"
+    function graphics_set_line_width (context: Context?, width: double) = "lui_graphics_set_line_width"
+    function graphics_save (context: Context?) = "lui_graphics_save"
+    function graphics_restore (context: Context?) = "lui_graphics_restore"
+    function graphics_translate (context: Context?, dx: double, dy: double) = "lui_graphics_translate"
+    function graphics_rotate (context: Context?, radians: double) = "lui_graphics_rotate"
+    function graphics_clip (context: Context?, x: double, y: double, width: double, height: double) = "lui_graphics_clip"
+    function graphics_fill_rect (context: Context?, x: double, y: double, width: double, height: double) = "lui_graphics_fill_rect"
+    function graphics_draw_rect (context: Context?, x: double, y: double, width: double, height: double) = "lui_graphics_draw_rect"
+    function graphics_fill_rounded_rect (context: Context?, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_fill_rounded_rect"
+    function graphics_draw_rounded_rect (context: Context?, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_draw_rounded_rect"
+    function graphics_draw_text (context: Context?, text: string, x: double, y: double, width: double, height: double, justify: uint32) = "lui_graphics_draw_text"
+    function graphics_text_width (context: Context?, text: string): double = "lui_graphics_text_width"
+    function graphics_text_height (context: Context?): double = "lui_graphics_text_height"
+    function graphics_fill_path (context: Context?, path: PathHandle) = "lui_graphics_fill_path"
+    function graphics_stroke_path (context: Context?, path: PathHandle) = "lui_graphics_stroke_path"
+    function graphics_draw_image (context: Context?, image: ImageHandle, x: double, y: double, width: double, height: double, fit: int32) = "lui_graphics_draw_image"
 
-    # Saving and restoring the color, line width, font, origin, rotation and
-    # clip, and changing the origin, rotation and clip
-    export function save (g: Graphics) = "lui_graphics_save"
-    export function restore (g: Graphics) = "lui_graphics_restore"
-    export function translate (g: Graphics, dx: double, dy: double) = "lui_graphics_translate"
-    export function rotate (g: Graphics, radians: double) = "lui_graphics_rotate"
-    export function clip (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_clip"
-    export function fill_rect (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_fill_rect"
-    export function draw_rect (g: Graphics, x: double, y: double, width: double, height: double) = "lui_graphics_draw_rect"
-    export function fill_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_fill_rounded_rect"
-    export function draw_rounded_rect (g: Graphics, x: double, y: double, width: double, height: double, corner: double) = "lui_graphics_draw_rounded_rect"
-    function graphics_draw_text (g: Graphics, text: string, x: double, y: double, width: double, height: double, justify: uint32) = "lui_graphics_draw_text"
+    # Images
+    function image_load (path: string): ImageHandle? = "lui_image_load"
+    function image_free (image: ImageHandle) = "lui_image_free"
+    function image_width (image: ImageHandle): int32 = "lui_image_width"
+    function image_height (image: ImageHandle): int32 = "lui_image_height"
+
+    # Paths
+    function path_new(): PathHandle = "lui_path_new"
+    function path_free (path: PathHandle) = "lui_path_free"
+    function path_clear (path: PathHandle) = "lui_path_clear"
+    function path_size (path: PathHandle): int32 = "lui_path_size"
+    function path_move_to (path: PathHandle, x: double, y: double) = "lui_path_move_to"
+    function path_line_to (path: PathHandle, x: double, y: double) = "lui_path_line_to"
+    function path_quad_to (path: PathHandle, x1: double, y1: double, x2: double, y2: double) = "lui_path_quad_to"
+    function path_close (path: PathHandle) = "lui_path_close"
+    function path_add_ellipse (path: PathHandle, x: double, y: double, width: double, height: double) = "lui_path_add_ellipse"
+end
+
+# A shape made of lines and curves, which a Graphics fills or outlines. It
+# starts empty, and the collector frees it.
+export class Path
+    handle: PathHandle = gc (path_new(), path_free)
+
+    # Empties the path, to start again
+    function clear() path_clear (self.handle) end
+
+    # How much the path holds: 0 when it's empty
+    function size(): int return path_size (self.handle) end
+
+    function move_to (x: double, y: double) path_move_to (self.handle, x, y) end
+    function line_to (x: double, y: double) path_line_to (self.handle, x, y) end
+
+    # A curve to x2 and y2, bent toward x1 and y1
+    function quad_to (x1: double, y1: double, x2: double, y2: double)
+        path_quad_to (self.handle, x1, y1, x2, y2)
+    end
+
+    # A line back to where the shape started
+    function close() path_close (self.handle) end
+
+    # An ellipse that fits in a box
+    function add_ellipse (x: double, y: double, width: double, height: double)
+        path_add_ellipse (self.handle, x, y, width, height)
+    end
+end
+
+# A picture, made by load_image. The collector frees it.
+export class Image
+    handle: ImageHandle
+
+    function init (handle: ImageHandle)
+        self.handle = handle
+    end
+
+    # Its own size, in pixels
+    function width(): int return image_width (self.handle) end
+    function height(): int return image_height (self.handle) end
+end
+
+# An image from a PNG or JPEG file, or nil if the file can't be read as one
+export function load_image (path: string): Image?
+    var handle = gc (image_load (path), image_free)
+    if handle == nil then
+        return nil
+    end
+    return Image (handle)
+end
+
+# Draws on a context. Whatever made the context sets it before drawing, and
+# back to nil when it's no longer good. Without one, drawing does nothing and
+# text measures 0.
+export class Graphics
+    context: Context? = nil
+
+    # The color, 0xAARRGGBB as rgb and rgba make it, font size and line width
+    # for what's drawn next
+    function set_color (argb: int) graphics_set_color (self.context, argb) end
+    function set_font_size (height: double) graphics_set_font_size (self.context, height) end
+    function set_line_width (width: double) graphics_set_line_width (self.context, width) end
+
+    # Saves the color, line width, font, origin, rotation and clip, which the
+    # next restore puts back
+    function save() graphics_save (self.context) end
+    function restore() graphics_restore (self.context) end
+
+    # Changes the origin, the rotation and the clip
+    function translate (dx: double, dy: double) graphics_translate (self.context, dx, dy) end
+    function rotate (radians: double) graphics_rotate (self.context, radians) end
+    function clip (x: double, y: double, width: double, height: double)
+        graphics_clip (self.context, x, y, width, height)
+    end
+
+    function fill_rect (x: double, y: double, width: double, height: double)
+        graphics_fill_rect (self.context, x, y, width, height)
+    end
+
+    function draw_rect (x: double, y: double, width: double, height: double)
+        graphics_draw_rect (self.context, x, y, width, height)
+    end
+
+    function fill_rounded_rect (x: double, y: double, width: double, height: double, corner: double)
+        graphics_fill_rounded_rect (self.context, x, y, width, height, corner)
+    end
+
+    function draw_rounded_rect (x: double, y: double, width: double, height: double, corner: double)
+        graphics_draw_rounded_rect (self.context, x, y, width, height, corner)
+    end
+
+    # Draws text in a box, placed by justify, such as center | middle
+    function draw_text (text: string, x: double, y: double, width: double, height: double, justify: int)
+        graphics_draw_text (self.context, text, x, y, width, height, justify)
+    end
 
     # Measuring text in the current font: how wide a string is, spaces at its
     # end included, and how high a line is
-    export function text_width (g: Graphics, text: string): double = "lui_graphics_text_width"
-    export function text_height (g: Graphics): double = "lui_graphics_text_height"
+    function text_width (text: string): double return graphics_text_width (self.context, text) end
+    function text_height(): double return graphics_text_height (self.context) end
 
-    export function fill_path (g: Graphics, path: Path) = "lui_graphics_fill_path"
-    export function stroke_path (g: Graphics, path: Path) = "lui_graphics_stroke_path"
+    function fill_path (path: Path) graphics_fill_path (self.context, path.handle) end
+    function stroke_path (path: Path) graphics_stroke_path (self.context, path.handle) end
 
-    # Images
-    function image_load (path: string): Image? = "lui_image_load"
-    function image_free (image: Image) = "lui_image_free"
-    export function image_width (image: Image): int32 = "lui_image_width"
-    export function image_height (image: Image): int32 = "lui_image_height"
-    function graphics_draw_image (g: Graphics, image: Image, x: double, y: double, width: double, height: double, fit: int32) = "lui_graphics_draw_image"
-
-    # Paths
-    function path_new(): Path = "lui_path_new"
-    function path_free (path: Path) = "lui_path_free"
-    export function clear (path: Path) = "lui_path_clear"
-    export function size (path: Path): int32 = "lui_path_size"
-    export function move_to (path: Path, x: double, y: double) = "lui_path_move_to"
-    export function line_to (path: Path, x: double, y: double) = "lui_path_line_to"
-    export function quad_to (path: Path, x1: double, y1: double, x2: double, y2: double) = "lui_path_quad_to"
-    export function close (path: Path) = "lui_path_close"
-    export function add_ellipse (path: Path, x: double, y: double, width: double, height: double) = "lui_path_add_ellipse"
+    # Draws an image in a box, sized by fit, such as no_grow | left
+    function draw_image (image: Image, x: double, y: double, width: double, height: double, fit: int)
+        graphics_draw_image (self.context, image.handle, x, y, width, height, fit)
+    end
 end
 
 # A color from its red, green and blue, each 0 to 255, fully opaque
@@ -108,21 +211,6 @@ export var top    = 8
 export var bottom = 16
 export var middle = 32
 
-export function draw_text (g: Graphics, text: string, x: double, y: double, width: double, height: double, justify: int)
-    graphics_draw_text (g, text, x, y, width, height, justify)
-end
-
-# An empty path, freed by the collector
-export function path(): Path
-    return gc (path_new(), path_free)
-end
-
-# An image from a PNG or JPEG file, or nil if the file can't be read as one.
-# The collector frees it.
-export function load_image (path: string): Image?
-    return gc (image_load (path), image_free)
-end
-
 # How an image is sized to its box, combined with | with each other and with
 # left, top and the rest, as in no_grow | left. Without any, it's made as big
 # as fits in the box, keeping its shape, and centered.
@@ -130,8 +218,3 @@ export var stretch   = 64    # to the box's own shape
 export var fill      = 128   # to cover the box, even if some is outside it
 export var no_grow   = 256   # never bigger than the image's own size
 export var no_shrink = 512   # never smaller
-
-# Draws an image in a box
-export function draw_image (g: Graphics, image: Image, x: double, y: double, width: double, height: double, fit: int)
-    graphics_draw_image (g, image, x, y, width, height, fit)
-end

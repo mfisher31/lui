@@ -26,50 +26,84 @@ Rectangle<float> rect_of (double x, double y, double width, double height) {
 
 extern "C" {
 
-void lui_graphics_set_color (LuiGraphics* g, uint32_t argb) { graphics_of (g).set_color (Color (argb)); }
-void lui_graphics_set_font_size (LuiGraphics* g, double height) { graphics_of (g).set_font (height); }
-void lui_graphics_set_line_width (LuiGraphics* g, double width) { graphics_of (g).context().set_line_width (width); }
+void lui_graphics_set_color (LuiGraphics* g, uint32_t argb) {
+    if (g != nullptr)
+        graphics_of (g).set_color (Color (argb));
+}
+void lui_graphics_set_font_size (LuiGraphics* g, double height) {
+    if (g != nullptr)
+        graphics_of (g).set_font (height);
+}
+void lui_graphics_set_line_width (LuiGraphics* g, double width) {
+    if (g != nullptr)
+        graphics_of (g).context().set_line_width (width);
+}
 
-void lui_graphics_save (LuiGraphics* g) { graphics_of (g).save(); }
-void lui_graphics_restore (LuiGraphics* g) { graphics_of (g).restore(); }
-void lui_graphics_translate (LuiGraphics* g, double dx, double dy) { graphics_of (g).context().translate (dx, dy); }
-void lui_graphics_rotate (LuiGraphics* g, double radians) { graphics_of (g).context().transform (Transform::rotation (radians)); }
+void lui_graphics_save (LuiGraphics* g) {
+    if (g != nullptr)
+        graphics_of (g).save();
+}
+void lui_graphics_restore (LuiGraphics* g) {
+    if (g != nullptr)
+        graphics_of (g).restore();
+}
+void lui_graphics_translate (LuiGraphics* g, double dx, double dy) {
+    if (g != nullptr)
+        graphics_of (g).context().translate (dx, dy);
+}
+void lui_graphics_rotate (LuiGraphics* g, double radians) {
+    if (g != nullptr)
+        graphics_of (g).context().transform (Transform::rotation (radians));
+}
 
 void lui_graphics_clip (LuiGraphics* g, double x, double y, double width, double height) {
-    graphics_of (g).clip (rect_of (x, y, width, height).as<int>());
+    if (g != nullptr)
+        graphics_of (g).clip (rect_of (x, y, width, height).as<int>());
 }
 
 void lui_graphics_fill_rect (LuiGraphics* g, double x, double y, double width, double height) {
-    graphics_of (g).fill_rect (rect_of (x, y, width, height));
+    if (g != nullptr)
+        graphics_of (g).fill_rect (rect_of (x, y, width, height));
 }
 
 void lui_graphics_draw_rect (LuiGraphics* g, double x, double y, double width, double height) {
-    graphics_of (g).draw_rect (rect_of (x, y, width, height));
+    if (g != nullptr)
+        graphics_of (g).draw_rect (rect_of (x, y, width, height));
 }
 
 void lui_graphics_fill_rounded_rect (LuiGraphics* g, double x, double y, double width, double height, double corner) {
-    graphics_of (g).fill_rounded_rect (rect_of (x, y, width, height), float (corner));
+    if (g != nullptr)
+        graphics_of (g).fill_rounded_rect (rect_of (x, y, width, height), float (corner));
 }
 
 void lui_graphics_draw_rounded_rect (LuiGraphics* g, double x, double y, double width, double height, double corner) {
-    graphics_of (g).draw_rounded_rect (rect_of (x, y, width, height), float (corner));
+    if (g != nullptr)
+        graphics_of (g).draw_rounded_rect (rect_of (x, y, width, height), float (corner));
 }
 
 void lui_graphics_draw_text (LuiGraphics* g, const char* text, double x, double y, double width, double height, uint32_t justify) {
-    graphics_of (g).draw_text (text != nullptr ? text : "", rect_of (x, y, width, height), Justify (static_cast<uint8_t> (justify)));
+    if (g != nullptr)
+        graphics_of (g).draw_text (text != nullptr ? text : "", rect_of (x, y, width, height), Justify (static_cast<uint8_t> (justify)));
 }
 
 double lui_graphics_text_width (LuiGraphics* g, const char* text) {
-    return text != nullptr && *text != '\0' ? graphics_of (g).context().text_metrics (text).x_stride : 0.0;
+    return g != nullptr && text != nullptr && *text != '\0' ? graphics_of (g).context().text_metrics (text).x_stride : 0.0;
 }
 
-double lui_graphics_text_height (LuiGraphics* g) { return graphics_of (g).context().font_metrics().height; }
+double lui_graphics_text_height (LuiGraphics* g) { return g != nullptr ? graphics_of (g).context().font_metrics().height : 0.0; }
 
-void lui_graphics_fill_path (LuiGraphics* g, const LuiPath* path) { graphics_of (g).fill_path (path_of (path)); }
-void lui_graphics_stroke_path (LuiGraphics* g, const LuiPath* path) { graphics_of (g).stroke_path (path_of (path)); }
+void lui_graphics_fill_path (LuiGraphics* g, const LuiPath* path) {
+    if (g != nullptr)
+        graphics_of (g).fill_path (path_of (path));
+}
+void lui_graphics_stroke_path (LuiGraphics* g, const LuiPath* path) {
+    if (g != nullptr)
+        graphics_of (g).stroke_path (path_of (path));
+}
 
 void lui_graphics_draw_image (LuiGraphics* g, const LuiImage* image, double x, double y, double width, double height, int32_t fitment) {
-    graphics_of (g).draw_image (image_of (image), { x, y, width, height }, Fitment (fitment));
+    if (g != nullptr)
+        graphics_of (g).draw_image (image_of (image), { x, y, width, height }, Fitment (fitment));
 }
 
 LuiImage* lui_image_load (const char* path) {

@@ -14,7 +14,7 @@ var main = widgets.main()
 # A button that stops the program when it's clicked
 class QuitButton : widgets.TextButton
     override function clicked()
-        widgets.quit (main)
+        main.quit()
     end
 end
 
@@ -31,11 +31,11 @@ class Pad : widgets.Widget
     override function paint (g: graphics.Graphics)
         var w = self.width()
         var h = self.height()
-        graphics.set_color (g, graphics.rgb (32, 40, 48))
-        graphics.fill_rect (g, 0, 0, w, h)
-        graphics.set_color (g, graphics.rgb (255, 255, 255))
-        graphics.set_font_size (g, 24)
-        graphics.draw_text (g, "Clicked " .. self.clicks .. " times", 0, 0, w, h, graphics.center | graphics.middle)
+        g.set_color (graphics.rgb (32, 40, 48))
+        g.fill_rect (0, 0, w, h)
+        g.set_color (graphics.rgb (255, 255, 255))
+        g.set_font_size (24)
+        g.draw_text ("Clicked " .. self.clicks .. " times", 0, 0, w, h, graphics.center | graphics.middle)
     end
 
     # The pad takes clicks anywhere on it, not only over its children
@@ -58,5 +58,5 @@ var pad = Pad()
 pad.show_all()
 pad.set_visible (true)
 pad.set_size (320, 200)
-widgets.elevate (main, pad)
-widgets.run (main)
+main.elevate (pad)
+main.run()

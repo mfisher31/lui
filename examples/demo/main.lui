@@ -65,8 +65,8 @@ end
 # Every page fills itself with the same grey
 class Page : widgets.Widget
     override function paint (g: graphics.Graphics)
-        graphics.set_color (g, 0xff333333)
-        graphics.fill_rect (g, 0, 0, self.width(), self.height())
+        g.set_color (0xff333333)
+        g.fill_rect (0, 0, self.width(), self.height())
     end
 end
 
@@ -84,11 +84,11 @@ class ValuePage : Page
 
     override function paint (g: graphics.Graphics)
         super.paint (g)
-        graphics.set_font_size (g, 11)
-        graphics.set_color (g, text_color)
+        g.set_font_size (11)
+        g.set_color (text_color)
         var y = self.height() - 34
-        graphics.draw_text (g, self.range_text, 12, y, self.width() - 24, 30, graphics.left | graphics.bottom)
-        graphics.draw_text (g, self.value_text, 12, y, self.width() - 24, 30, graphics.right | graphics.bottom)
+        g.draw_text (self.range_text, 12, y, self.width() - 24, 30, graphics.left | graphics.bottom)
+        g.draw_text (self.value_text, 12, y, self.width() - 24, 30, graphics.right | graphics.bottom)
     end
 end
 
@@ -220,7 +220,7 @@ class ButtonsPage : Page
     ok: ActionButton = ActionButton ("Ok")
 
     function init()
-        self.quit.action = function() widgets.quit (main) end
+        self.quit.action = function() main.quit() end
         self.apply.action = function() self.say ("Apply clicked!") end
         self.ok.action = function() self.say ("OK clicked!") end
         self.add (self.quit)
@@ -235,9 +235,9 @@ class ButtonsPage : Page
 
     override function paint (g: graphics.Graphics)
         super.paint (g)
-        graphics.set_color (g, text_color)
-        graphics.set_font_size (g, 24)
-        graphics.draw_text (g, self.message, 0, 0, self.width(), self.height() - 40, graphics.center | graphics.middle)
+        g.set_color (text_color)
+        g.set_font_size (24)
+        g.draw_text (self.message, 0, 0, self.width(), self.height() - 40, graphics.center | graphics.middle)
     end
 
     # Along the bottom: Quit on the left, and Apply and Ok on the right
@@ -259,27 +259,27 @@ class ShapesPage : Page
         var spacing = 150
         var x = 100
 
-        var circle = graphics.path()
-        graphics.add_ellipse (circle, x, middle - size / 2, size, size)
-        graphics.set_color (g, 0xffffffff)
-        graphics.fill_path (g, circle)
-        graphics.set_color (g, 0xffff0000)
-        graphics.set_line_width (g, 3)
-        graphics.stroke_path (g, circle)
+        var circle = graphics.Path()
+        circle.add_ellipse (x, middle - size / 2, size, size)
+        g.set_color (0xffffffff)
+        g.fill_path (circle)
+        g.set_color (0xffff0000)
+        g.set_line_width (3)
+        g.stroke_path (circle)
 
-        graphics.set_color (g, 0xff00ff00)
-        graphics.fill_rect (g, x + spacing, middle - size / 2, size, size)
+        g.set_color (0xff00ff00)
+        g.fill_rect (x + spacing, middle - size / 2, size, size)
 
         # An equilateral triangle, as tall as its sides times 0.866
         var center = x + spacing * 2 + size / 2
         var half = size * 0.866 / 2
-        var triangle = graphics.path()
-        graphics.move_to (triangle, center, middle - half)
-        graphics.line_to (triangle, center + size / 2, middle + half)
-        graphics.line_to (triangle, center - size / 2, middle + half)
-        graphics.close (triangle)
-        graphics.set_color (g, 0xff00ffff)
-        graphics.fill_path (g, triangle)
+        var triangle = graphics.Path()
+        triangle.move_to (center, middle - half)
+        triangle.line_to (center + size / 2, middle + half)
+        triangle.line_to (center - size / 2, middle + half)
+        triangle.close()
+        g.set_color (0xff00ffff)
+        g.fill_path (triangle)
     end
 end
 
@@ -314,9 +314,9 @@ class EntryPage : Page
         if self.changes > 0 then
             message = "TEXT: " .. self.entry.text .. "   CHANGES: " .. self.changes
         end
-        graphics.set_font_size (g, 11)
-        graphics.set_color (g, text_color)
-        graphics.draw_text (g, message, 12, 46, self.width() - 24, 30, graphics.left | graphics.middle)
+        g.set_font_size (11)
+        g.set_color (text_color)
+        g.draw_text (message, 12, 46, self.width() - 24, 30, graphics.left | graphics.middle)
     end
 
     override function resized()
@@ -390,14 +390,14 @@ class ImagesPage : Page
         super.paint (g)
         var width = self.width()
         var height = self.height() - 40
-        graphics.set_color (g, 0xff090909)
-        graphics.fill_rect (g, 0, 0, width, height)
+        g.set_color (0xff090909)
+        g.fill_rect (0, 0, width, height)
         if len (self.message) > 0 then
-            graphics.set_font_size (g, 13)
-            graphics.set_color (g, text_color)
-            graphics.draw_text (g, self.message, 10, 0, width - 20, height, graphics.left | graphics.middle)
+            g.set_font_size (13)
+            g.set_color (text_color)
+            g.draw_text (self.message, 10, 0, width - 20, height, graphics.left | graphics.middle)
         elseif self.current < len (self.images) then
-            graphics.draw_image (g, self.images[self.current], 10, 10, width - 20, height - 20, graphics.no_grow)
+            g.draw_image (self.images[self.current], 10, 10, width - 20, height - 20, graphics.no_grow)
         end
     end
 
@@ -471,8 +471,8 @@ class Demo : widgets.Widget
     end
 
     override function paint (g: graphics.Graphics)
-        graphics.set_color (g, 0xff252525)
-        graphics.fill_rect (g, 0, 0, self.width(), self.height())
+        g.set_color (0xff252525)
+        g.fill_rect (0, 0, self.width(), self.height())
     end
 
     # The list is 200 pixels wide, each button 40 tall, and the page takes
@@ -494,5 +494,5 @@ var demo = Demo()
 demo.show_all()
 demo.set_visible (true)
 demo.set_size (750, 400)
-widgets.elevate (main, demo)
-widgets.run (main)
+main.elevate (demo)
+main.run()

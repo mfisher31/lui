@@ -6,7 +6,8 @@
     but not C++, such as Lui's own `graphics` module.
 
     A LuiGraphics draws on whatever made it: lui-widgets-c gives one to a
-    widget's paint callback, good until the callback returns. Colors are
+    widget's paint callback, good until the callback returns. Drawing on NULL
+    does nothing, and text measured with it is 0 wide and high. Colors are
     0xAARRGGBB, and justify takes the flags of lui::graphics::Justify: left
     1, right 2, center 4, top 8, bottom 16, middle 32. */
 

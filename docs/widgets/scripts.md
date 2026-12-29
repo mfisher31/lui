@@ -5,7 +5,7 @@ A Lui script builds a user interface with two modules, split the same way as the
 - `graphics` draws: colors, rectangles, text and shapes. It calls **lui-graphics-c**.
 - `widgets` makes windows and the widgets in them, and runs the event loop. It calls **lui-widgets-c**.
 
-Each library is a set of C functions that its module calls (see [](../reference/c-functions.md)). They meet in one place: a widget's paint function is given graphics from the `widgets` module, and draws on them with the `graphics` module.
+Each library is a set of C functions that its module calls (see [](../reference/c-functions.md)). They meet in one place: a widget's `paint` method is given a `graphics.Graphics`, an object whose methods draw on the widget.
 
 This page builds a small program step by step: a window with a pad that counts its clicks, and a button that quits.
 
@@ -24,7 +24,7 @@ import graphics
 import widgets
 ```
 
-A script that only draws, such as one that builds paths, can import `graphics` alone. `widgets` imports `graphics` itself, because a paint function's graphics are a `graphics.Graphics`.
+A script that only draws, such as one that builds paths, can import `graphics` alone. `widgets` imports `graphics` itself, because `paint` is given a `graphics.Graphics`.
 
 ## The Main Object
 
@@ -49,11 +49,11 @@ class Pad : widgets.Widget
     override function paint (g: graphics.Graphics)
         var w = self.width()
         var h = self.height()
-        graphics.set_color (g, graphics.rgb (32, 40, 48))
-        graphics.fill_rect (g, 0, 0, w, h)
-        graphics.set_color (g, graphics.rgb (255, 255, 255))
-        graphics.set_font_size (g, 24)
-        graphics.draw_text (g, "Clicked " .. self.clicks .. " times", 0, 0, w, h, graphics.center | graphics.middle)
+        g.set_color (graphics.rgb (32, 40, 48))
+        g.fill_rect (0, 0, w, h)
+        g.set_color (graphics.rgb (255, 255, 255))
+        g.set_font_size (24)
+        g.draw_text ("Clicked " .. self.clicks .. " times", 0, 0, w, h, graphics.center | graphics.middle)
     end
 end
 ```
@@ -62,20 +62,20 @@ Step by step:
 
 1. `clicks` is a field: each pad has its own count, starting at 0.
 2. `override function paint` replaces `Widget`'s `paint`, which draws nothing. The toolkit calls it whenever the pad has to be drawn: when its window opens, when it's resized, and after `self.repaint()`.
-3. `paint` is given `g`, the **graphics** to draw with. Everything it draws goes through the `graphics` module's functions, each taking `g` first. `g` is only good while `paint` runs, so it isn't kept anywhere.
+3. `paint` is given `g`, the **graphics** to draw with. Everything it draws goes through `g`'s methods, such as `g.fill_rect`. `g` only draws while `paint` runs: afterwards there's nothing to draw on, so its methods do nothing. Keeping it somewhere to draw with later doesn't work, and `self.repaint()` is how to ask for another drawing.
 4. `self.width()` and `self.height()` are methods `Pad` gets from `Widget`. They give the pad's size in pixels.
 5. `graphics.rgb (32, 40, 48)` makes a color from its red, green and blue amounts, each from 0 to 255: this one is a dark blue-grey. `graphics.rgba` takes a fourth amount, the **alpha**, which says how opaque the color is: 0 is invisible, and 255 hides what's underneath.
 6. Coordinates are in pixels from the widget's top left corner, so `0, 0, w, h` fills the whole pad.
 7. `graphics.center | graphics.middle` puts the text in the middle of its box, both across and down.
 
-Text can be measured too, which helps when something has to line up with it. `graphics.text_width (g, text)` gives how wide the text is in the current font, in pixels, counting any spaces at its end. `graphics.text_height (g)` gives how high a line of text is. Both depend on the font, so call `set_font_size` first. This draws a line under a word:
+Text can be measured too, which helps when something has to line up with it. `g.text_width (text)` gives how wide the text is in the current font, in pixels, counting any spaces at its end. `g.text_height()` gives how high a line of text is. Both depend on the font, so call `set_font_size` first. This draws a line under a word:
 
 ```
-graphics.set_font_size (g, 24)
-var wide = graphics.text_width (g, "Pads")
-var high = graphics.text_height (g)
-graphics.draw_text (g, "Pads", 10, 10, wide, high, graphics.left | graphics.top)
-graphics.fill_rect (g, 10, 10 + high, wide, 2)
+g.set_font_size (24)
+var wide = g.text_width ("Pads")
+var high = g.text_height()
+g.draw_text ("Pads", 10, 10, wide, high, graphics.left | graphics.top)
+g.fill_rect (10, 10 + high, wide, 2)
 ```
 
 `Pad()` makes a pad, the same as any class. The toolkit's own widget behind it is made the first time it's needed, so making a `Pad` is cheap until it's shown or sized.
@@ -114,7 +114,7 @@ The toolkit's built-in widgets are classes in the `widgets` module too. `widgets
 ```
 class QuitButton : widgets.TextButton
     override function clicked()
-        widgets.quit (main)
+        main.quit()
     end
 end
 ```
@@ -154,22 +154,22 @@ var pad = Pad()
 pad.show_all()
 pad.set_visible (true)
 pad.set_size (320, 200)
-widgets.elevate (main, pad)
-widgets.run (main)
+main.elevate (pad)
+main.run()
 ```
 
 1. Widgets start hidden. `pad.show_all()` shows the pad's children: here, the button. It doesn't show the pad itself.
 2. `pad.set_visible (true)` shows the pad. A window is shown only if the widget in it is, so without this line the window stays hidden.
 3. `pad.set_size` sets the pad's size, which calls its `resized` and places the button. It's the window's size too.
-4. `widgets.elevate (main, pad)` puts the pad in a window of its own. That's what **elevating** a widget means.
-5. `widgets.run (main)` runs the **event loop**: it waits for events, such as clicks, and calls the handlers they're for, until `widgets.quit` is called. Then `run` returns, and the program ends.
+4. `main.elevate (pad)` puts the pad in a window of its own. That's what **elevating** a widget means.
+5. `main.run()` runs the **event loop**: it waits for events, such as clicks, and calls the handlers they're for, until `main.quit()` is called. Then `run` returns, and the program ends.
 
 ## Keeping Widgets Alive
 
 The collector frees a widget once nothing in Lui refers to it, and the widget disappears from its window. So everything on screen has to stay reachable:
 
 - A widget keeps the children added to it, until they're removed.
-- `widgets.elevate` keeps the widget it shows, and so the whole tree inside it, for as long as the program runs.
+- `main.elevate` keeps the widget it shows, and so the whole tree inside it, for as long as the program runs.
 - A widget that isn't shown or added anywhere has to be kept in a variable, a field or an array, like any other object.
 
 The toolkit itself only refers to a widget's handlers **weakly**: it calls them while Lui keeps the widget, but doesn't keep the widget from being collected. That's what lets a widget be freed when nothing uses it, even though the toolkit holds handlers that call its methods.
@@ -312,8 +312,8 @@ Here buttons are drawn as plain rectangles, and everything else as the default s
 ```
 class Flat : widgets.Style
     override function draw_button_shape (g: graphics.Graphics, button: widgets.Button, highlight: bool, down: bool)
-        graphics.set_color (g, if button.toggled then self.button_on else self.button_base)
-        graphics.fill_rect (g, 0, 0, button.width(), button.height())
+        g.set_color (if button.toggled then self.button_on else self.button_base)
+        g.fill_rect (0, 0, button.width(), button.height())
     end
 end
 
@@ -327,14 +327,14 @@ Each method draws in the widget's own coordinates, with (0, 0) at its top left c
 A **path** is a shape made of lines and curves, which can be filled or drawn as an outline:
 
 ```
-var triangle = graphics.path()
-graphics.move_to (triangle, 10, 50)
-graphics.line_to (triangle, 50, 10)
-graphics.line_to (triangle, 90, 50)
-graphics.close (triangle)
+var triangle = graphics.Path()
+triangle.move_to (10, 50)
+triangle.line_to (50, 10)
+triangle.line_to (90, 50)
+triangle.close()
 ```
 
-Inside a paint function, `graphics.fill_path (g, triangle)` fills it, and `graphics.stroke_path (g, triangle)` draws its outline, as wide as `graphics.set_line_width` says. `graphics.add_ellipse` adds an ellipse that fits in a box, and `graphics.clear` empties a path to start again. A path needs no window, so it can be made before any widget, once, and drawn many times.
+Inside a paint function, `g.fill_path (triangle)` fills it, and `g.stroke_path (triangle)` draws its outline, as wide as `g.set_line_width` says. `add_ellipse` adds an ellipse that fits in a box, and `clear` empties a path to start again. A path needs no window, so it can be made before any widget, once, and drawn many times.
 
 ## Drawing Images
 
@@ -347,7 +347,7 @@ class Picture : widgets.Widget
     override function paint (g: graphics.Graphics)
         var image = self.image
         if image != nil then
-            graphics.draw_image (g, image, 0, 0, self.width(), self.height(), graphics.no_grow)
+            g.draw_image (image, 0, 0, self.width(), self.height(), graphics.no_grow)
         end
     end
 end
@@ -367,6 +367,6 @@ The last argument says how the image is sized to its box. An image keeps its own
 | `graphics.stretch` | gives it the box's shape |
 | `graphics.left`, `right`, `top`, `bottom` | puts it along that side of the box |
 
-They combine with `|`, as in `graphics.no_grow | graphics.top`. `0` is none of them. With `fill` or `no_shrink`, the part outside the box is drawn too: `graphics.clip` keeps drawing inside a box.
+They combine with `|`, as in `graphics.no_grow | graphics.top`. `0` is none of them. With `fill` or `no_shrink`, the part outside the box is drawn too: `g.clip` keeps drawing inside a box.
 
-`graphics.image_width (image)` and `graphics.image_height (image)` give an image's own size, in pixels.
+`image.width()` and `image.height()` give an image's own size, in pixels.

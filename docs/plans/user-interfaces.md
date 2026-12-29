@@ -33,7 +33,7 @@ An entry can be typed into, but nothing reads what's typed. The toolkit's `Entry
 
 ## Windows
 
-`widgets.elevate` shows a widget in a window, and keeps the widget until the program ends, so a window can't be closed from Lui. Missing:
+`main.elevate` shows a widget in a window, and keeps the widget until the program ends, so a window can't be closed from Lui. Missing:
 
 - closing a window, which hands its widget back, so it's freed when nothing else refers to it
 - a function called when someone closes a window, which can quit the program or keep the window open
